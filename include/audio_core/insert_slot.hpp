@@ -146,6 +146,10 @@ public:
             m_owned_processor ? m_owned_processor.get() : nullptr,
             std::memory_order_seq_cst
         );
+        m_cached_latency_samples.store(
+            m_owned_processor ? m_owned_processor->latency_samples() : 0,
+            std::memory_order_release
+        );
 
         m_corrupt_samples_detected.store(0, std::memory_order_relaxed);
         m_circuit_breaker_tripped.store(false, std::memory_order_relaxed);
@@ -230,8 +234,28 @@ public:
         if (m_bypass.load(std::memory_order_relaxed) || m_circuit_breaker_tripped.load(std::memory_order_relaxed)) {
             return 0;
         }
-        IProcessor* proc = m_active_processor.load(std::memory_order_acquire);
-        return proc ? proc->latency_samples() : 0;
+        return m_cached_latency_samples.load(std::memory_order_acquire);
+    }
+
+    template <typename Fn>
+    void with_active_processor(Fn&& fn) noexcept {
+        m_audio_epoch.fetch_add(1, std::memory_order_seq_cst);
+        struct EpochExitGuard {
+            std::atomic<uint64_t>& epoch;
+            ~EpochExitGuard() noexcept {
+                epoch.fetch_add(1, std::memory_order_seq_cst);
+            }
+        } epoch_guard{m_audio_epoch};
+
+        if (IProcessor* proc = m_active_processor.load(std::memory_order_seq_cst)) {
+            fn(proc);
+        }
+    }
+
+    void set_parameter_rt(uint32_t index, float value) noexcept {
+        with_active_processor([index, value](IProcessor* proc) noexcept {
+            proc->set_parameter(index, value);
+        });
     }
 
     [[nodiscard]] uint64_t audio_block_epoch() const noexcept {
@@ -277,6 +301,7 @@ public:
         }
 
         // 1. Run underlying DSP processor (Airwindows or WASM container or ODE Compressor)
+        m_cached_latency_samples.store(proc->latency_samples(), std::memory_order_relaxed);
         if (sc_left && sc_right && proc->supports_sidechain()) {
             proc->process_stereo_sidechain(left, right, sc_left, sc_right, frames);
         } else {
@@ -376,6 +401,7 @@ private:
     std::atomic<IProcessor*> m_active_processor{nullptr};
     std::atomic<uint64_t> m_audio_epoch{0};
     std::atomic<bool> m_pending_dc_reset{false};
+    std::atomic<uint32_t> m_cached_latency_samples{0};
 
     // Control thread ownership & deferred reclamation graveyard
     mutable std::mutex m_control_mutex;

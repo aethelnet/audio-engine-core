@@ -456,18 +456,14 @@ private:
             case MidiLearnTargetType::TrackInsertSlotParam: {
                 if (auto* trk = mixer.get_track(tgt.track_id)) {
                     if (tgt.slot_idx < kMaxTrackInsertSlots) {
-                        if (auto* proc = trk->slot(tgt.slot_idx).processor()) {
-                            proc->set_parameter(tgt.param_idx, val);
-                        }
+                        trk->slot(tgt.slot_idx).set_parameter_rt(tgt.param_idx, val);
                     }
                 }
                 break;
             }
             case MidiLearnTargetType::MasterInsertSlotParam: {
                 if (tgt.slot_idx < kMaxBusInsertSlots) {
-                    if (auto* proc = mixer.master_bus().slot(tgt.slot_idx).processor()) {
-                        proc->set_parameter(tgt.param_idx, val);
-                    }
+                    mixer.master_bus().slot(tgt.slot_idx).set_parameter_rt(tgt.param_idx, val);
                 }
                 break;
             }

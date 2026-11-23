@@ -10,7 +10,7 @@ on:
 
 jobs:
   linux-gcc-release:
-    name: Linux GCC Release (CTest + AllocTrap + GoldenMaster)
+    name: Linux GCC Release (7 CTest Suites + Benchmark + clap-validator)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with submodules
@@ -27,16 +27,31 @@ jobs:
             pkg-config \
             libpipewire-0.3-dev \
             libsystemd-dev \
-            libasound2-dev
+            libasound2-dev \
+            curl \
+            unzip
 
       - name: Configure (Release)
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
+      - name: Build all targets (including Aethel Liquid ODE.clap & dsp_benchmark)
         run: cmake --build build -j"$(nproc)"
 
-      - name: Run CTest Suite
-        run: ctest --test-dir build --output-on-failure
+      - name: Run Modular CTest Suite
+        run: ctest --test-dir build --output-on-failure -j"$(nproc)"
+
+      - name: Run DSP Throughput & Latency Benchmark
+        run: ./build/dsp_benchmark
+
+      - name: Validate Aethel Liquid ODE CLAP Plugin with clap-validator
+        run: |
+          curl -fsSL -o /tmp/clap-validator.zip \
+            "https://github.com/free-audio/clap-validator/releases/download/0.4.1/clap-validator-0.4.1-127-g152b982-ubuntu-22.04.zip"
+          unzip -q /tmp/clap-validator.zip -d /tmp/clap-val
+          tar -xzf /tmp/clap-val/*.tar.gz -C /tmp/clap-val
+          CLAP_VAL="$(find /tmp/clap-val -type f -name 'clap-validator' | head -n 1)"
+          chmod +x "$CLAP_VAL"
+          "$CLAP_VAL" validate "build/plugins/assets/Aethel Liquid ODE.clap"
 
   linux-clang-sanitizers:
     name: Linux Clang Sanitizers (ASan/UBSan + TSan)
@@ -64,10 +79,10 @@ jobs:
           CXX: clang++
         run: |
           cmake -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_ASAN=ON
-          cmake --build build-asan --target rt_safety_tests golden_master_tool audio_tests -j"$(nproc)"
+          cmake --build build-asan --target rt_safety_tests golden_master_tool test_dsp_core test_mixer_engine test_sampling_wsola test_sequencer_midi test_network_platform -j"$(nproc)"
 
-      - name: Run ASan + UBSan Tests
-        run: ctest --test-dir build-asan --output-on-failure
+      - name: Run ASan + UBSan CTest Suites
+        run: ctest --test-dir build-asan --output-on-failure -j"$(nproc)"
 
       - name: Configure & Build (TSan)
         env:
@@ -81,7 +96,7 @@ jobs:
         run: ./build-tsan/rt_safety_tests
 
   macos-arm64:
-    name: macOS Apple Silicon (Clang Release)
+    name: macOS Apple Silicon (Clang Release + Cross-Platform CTest + CLAP)
     runs-on: macos-14
     steps:
       - name: Checkout repository with submodules
@@ -92,8 +107,8 @@ jobs:
       - name: Configure (Release)
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build Cross-Platform Targets
-        run: cmake --build build --target audio_core rt_safety_tests golden_master_tool cli_synth ab_summing_shootout -j"$(sysctl -n hw.ncpu)"
+      - name: Build Cross-Platform Targets & CLAP Plugin
+        run: cmake --build build --target audio_core rt_safety_tests golden_master_tool test_dsp_core test_mixer_engine test_sampling_wsola dsp_benchmark cli_synth ab_summing_shootout aethel_liquid_ode_clap -j"$(sysctl -n hw.ncpu)"
 
       - name: Run Cross-Platform CTest Suite
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -j"$(sysctl -n hw.ncpu)"

@@ -217,6 +217,40 @@ add_executable(golden_master_tool
 target_link_libraries(golden_master_tool PRIVATE audio_core)
 add_test(NAME GoldenMasterVerify COMMAND golden_master_tool --verify)
 
+# Reproducible DSP Throughput & RT Callback Jitter Benchmark
+add_executable(dsp_benchmark
+    examples/dsp_benchmark.cpp
+)
+target_link_libraries(dsp_benchmark PRIVATE audio_core)
+
+# Cross-Platform Modular Test Suites
+add_executable(test_dsp_core
+    tests/test_dsp_core.cpp
+)
+target_link_libraries(test_dsp_core PRIVATE audio_core)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_dsp_core PRIVATE -UNDEBUG)
+endif()
+add_test(NAME DspCoreTests COMMAND test_dsp_core)
+
+add_executable(test_mixer_engine
+    tests/test_mixer_engine.cpp
+)
+target_link_libraries(test_mixer_engine PRIVATE audio_core)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_mixer_engine PRIVATE -UNDEBUG)
+endif()
+add_test(NAME MixerEngineTests COMMAND test_mixer_engine)
+
+add_executable(test_sampling_wsola
+    tests/test_sampling_wsola.cpp
+)
+target_link_libraries(test_sampling_wsola PRIVATE audio_core)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_sampling_wsola PRIVATE -UNDEBUG)
+endif()
+add_test(NAME SamplingWsolaTests COMMAND test_sampling_wsola)
+
 if (UNIX AND NOT ANDROID)
     # Standalone WebMixer Daemon & Remote WebSocket Bridge
     add_executable(webmixer_daemon
@@ -226,20 +260,29 @@ if (UNIX AND NOT ANDROID)
 endif()
 
 if (UNIX AND NOT APPLE AND NOT ANDROID)
-    add_executable(audio_tests
-        tests/test_main.cpp
+    add_executable(test_sequencer_midi
+        tests/test_sequencer_midi.cpp
     )
-    target_link_libraries(audio_tests PRIVATE audio_core)
+    target_link_libraries(test_sequencer_midi PRIVATE audio_core)
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(audio_tests PRIVATE -UNDEBUG)
+        target_compile_options(test_sequencer_midi PRIVATE -UNDEBUG)
     endif()
-    add_test(NAME AudioCoreTestSuite COMMAND audio_tests)
+    add_test(NAME SequencerMidiTests COMMAND test_sequencer_midi)
+
+    add_executable(test_network_platform
+        tests/test_network_platform.cpp
+    )
+    target_link_libraries(test_network_platform PRIVATE audio_core)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_network_platform PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME NetworkPlatformTests COMMAND test_network_platform)
 
     if (AUDIO_CORE_RUN_TESTS_POST_BUILD)
-        add_custom_command(TARGET audio_tests POST_BUILD
-            COMMAND audio_tests
-            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-            COMMENT "Running audio-engine-core automated verification suite..."
+        add_custom_target(run_all_audio_tests ALL
+            COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+            DEPENDS rt_safety_tests golden_master_tool test_dsp_core test_mixer_engine test_sampling_wsola test_sequencer_midi test_network_platform
+            COMMENT "Running audio-engine-core modular CTest suites..."
         )
     endif()
 
@@ -308,18 +351,40 @@ if (UNIX AND NOT APPLE AND NOT ANDROID)
 endif()
 
 # ============================================================================
-# Standalone Audio Plugins (CLAP & VST3 for Renoise / Bitwig / Reaper)
+# Standalone Audio Plugins (CLAP & optional VST3 via clap-wrapper)
 # ============================================================================
+option(AUDIO_CORE_BUILD_CLAP_PLUGIN "Build native Aethel Liquid ODE CLAP plugin" ON)
 option(BUILD_STANDALONE_PLUGINS "Build Standalone Audio Plugins (CLAP & VST3)" ON)
-if (BUILD_STANDALONE_PLUGINS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap-wrapper/CMakeLists.txt")
-    set(CLAP_WRAPPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(CLAP_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap" CACHE PATH "" FORCE)
-    set(VST3_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3sdk" CACHE PATH "" FORCE)
-    set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES FALSE CACHE BOOL "" FORCE)
-    add_subdirectory(third_party/clap-wrapper third_party/clap-wrapper-build EXCLUDE_FROM_ALL)
-    add_subdirectory(plugins/aethel_liquid_ode)
-elseif (BUILD_STANDALONE_PLUGINS)
-    message(STATUS "CLAP/VST3 SDKs not present in third_party/: skipping standalone plugin targets.")
+
+if (AUDIO_CORE_BUILD_CLAP_PLUGIN OR BUILD_STANDALONE_PLUGINS)
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap-wrapper/CMakeLists.txt" AND
+        EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include/clap/clap.h" AND
+        EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3sdk/CMakeLists.txt")
+        set(AETHEL_HAS_CLAP_WRAPPER TRUE)
+        set(CLAP_WRAPPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(CLAP_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap" CACHE PATH "" FORCE)
+        set(VST3_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3sdk" CACHE PATH "" FORCE)
+        set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES FALSE CACHE BOOL "" FORCE)
+        set(CLAP_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include")
+        add_subdirectory(third_party/clap-wrapper third_party/clap-wrapper-build EXCLUDE_FROM_ALL)
+        add_subdirectory(plugins/aethel_liquid_ode)
+    elseif (AUDIO_CORE_BUILD_CLAP_PLUGIN)
+        set(AETHEL_HAS_CLAP_WRAPPER FALSE)
+        if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include/clap/clap.h")
+            set(CLAP_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include")
+        else()
+            include(FetchContent)
+            FetchContent_Declare(
+                clap_sdk
+                GIT_REPOSITORY https://github.com/free-audio/clap.git
+                GIT_TAG 1.2.2
+                GIT_SHALLOW TRUE
+            )
+            FetchContent_Populate(clap_sdk)
+            set(CLAP_INCLUDE_DIR "${clap_sdk_SOURCE_DIR}/include")
+        endif()
+        add_subdirectory(plugins/aethel_liquid_ode)
+    endif()
 endif()
 
 

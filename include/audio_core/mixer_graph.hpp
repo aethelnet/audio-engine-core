@@ -743,8 +743,7 @@ public:
         // 1. Process Modular Insert Slots (Baxandall EQ, ButterComp2, MultiHeadOde, PurestDrive, WASM)
         if (!m_dsp_bypass.load(std::memory_order_relaxed)) {
             for (size_t s = 0; s < m_slots.size(); ++s) {
-                auto* proc = m_slots[s].processor();
-                if (proc) {
+                m_slots[s].with_active_processor([&](IProcessor* proc) noexcept {
                     const uint32_t num_p = std::min<uint32_t>(static_cast<uint32_t>(kMaxSlotParams), proc->parameter_count());
                     for (uint32_t p = 0; p < num_p; ++p) {
                         if (m_slot_automation_enabled[s][p].load(std::memory_order_relaxed)) {
@@ -752,7 +751,7 @@ public:
                             proc->set_parameter(p, val);
                         }
                     }
-                }
+                });
 
                 const Sample* sc_l = nullptr;
                 const Sample* sc_r = nullptr;
@@ -2415,9 +2414,7 @@ public:
             case protocol::MixerCommandType::SetTrackSlotParam: {
                 if (auto* trk = get_track(cmd.target_id)) {
                     if (cmd.secondary_id < kMaxTrackInsertSlots) {
-                        if (auto* proc = trk->slot(cmd.secondary_id).processor()) {
-                            proc->set_parameter(cmd.flags, cmd.value1);
-                        }
+                        trk->slot(cmd.secondary_id).set_parameter_rt(cmd.flags, cmd.value1);
                     }
                 }
                 break;
@@ -2432,9 +2429,7 @@ public:
             case protocol::MixerCommandType::SetBusSlotParam: {
                 AudioBus* bus = (cmd.target_id == 0) ? &m_master_bus : get_bus(cmd.target_id);
                 if (bus && cmd.secondary_id < kMaxBusInsertSlots) {
-                    if (auto* proc = bus->slot(cmd.secondary_id).processor()) {
-                        proc->set_parameter(cmd.flags, cmd.value1);
-                    }
+                    bus->slot(cmd.secondary_id).set_parameter_rt(cmd.flags, cmd.value1);
                 }
                 break;
             }

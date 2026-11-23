@@ -113,61 +113,65 @@ Full multitrack timeline editing and dynamic sample arrangement:
 
 ## 3. Test Suite & Verification Matrix
 
-The CTest verification matrix runs three independent suites:
-1. **`AudioCoreTestSuite`** (`95 / 95` subsystem unit & integration tests on Linux)
-2. **`RealTimeSafetyTests`** (`5 / 5` cross-platform runtime tests: thread-local `operator new` allocation trap proving **0 heap allocations** across `Engine::process_interleaved()` and `RealtimeScheduler::acquire_realtime_priority()`, hardware FTZ/DAZ denormal protection on `x86_64` & `ARM64`, and multi-threaded TSan stress tests for `InsertSlot` lock-free hot-swap & `RingBuffer` SPSC)
-3. **`GoldenMasterVerify`** (`10 / 10` bit-exact PCM24 FNV-1a / CRC-32 audio regression checks)
+The CTest verification matrix runs **7 parallelizable suites** (5 cross-platform suites on Linux + macOS, plus 2 Linux hardware/network suites):
+1. **`RealTimeSafetyTests`** (`tests/test_rt_safety.cpp` — cross-platform): runtime thread-local `operator new` allocation trap proving **0 heap allocations** across `Engine::process_interleaved()` and `RealtimeScheduler::acquire_realtime_priority()`, hardware FTZ/DAZ denormal protection (`x86_64` & `ARM64`), and multi-threaded TSan stress tests for `InsertSlot` RCU hot-swap & SPSC `RingBuffer`.
+2. **`GoldenMasterVerify`** (`examples/golden_master_tool.cpp` — cross-platform): **10 / 10** canonical audio regression checks (`< 0.01 dB` Peak/RMS/Crest + exact zero crossings cross-platform; bit-exact PCM24 FNV64/CRC32 via `--strict`).
+3. **`DspCoreTests`** (`tests/test_dsp_core.cpp` — cross-platform, 16 suites): SVF/Biquad/Liquid ODE filters, Vactrol & Buchla 292 LPG, MultiHead ODE, Lookahead LR4 DNL, TransientShaper, Airwindows suite.
+4. **`MixerEngineTests`** (`tests/test_mixer_engine.cpp` — cross-platform, 28 suites): Lock-free `MixerGraph`, PDC, parameter ramping, `InsertSlot` circuit-breaker, WASM host/sidechain, automation curves, MSEG synth, offline bounce, Undo/Redo.
+5. **`SamplingWsolaTests`** (`tests/test_sampling_wsola.cpp` — cross-platform, 19 suites): `DiskStreamer`, Hermite resampling, WSOLA / `TransientWarpWsola`, `TransientDetector`, `ArrangerTrack` warp-pins & auto-crossfades.
+6. **`SequencerMidiTests`** (`tests/test_sequencer_midi.cpp` — Linux, 21 suites): `StepSequencer` ratcheting, `ClipLauncher`, Tracker LPB/TPL, Scala `.scl` microtonal tuning, ALSA RawMIDI/Seq hotplug, MTC/SPP sync, MIDI learn.
+7. **`NetworkPlatformTests`** (`tests/test_network_platform.cpp` — Linux, 11 suites): PipeWire filter/discovery, IEEE 1588 PTPv2 boundary clock, AES67 AoIP, Ableton Link, WebSocket bridge.
 
 ```bash
-$ ctest --test-dir build --output-on-failure
-    Test #1: RealTimeSafetyTests ...............   Passed
-    Test #2: GoldenMasterVerify ................   Passed
-    Test #3: AudioCoreTestSuite ................   Passed
-
-[TEST 01..10] State-Variable Filters & Anti-Aliased Resampling:  PASSED
-[TEST 11..20] Liquid Vactrol Opto-Leveler & Buchla 292 LPG:       PASSED
-[TEST 21..30] Multi-Head ODE Compressor & Transient Lookahead:    PASSED
-[TEST 31..40] WSOLA Time-Stretching & Decoupled Pitch Shifting:   PASSED
-[TEST 41..48] PTPv2 Boundary Clock, BMCA & AES67 AoIP Framing:    PASSED
-[TEST 49..52] Atomic Lock-Free WASM Sandboxing & Gas Watchdogs:   PASSED
-[TEST 53]     Golden Master Audio Checksum Suite (10/10 Bit-Exact): PASSED
-[TEST 54]     Plugin Delay Compensation (PDC Phase Alignment):    PASSED
-[TEST 55]     Sample-Accurate Parameter Ramping (Anti-Zipper):    PASSED
-[TEST 56]     Disk-Streaming & Lock-Free Voice Prefetching:       PASSED
-[TEST 57]     Airwindows DeRez2 Bit & Sample-Rate Reduction:      PASSED
-[TEST 58]     Airwindows ClipOnly2 Ultrasonic Wavefolding:        PASSED
-[TEST 59]     Interstage Transformer Saturation & Resonance:      PASSED
-[TEST 60]     Session & Rack Preset Serialization (Pure C++20):   PASSED
-[TEST 61]     WebSocket Bridge, RFC 6455 Handshake & WebMixer:    PASSED
-[TEST 62..70] Timeline Scrubbing, SPP & MTC Full Frame SysEx:     PASSED
-[TEST 71..75] MIDI Learn Parameter Routing & Automation Bridge:   PASSED
-[TEST 76..80] Lookahead Multiband DNL & LR4 4-Way Crossover:      PASSED
-[TEST 81]     RTKit Real-Time Scheduling Client & Bounded Budget: PASSED
-[TEST 82]     Sononym & Renoise Sample Asset Pool & .aethel Bundle: PASSED
-[TEST 83]     Arranger Slip-Editing, Cross-Track & Fade Ramps:     PASSED
-[TEST 84]     Arranger Multi-Clip Sequencing, Razor & Auto-Crossfades: PASSED
-[TEST 85]     Arranger WSOLA Time-Stretching, Edge-Drag & Pitch Shift: PASSED
-[TEST 86]     Transient-Warp WSOLA & Drum Punch Preservation:     PASSED
-[TEST 87]     Multiband Transient Span & Ghost-Note Resolution:   PASSED
-[TEST 88]     Arranger Warp-Pins, Elastic Audio & Groove Quant:   PASSED
-[TEST 89]     Sovereign Real-Time Transient Shaper Insert:        PASSED
-[TEST 90]     Unified DAW Undo/Redo Command Engine:               PASSED
-[TEST 91]     Tracker Timing Engine (LPB / TPL Micro-Ticks):      PASSED
-[TEST 92]     Instrument Phrase Arpeggiator & Drum Variations:    PASSED
-[TEST 93]     Microtonal Scala (.scl) Tuning Engine:              PASSED
-[TEST 94]     Live MIDI Phrase Routing & Track Arpeggiation:      PASSED
-[TEST 95]     Step Sequencer Substep Ratcheting & Decay:          PASSED
+$ ctest --test-dir build --output-on-failure -j$(nproc)
+    Test #1: RealTimeSafetyTests ..............   Passed
+    Test #2: GoldenMasterVerify ...............   Passed
+    Test #3: DspCoreTests .....................   Passed
+    Test #4: MixerEngineTests .................   Passed
+    Test #5: SamplingWsolaTests ...............   Passed
+    Test #6: SequencerMidiTests ...............   Passed
+    Test #7: NetworkPlatformTests .............   Passed
 ```
 
 ---
 
-## 4. Quickstart & Build Instructions
+## 4. Performance Benchmarks & CLAP Plugin
+
+### 4.1 DSP Throughput & Callback Jitter (`dsp_benchmark`)
+Measured in Release (`-O3`, GCC 16.2.1, `x86_64`, AMD Ryzen 9 9950X, 48 kHz, **64-frame blocks / 1,333.3 µs RT deadline**):
+
+| Processor / Subsystem | ns / frame | MFrames / s | Realtime Speedup | % of 64-Frame Budget |
+| :--- | ---: | ---: | ---: | ---: |
+| **Airwindows ClipOnly2** | 0.95 | 1,048.01 | 21,833.62x | 0.00% |
+| **Airwindows ButterComp2** | 3.18 | 314.20 | 6,545.73x | 0.02% |
+| **Airwindows PurestDrive** | 3.97 | 252.11 | 5,252.35x | 0.02% |
+| **TransientShaper** | 6.56 | 152.36 | 3,174.11x | 0.03% |
+| **LiquidMultimodeFilter (ODE LP)** | 9.18 | 108.91 | 2,268.97x | 0.04% |
+| **Airwindows Baxandall EQ** | 15.87 | 63.01 | 1,312.63x | 0.08% |
+| **LiquidVactrol (Buchla 292 LPG)** | 57.99 | 17.24 | 359.27x | 0.28% |
+| **LookaheadDnl (4-Way LR4)** | 59.57 | 16.79 | 349.74x | 0.29% |
+| **MultiHeadOdeCompressor** | 68.53 | 14.59 | 303.99x | 0.33% |
+| **MixerGraph (8 Tracks + 2 Buses + 16 FX)** | 182.41 | 5.48 | 114.21x | 0.88% |
+
+**End-to-End `Engine::process_interleaved()` Callback Latency (5,000 × 64-frame blocks, 4 tracks + 8 inserts + polyphonic synth):**
+- `p50`: **16.93 µs** (`1.27%` of 1,333.3 µs deadline) | `p95`: **20.09 µs** (`1.51%`) | `p99`: **24.70 µs** (`1.85%`) | `p99.9`: **179.94 µs** (`13.50%`)
+
+Reproduce locally: `./build/dsp_benchmark`
+
+### 4.2 Standalone CLAP Audio Plugin (`Aethel Liquid ODE.clap`)
+`plugins/aethel_liquid_ode/` packages the continuous-time trapezoidal ODE multimode filter (`Lowpass`, `Highpass`, `Bandpass`) and `Buchla 292 LPG` vactrol engine as a standalone **CLAP** plugin (`build/plugins/assets/Aethel Liquid ODE.clap`, with optional VST3 via `clap-wrapper`):
+- **RT-Safe & DAW-Ready**: Atomic parameter/state synchronization, non-destructive `CLAP_EVENT_PARAM_MOD` modulation offsets, 5 ms anti-zipper exponential parameter smoothing, hardware `ScopedNoDenormals`, and deterministic binary state save/load.
+- **Validated**: Verified against official `clap-validator` (`0.4.1`) in CI (`clap-validator validate "build/plugins/assets/Aethel Liquid ODE.clap"`).
+
+---
+
+## 5. Quickstart & Build Instructions
 
 ### Prerequisites
 - C++20 compliant compiler (`GCC 11+`, `Clang 14+`)
 - `CMake 3.20+`
 - **Linux optional**: `libpipewire-0.3-dev`, `libsystemd-dev` (RTKit D-Bus), `libasound2-dev` (ALSA RawMIDI/Seq), `libglfw3-dev` (for `aethel_desk` GUI)
-- **macOS (Apple Silicon / x86_64)**: Xcode Command Line Tools (`audio_core`, `rt_safety_tests`, `golden_master_tool`, `cli_synth`, `ab_summing_shootout` build natively against CoreAudio)
+- **macOS (Apple Silicon / x86_64)**: Xcode Command Line Tools (`audio_core`, `rt_safety_tests`, `golden_master_tool`, `test_dsp_core`, `test_mixer_engine`, `test_sampling_wsola`, `dsp_benchmark`, `Aethel Liquid ODE.clap` build natively against CoreAudio)
 
 ### Building & Running Tests
 ```bash
@@ -178,19 +182,19 @@ cd audio-engine-core
 # Configure with CMake (Release mode recommended for auto-vectorization)
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-# Compile all targets
+# Compile all targets (engine, modular tests, dsp_benchmark, Aethel Liquid ODE.clap)
 cmake --build build -j$(nproc)
 
-# Run full CTest suite (RealTimeSafetyTests + GoldenMasterVerify + AudioCoreTestSuite)
-ctest --test-dir build --output-on-failure
+# Run full modular CTest suite
+ctest --test-dir build --output-on-failure -j$(nproc)
 ```
 
 ### Sanitizer Verification (ASan + UBSan & ThreadSanitizer)
 ```bash
 # AddressSanitizer + UndefinedBehaviorSanitizer
 cmake -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_ASAN=ON
-cmake --build build-asan --target rt_safety_tests golden_master_tool audio_tests -j$(nproc)
-ctest --test-dir build-asan --output-on-failure
+cmake --build build-asan --target rt_safety_tests golden_master_tool test_dsp_core test_mixer_engine test_sampling_wsola test_sequencer_midi test_network_platform -j$(nproc)
+ctest --test-dir build-asan --output-on-failure -j$(nproc)
 
 # ThreadSanitizer (concurrent InsertSlot hot-swap, Engine RT loop, SPSC RingBuffer)
 cmake -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_TSAN=ON
@@ -209,56 +213,62 @@ cmake --build build-tsan --target rt_safety_tests -j$(nproc)
 
 ---
 
-## 5. Directory Structure
+## 6. Directory Structure
 
 ```
  audio-engine-core/
  ├── .github/workflows/
- │   └── ci.yml                # Linux GCC, Clang ASan/UBSan/TSan & macOS ARM64 CI
- ├── backends/                 # Desktop (miniaudio), Linux PipeWire, Android AAudio
+ │   └── ci.yml                  # Linux GCC, Clang ASan/UBSan/TSan, clap-validator & macOS ARM64 CI
+ ├── backends/                   # Desktop (miniaudio), Linux PipeWire, Android AAudio
  ├── include/audio_core/
- │   ├── analysis/             # Golden Master Checksums, TransientDetector, Measurement
- │   ├── clock/                # TimelineClock, Ableton Link Bridge
- │   ├── dsp/                  # Liquid ODE, Vactrol, Cytomic SVF, LR4, Airwindows DSP
- │   ├── midi/                 # ALSA RawMIDI/Sequencer, MIDI Learn, Sync/MTC
- │   ├── modulation/           # MSEG, LFO, Polyphonic Synth, ModulationMatrix
- │   ├── network/              # IEEE 1588 PTPv2, AES67 AoIP, WebSocket Bridge
- │   ├── platform/             # OS/Arch Detection, FTZ/DAZ ScopedNoDenormals
- │   ├── protocol/             # 32-Byte Cache-Aligned MixerCommand & Telemetry Packets
- │   ├── routing/              # Universal Routing Matrix, Automation Curves, MSEG Bridge
- │   ├── sampling/             # DiskStreamer, WSOLA Stretcher, VariSpeed, AssetPool
- │   ├── sequencer/            # ArrangerTrack, ClipLauncher, StepSequencer, Tracker
- │   ├── serialization/        # Pure C++20 Session & Rack Preset Serializer
- │   ├── threading/            # RTKit/SCHED_FIFO RealtimeScheduler, AudioWorkerPool
- │   ├── tuning/               # Scala (.scl) Microtonal Tuning Engine
- │   ├── ui/                   # Modular 500-Series ImGui Widgets & Theme
- │   ├── undo/                 # Real-Time Decoupled DAW Undo/Redo Engine
- │   ├── engine.hpp            # Top-Level Audio Engine & Offline Bounce
- │   ├── insert_slot.hpp       # RCU Epoch Hot-Swap InsertSlot & Circuit Breaker
- │   ├── mixer_graph.hpp       # Lock-Free Multi-Track Mixer Graph & PDC
- │   └── ring_buffer.hpp       # Cache-Line-Aligned Lock-Free SPSC Ring Buffer
+ │   ├── analysis/               # Golden Master Checksums, TransientDetector, Measurement
+ │   ├── clock/                  # TimelineClock, Ableton Link Bridge
+ │   ├── dsp/                    # Liquid ODE, Vactrol, Cytomic SVF, LR4, Airwindows DSP
+ │   ├── midi/                   # ALSA RawMIDI/Sequencer, MIDI Learn, Sync/MTC
+ │   ├── modulation/             # MSEG, LFO, Polyphonic Synth, ModulationMatrix
+ │   ├── network/                # IEEE 1588 PTPv2, AES67 AoIP, WebSocket Bridge
+ │   ├── platform/               # OS/Arch Detection, FTZ/DAZ ScopedNoDenormals
+ │   ├── protocol/               # 32-Byte Cache-Aligned MixerCommand & Telemetry Packets
+ │   ├── routing/                # Universal Routing Matrix, Automation Curves, MSEG Bridge
+ │   ├── sampling/               # DiskStreamer, WSOLA Stretcher, VariSpeed, AssetPool
+ │   ├── sequencer/              # ArrangerTrack, ClipLauncher, StepSequencer, Tracker
+ │   ├── serialization/          # Pure C++20 Session & Rack Preset Serializer
+ │   ├── threading/              # RTKit/SCHED_FIFO RealtimeScheduler, AudioWorkerPool
+ │   ├── tuning/                 # Scala (.scl) Microtonal Tuning Engine
+ │   ├── ui/                     # Modular 500-Series ImGui Widgets & Theme
+ │   ├── undo/                   # Real-Time Decoupled DAW Undo/Redo Engine
+ │   ├── engine.hpp              # Top-Level Audio Engine & Offline Bounce
+ │   ├── insert_slot.hpp         # RCU Epoch Hot-Swap InsertSlot & Circuit Breaker
+ │   ├── mixer_graph.hpp         # Lock-Free Multi-Track Mixer Graph & PDC
+ │   └── ring_buffer.hpp         # Cache-Line-Aligned Lock-Free SPSC Ring Buffer
  ├── plugins/
- │   ├── aethel_liquid_ode/    # Standalone CLAP & VST3 Plugin (clap-wrapper)
- │   └── */                    # Sandboxed Rust -> WebAssembly DSP Modules
+ │   ├── aethel_liquid_ode/      # Standalone CLAP (& optional VST3) Plugin
+ │   └── */                      # Sandboxed Rust -> WebAssembly DSP Modules
  ├── src/
- │   ├── engine.cpp            # Engine RT Callback & Offline Bounce
- │   ├── wasm_host.cpp         # Wasm3 Gas-Metered Sandboxed Plugin Host
- │   └── wasm/                 # Browser AudioWorklet C++20 WASM DSP Exports
+ │   ├── engine.cpp              # Engine RT Callback & Offline Bounce
+ │   ├── wasm_host.cpp           # Wasm3 Gas-Metered Sandboxed Plugin Host
+ │   └── wasm/                   # Browser AudioWorklet C++20 WASM DSP Exports
  ├── tests/
- │   ├── test_main.cpp         # 95 Subsystem Unit & Integration Test Suites
- │   └── test_rt_safety.cpp    # Alloc-Trap, FTZ/DAZ & TSan Concurrency Stress Suite
+ │   ├── test_common.hpp         # Shared Test Assertions
+ │   ├── test_dsp_core.cpp       # 16 DSP, Filter, Dynamics & Golden Master Suites
+ │   ├── test_mixer_engine.cpp   # 28 MixerGraph, PDC, WASM, Automation & Undo Suites
+ │   ├── test_sampling_wsola.cpp # 19 Sampling, DiskStreamer, WSOLA & Arranger Suites
+ │   ├── test_sequencer_midi.cpp # 21 Sequencer, Tracker, Scala Tuning & ALSA MIDI Suites
+ │   ├── test_network_platform.cpp # 11 PipeWire, PTPv2, AoIP, Link & WebSocket Suites
+ │   └── test_rt_safety.cpp      # Alloc-Trap, FTZ/DAZ & TSan Concurrency Stress Suite
  ├── examples/
- │   ├── aethel_desk.cpp       # ImGui Audio Workstation GUI
- │   ├── golden_master_tool.cpp# Bit-Exact Checksum Verification CLI
- │   └── ...                   # CLI Synth, WebMixer, PipeWire, PTP & ALSA Tools
- ├── web/                      # audio.aethelburg.network WebAudio / WASM Showcase
- ├── LICENSE                   # GNU AGPL-3.0
+ │   ├── dsp_benchmark.cpp       # Per-Processor Throughput & Callback Jitter Benchmark
+ │   ├── golden_master_tool.cpp  # Cross-Platform & Bit-Exact Checksum Verification CLI
+ │   ├── aethel_desk.cpp         # ImGui Audio Workstation GUI
+ │   └── ...                     # CLI Synth, WebMixer, PipeWire, PTP & ALSA Tools
+ ├── web/                        # audio.aethelburg.network WebAudio / WASM Showcase
+ ├── LICENSE                     # GNU AGPL-3.0
  └── CMakeLists.txt
 ```
 
 ---
 
-## 6. Attribution & Acknowledgements
+## 7. Attribution & Acknowledgements
 
 This project incorporates and adapts select analog-modeled DSP algorithms created by **Chris Johnson ([Airwindows](https://www.airwindows.com / https://github.com/airwindows/airwindows))**, originally released under the MIT License:
 - **Baxandall**: Precision high/low shelving filter curves with minimal phase distortion.
@@ -272,26 +282,26 @@ We express our gratitude to Chris Johnson for his monumental contribution to ope
 
 ---
 
-## 7. License
+## 8. License
 
 Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**.  
 See [`LICENSE`](LICENSE) for the full license text.
 
 ---
 
-## 8. Architectural Roadmap: Film Post-Production, Frame-Locked Hierarchies & Multi-User Sync
+## 9. Architectural Roadmap: Film Post-Production, Frame-Locked Hierarchies & Multi-User Sync
 
 To serve demanding film, broadcast, and game post-production pipelines alongside music production, the following milestone extensions are scheduled:
 
-### 8.1 Frame-Locked SMPTE Timecode & Sub-Frame Video Anchor Points
+### 9.1 Frame-Locked SMPTE Timecode & Sub-Frame Video Anchor Points
 - **Standard Timecode Engines**: Direct support for 23.976, 24, 25, 29.97 DF/NDF, 30, and 59.94/60 fps with sub-frame sample-accurate anchor points.
 - **Picture-Lock Clamping**: Audio clips and automation nodes can be tethered directly to video frame indices rather than musical bars/beats, guaranteeing zero drift across picture re-edits and frame-rate conversions.
 
-### 8.2 Hierarchical Clip Groups & Relational Motion (Parent-Child Anchor Graphs)
+### 9.2 Hierarchical Clip Groups & Relational Motion (Parent-Child Anchor Graphs)
 - **Decoupled from Audio Bus Routing**: Distinct separation between audio signal routing (e.g. Dialogue Bus, Foley Aux, Music Stem) and **Motion Hierarchies**.
 - **Relational Movement**: Linking secondary tracks (ADR, Foley, Room Tone, Sound Design) to primary anchor clips (e.g. Lead Dialogue). When an editor shifts, slips, or ripples the dialogue cut, all dependent tracks move in lockstep without requiring flat group tracks.
 - **Hierarchical Automation Offsetting**: Parent movement translates relative child automation lanes without destructive flattening.
 
-### 8.3 Multi-User Real-Time Project Collaboration (CRDT Engine)
+### 9.3 Multi-User Real-Time Project Collaboration (CRDT Engine)
 - **Distributed Session Graph**: Conflict-Free Replicated Data Types (CRDT / Yjs-inspired protocol) over WebSocket / AoIP.
 - **Concurrent Non-Destructive Editing**: Allows Foley artists, dialogue editors, and sound designers to work simultaneously within the same session timeline with lane-level locking, live cursor ghosting, and deterministic operational transformation.
