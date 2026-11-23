@@ -1,4 +1,5 @@
 #include "audio_core/engine.hpp"
+#include "audio_core/platform/platform_detect.hpp"
 #include "audio_core/serialization/session_serializer.hpp"
 #include "audio_core/sampling/wav_reader.hpp"
 
@@ -177,6 +178,7 @@ void Engine::set_plugin_parameter(uint32_t param_id, float value) noexcept {
 }
 
 void Engine::process_interleaved(Sample* output, uint32_t num_frames, uint32_t channels) noexcept {
+    platform::ScopedNoDenormals no_denormals;
     const auto start_time = std::chrono::steady_clock::now();
 
     // 1. Drain MIDI queue (lock-free)

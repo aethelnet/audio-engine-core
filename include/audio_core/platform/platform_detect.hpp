@@ -109,7 +109,64 @@
     #define AETHEL_CACHE_LINE_SIZE 64
 #endif
 
+#include <cstdint>
+
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#include <xmmintrin.h>
+#include <pmmintrin.h>
+#endif
+
 namespace audio_core::platform {
+
+// Enable hardware Flush-to-Zero (FTZ) and Denormals-Are-Zero (DAZ) to prevent
+// order-of-magnitude CPU stalls on subnormal floating-point decays in IIR filters.
+inline void enable_ftz_daz() noexcept {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
+    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    uint64_t fpcr = 0;
+    asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+    fpcr |= (1ULL << 24); // FZ bit
+    asm volatile("msr fpcr, %0" :: "r"(fpcr));
+#endif
+}
+
+// RAII guard for audio callback entry: enables FTZ/DAZ and restores previous
+// floating-point control state on scope exit.
+class ScopedNoDenormals {
+public:
+    ScopedNoDenormals() noexcept {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+        m_saved_state = _mm_getcsr();
+        _mm_setcsr(m_saved_state | 0x8040u); // FTZ (bit 15) + DAZ (bit 6)
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        uint64_t fpcr = 0;
+        asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+        m_saved_state = fpcr;
+        fpcr |= (1ULL << 24);
+        asm volatile("msr fpcr, %0" :: "r"(fpcr));
+#endif
+    }
+
+    ~ScopedNoDenormals() noexcept {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+        _mm_setcsr(m_saved_state);
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        asm volatile("msr fpcr, %0" :: "r"(m_saved_state));
+#endif
+    }
+
+    ScopedNoDenormals(const ScopedNoDenormals&) = delete;
+    ScopedNoDenormals& operator=(const ScopedNoDenormals&) = delete;
+
+private:
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+    unsigned int m_saved_state{0};
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    uint64_t m_saved_state{0};
+#endif
+};
 
 // ----------------------------------------------------------------------------
 // Runtime Platform Query Helper

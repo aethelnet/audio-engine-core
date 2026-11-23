@@ -12,6 +12,7 @@
 #endif
 
 #include "backends/desktop/desktop_backend.hpp"
+#include "audio_core/platform/platform_detect.hpp"
 #include "audio_core/threading/realtime_scheduler.hpp"
 #include <iostream>
 
@@ -32,6 +33,7 @@ DesktopBackend::~DesktopBackend() {
 }
 
 void DesktopBackend::miniaudio_data_callback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, uint32_t frameCount) {
+    platform::ScopedNoDenormals no_denormals;
     // Zero-overhead cached promotion to SCHED_FIFO priority 20 (via direct kernel or RTKit D-Bus)
     (void)threading::RealtimeScheduler::acquire_realtime_priority(20);
 

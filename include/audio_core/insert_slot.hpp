@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_core/types.hpp"
+#include "audio_core/platform/platform_detect.hpp"
 #include <memory>
 #include <atomic>
 #include <string_view>
@@ -12,19 +13,11 @@
 #include <algorithm>
 #include <cstring>
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-#include <xmmintrin.h>
-#include <pmmintrin.h>
-#endif
-
 namespace audio_core {
 
 // Enable Flush-to-Zero and Denormals-are-Zero to prevent CPU pipeline stalls
 inline void enable_ftz_daz() noexcept {
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-#endif
+    platform::enable_ftz_daz();
 }
 
 // ============================================================================
@@ -112,12 +105,12 @@ public:
     InsertSlot& operator=(InsertSlot&&) = delete;
 
     void init(uint32_t sample_rate) noexcept {
-        if (sample_rate > 0) m_sample_rate = sample_rate;
+        if (sample_rate > 0) m_sample_rate.store(sample_rate, std::memory_order_release);
         update_dc_coeff();
         reset();
         IProcessor* proc = m_active_processor.load(std::memory_order_acquire);
         if (proc) {
-            proc->init(m_sample_rate);
+            proc->init(m_sample_rate.load(std::memory_order_acquire));
         }
     }
 
@@ -138,23 +131,34 @@ public:
 
     // Atomic Lock-Free Processor Hot-Swap:
     // Safely swaps active processor pointer without memory allocation or blocking in audio thread.
-    // Old processor is safely deferred in the graveyard until audio thread clears the epoch.
+    // Old processor is safely deferred in the graveyard until audio thread clears the quiescent epoch.
     void swap_processor(std::shared_ptr<IProcessor> new_proc) noexcept {
         if (new_proc) {
-            new_proc->init(m_sample_rate);
+            new_proc->init(m_sample_rate.load(std::memory_order_acquire));
+            new_proc->reset();
         }
 
         std::lock_guard<std::mutex> lock(m_control_mutex);
-        const uint64_t current_epoch = m_audio_block_epoch.load(std::memory_order_acquire);
-
-        if (m_owned_processor) {
-            m_graveyard.push_back(RetiredProcessor{std::move(m_owned_processor), current_epoch});
-        }
+        std::shared_ptr<IProcessor> old_proc = std::move(m_owned_processor);
         m_owned_processor = std::move(new_proc);
-        m_active_processor.store(m_owned_processor ? m_owned_processor.get() : nullptr, std::memory_order_release);
 
-        prune_graveyard_locked(current_epoch);
-        reset();
+        (void)m_active_processor.exchange(
+            m_owned_processor ? m_owned_processor.get() : nullptr,
+            std::memory_order_seq_cst
+        );
+
+        m_corrupt_samples_detected.store(0, std::memory_order_relaxed);
+        m_circuit_breaker_tripped.store(false, std::memory_order_relaxed);
+        m_has_fault.store(false, std::memory_order_relaxed);
+        m_consecutive_faults.store(0, std::memory_order_relaxed);
+        m_pending_dc_reset.store(true, std::memory_order_release);
+
+        const uint64_t snapshot_epoch = m_audio_epoch.load(std::memory_order_seq_cst);
+        if (old_proc) {
+            m_graveyard.push_back(RetiredProcessor{std::move(old_proc), snapshot_epoch});
+        }
+
+        prune_graveyard_locked(snapshot_epoch);
     }
 
     void set_processor(std::shared_ptr<IProcessor> proc) noexcept {
@@ -231,7 +235,7 @@ public:
     }
 
     [[nodiscard]] uint64_t audio_block_epoch() const noexcept {
-        return m_audio_block_epoch.load(std::memory_order_acquire);
+        return m_audio_epoch.load(std::memory_order_acquire) / 2;
     }
 
     [[nodiscard]] size_t graveyard_size() const noexcept {
@@ -241,7 +245,7 @@ public:
 
     void prune_graveyard() noexcept {
         std::lock_guard<std::mutex> lock(m_control_mutex);
-        const uint64_t current_epoch = m_audio_block_epoch.load(std::memory_order_acquire);
+        const uint64_t current_epoch = m_audio_epoch.load(std::memory_order_acquire);
         prune_graveyard_locked(current_epoch);
     }
 
@@ -252,9 +256,22 @@ public:
 
     inline void process_stereo(Sample* left, Sample* right, uint32_t frames,
                                const Sample* sc_left = nullptr, const Sample* sc_right = nullptr) noexcept {
-        m_audio_block_epoch.fetch_add(1, std::memory_order_relaxed);
+        m_audio_epoch.fetch_add(1, std::memory_order_seq_cst); // Odd: inside active RT audio block
+        struct EpochExitGuard {
+            std::atomic<uint64_t>& epoch;
+            ~EpochExitGuard() noexcept {
+                epoch.fetch_add(1, std::memory_order_seq_cst); // Even: quiescent outside RT block
+            }
+        } epoch_guard{m_audio_epoch};
 
-        IProcessor* proc = m_active_processor.load(std::memory_order_acquire);
+        if (m_pending_dc_reset.exchange(false, std::memory_order_acq_rel)) {
+            m_prev_x_l = 0.0f;
+            m_prev_y_l = 0.0f;
+            m_prev_x_r = 0.0f;
+            m_prev_y_r = 0.0f;
+        }
+
+        IProcessor* proc = m_active_processor.load(std::memory_order_seq_cst);
         if (m_bypass.load(std::memory_order_relaxed) || !proc || frames == 0) {
             return;
         }
@@ -285,7 +302,7 @@ public:
         // 3. Hardened Interceptor & Sanitizer Pass (Zero allocations)
         uint32_t bad_samples_in_block = 0;
         const bool dc_block = m_dc_block_enabled.load(std::memory_order_relaxed);
-        const float alpha = m_alpha;
+        const float alpha = m_alpha.load(std::memory_order_relaxed);
 
         for (uint32_t i = 0; i < frames; ++i) {
             float sl = left[i];
@@ -342,22 +359,23 @@ public:
 
 private:
     void update_dc_coeff() noexcept {
-        const float dt = 1.0f / static_cast<float>(m_sample_rate);
+        const float dt = 1.0f / static_cast<float>(m_sample_rate.load(std::memory_order_acquire));
         const float rc = 1.0f / (2.0f * std::numbers::pi_v<float> * kDefaultDcCutoffHz);
-        m_alpha = rc / (rc + dt);
+        m_alpha.store(rc / (rc + dt), std::memory_order_release);
     }
 
     void prune_graveyard_locked(uint64_t current_epoch) noexcept {
         auto it = std::remove_if(m_graveyard.begin(), m_graveyard.end(),
             [current_epoch](const RetiredProcessor& item) {
-                return (current_epoch >= item.retire_epoch + 2);
+                return ((item.retire_epoch & 1ULL) == 0ULL) || (current_epoch > item.retire_epoch);
             });
         m_graveyard.erase(it, m_graveyard.end());
     }
 
     // Atomic active processor pointer (lock-free read on real-time audio thread)
     std::atomic<IProcessor*> m_active_processor{nullptr};
-    std::atomic<uint64_t> m_audio_block_epoch{0};
+    std::atomic<uint64_t> m_audio_epoch{0};
+    std::atomic<bool> m_pending_dc_reset{false};
 
     // Control thread ownership & deferred reclamation graveyard
     mutable std::mutex m_control_mutex;
@@ -371,8 +389,8 @@ private:
     std::atomic<uint32_t> m_consecutive_faults{0};
     std::atomic<uint64_t> m_corrupt_samples_detected{0};
 
-    uint32_t m_sample_rate{48000};
-    float m_alpha{0.999346f};
+    std::atomic<uint32_t> m_sample_rate{48000};
+    std::atomic<float> m_alpha{0.999346f};
 
     float m_prev_x_l{0.0f};
     float m_prev_y_l{0.0f};

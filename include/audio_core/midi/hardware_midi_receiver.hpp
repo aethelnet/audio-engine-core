@@ -248,6 +248,13 @@ public:
         return true;
     }
 
+    bool connect_mock() noexcept {
+        close_device();
+        m_is_mock = true;
+        m_current_device_path = "Virtual / Mock MIDI Receiver";
+        return true;
+    }
+
     void close_device() noexcept {
         if (m_running.load(std::memory_order_relaxed)) {
             m_running.store(false, std::memory_order_release);

@@ -1,0 +1,99 @@
+name: AudioEngineCore CI
+
+on:
+  push:
+    branches:
+      - master
+      - main
+      - "feat/**"
+  pull_request:
+
+jobs:
+  linux-gcc-release:
+    name: Linux GCC Release (CTest + AllocTrap + GoldenMaster)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux audio and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            g++ \
+            pkg-config \
+            libpipewire-0.3-dev \
+            libsystemd-dev \
+            libasound2-dev
+
+      - name: Configure (Release)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Run CTest Suite
+        run: ctest --test-dir build --output-on-failure
+
+  linux-clang-sanitizers:
+    name: Linux Clang Sanitizers (ASan/UBSan + TSan)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Clang and Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            clang \
+            pkg-config \
+            libpipewire-0.3-dev \
+            libsystemd-dev \
+            libasound2-dev
+
+      - name: Configure & Build (ASan + UBSan)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_ASAN=ON
+          cmake --build build-asan --target rt_safety_tests golden_master_tool audio_tests -j"$(nproc)"
+
+      - name: Run ASan + UBSan Tests
+        run: ctest --test-dir build-asan --output-on-failure
+
+      - name: Configure & Build (TSan)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_TSAN=ON
+          cmake --build build-tsan --target rt_safety_tests -j"$(nproc)"
+
+      - name: Run TSan Concurrency Stress Suite
+        run: ./build-tsan/rt_safety_tests
+
+  macos-arm64:
+    name: macOS Apple Silicon (Clang Release)
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure (Release)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build Cross-Platform Targets
+        run: cmake --build build --target audio_core rt_safety_tests golden_master_tool cli_synth ab_summing_shootout -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run Cross-Platform CTest Suite
+        run: ctest --test-dir build --output-on-failure

@@ -228,7 +228,7 @@ public:
 
                     // 2. Decay End Frame: search from peak_frame until amplitude drops below 25% of peak_amp
                     uint32_t max_decay = std::min(frames, peak_frame + std::min(1920u, (m_sample_rate * 40) / 1000));
-                    uint32_t decay_end = peak_frame + std::min(240u, (m_sample_rate * 5) / 1000);
+                    uint32_t decay_end = std::min(frames, peak_frame + std::min(240u, (m_sample_rate * 5) / 1000));
                     float decay_thresh = std::max(0.02f, 0.25f * peak_amp);
                     for (uint32_t s = peak_frame + 64; s < max_decay; ++s) {
                         if (std::abs(mono[s]) <= decay_thresh) {
@@ -237,8 +237,9 @@ public:
                         }
                         decay_end = s;
                     }
-                    decay_end = find_nearest_zero_crossing(mono.data(), decay_end, 32, frames);
+                    decay_end = find_nearest_zero_crossing(mono.data(), std::min(decay_end, frames - 1), 32, frames);
                     if (decay_end <= peak_frame) decay_end = std::min(frames, peak_frame + 240);
+                    decay_end = std::min(decay_end, frames);
 
                     // 3. Crest factor and energy over [onset_start, decay_end]
                     double span_sum_sq = 0.0;
@@ -301,13 +302,14 @@ public:
     // Helper: Find nearest zero crossing to avoid clicks during slicing
     [[nodiscard]] static uint32_t find_nearest_zero_crossing(const float* channel, uint32_t center_sample,
                                                              uint32_t max_search_radius, uint32_t total_frames) noexcept {
-        if (!channel || total_frames == 0) return center_sample;
+        if (!channel || total_frames == 0) return 0;
 
-        uint32_t best_sample = center_sample;
-        float min_abs = std::abs(channel[std::min(center_sample, total_frames - 1)]);
+        const uint32_t clamped_center = std::min(center_sample, total_frames - 1);
+        uint32_t best_sample = clamped_center;
+        float min_abs = std::abs(channel[clamped_center]);
 
-        uint32_t start = (center_sample > max_search_radius) ? (center_sample - max_search_radius) : 0;
-        uint32_t end = std::min(total_frames - 1, center_sample + max_search_radius);
+        uint32_t start = (clamped_center > max_search_radius) ? (clamped_center - max_search_radius) : 0;
+        uint32_t end = std::min(total_frames - 1, clamped_center + max_search_radius);
 
         for (uint32_t i = start; i < end; ++i) {
             // Check for true zero-crossing (sign change)

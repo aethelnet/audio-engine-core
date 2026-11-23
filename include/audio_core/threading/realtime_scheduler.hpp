@@ -79,8 +79,8 @@ public:
     }
 
     // Promotes the calling thread to real-time priority (default: priority 20, SCHED_FIFO)
-    // Cached per-thread so repetitive calls inside audio callbacks return in O(1) immediately.
-    static RealtimeResult acquire_realtime_priority(uint32_t priority = 20, uint32_t rttime_us = 200000) noexcept {
+    // Cached per-thread so repetitive calls inside audio callbacks return in O(1) with zero allocations.
+    static const RealtimeResult& acquire_realtime_priority(uint32_t priority = 20, uint32_t rttime_us = 200000) noexcept {
         static thread_local bool s_cached = false;
         static thread_local RealtimeResult s_result{};
 
@@ -103,8 +103,15 @@ public:
 #endif
     }
 
+#if defined(__linux__)
     // Promotes an explicit Linux thread TID to real-time priority.
     static RealtimeResult acquire_realtime_priority_for(pid_t tid, uint32_t priority = 20, uint32_t rttime_us = 200000) noexcept {
+#else
+    static RealtimeResult acquire_realtime_priority_for(int64_t tid, uint32_t priority = 20, uint32_t rttime_us = 200000) noexcept {
+        (void)tid;
+        (void)priority;
+        (void)rttime_us;
+#endif
         RealtimeResult res;
 #if !defined(__linux__)
         res.success = false;

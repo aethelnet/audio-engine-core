@@ -1,5 +1,6 @@
 #include "backends/pipewire/pipewire_backend.hpp"
 #include "audio_core/network/aoip_receiver.hpp"
+#include "audio_core/platform/platform_detect.hpp"
 
 #include <pipewire/pipewire.h>
 #include <pipewire/filter.h>
@@ -101,6 +102,7 @@ struct PipeWireBackend::Impl {
     explicit Impl(MixerGraph& m) : mixer(m) {}
 
     static void on_process(void* userdata, struct spa_io_position* position) noexcept {
+        platform::ScopedNoDenormals no_denormals;
         auto* self = static_cast<Impl*>(userdata);
         if (!self || !self->running.load(std::memory_order_relaxed)) {
             return;

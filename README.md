@@ -3,9 +3,10 @@
 > **High-Performance, Real-Time Safe C++20 Digital Signal Processing & Workstation Engine**  
 > *Deterministic Zero-Allocation Audio Path // Lock-Free SPSC Streaming // Plugin Delay Compensation (PDC) // Sample-Accurate Parameter Ramping // Golden Master Bit-Exact Verification*
 
+[![CI](https://github.com/aethelnet/audio-engine-core/actions/workflows/ci.yml/badge.svg)](https://github.com/aethelnet/audio-engine-core/actions/workflows/ci.yml)
 [![Standard: C++20](https://img.shields.io/badge/Language-C%2B%2B20-blue.svg)](#)
-[![CTest Suite: 95/95 Passed](https://img.shields.io/badge/CTest-95%2F95%20Passed%20(100%25)-brightgreen.svg)](#)
-[![Real-Time Safety: Zero Allocations](https://img.shields.io/badge/Real--Time-Zero%20Allocations%20%7C%20Lock--Free-success.svg)](#)
+[![CTest Suite: 95 + RT Safety + Golden Master](https://img.shields.io/badge/CTest-95%2F95%20%2B%20RT--Safety%20%2B%20Golden%20Master-brightgreen.svg)](#)
+[![Real-Time Safety: Zero Allocations](https://img.shields.io/badge/Real--Time-Zero%20Allocations%20%7C%20TSan%20Verified-success.svg)](#)
 [![RTKit: SCHED_FIFO Support](https://img.shields.io/badge/Linux%20RT-RTKit%20%7C%20SCHED__FIFO-blueviolet.svg)](#)
 [![Golden Master: Bit-Exact](https://img.shields.io/badge/Verification-Bit--Exact%20Golden%20Master-blueviolet.svg)](#)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-orange.svg)](LICENSE)
@@ -20,7 +21,7 @@ Designed for high-density digital audio workstations (DAWs), embedded installati
 
 ```
                                  [AUDIO THREAD / REAL-TIME DOMAIN]
-                                    (Zero Alloc, Zero Locks, SIMD)
+                           (Zero Alloc, Lock-Free, Hardware FTZ/DAZ, Planar)
                                                  │
     ┌────────────────────────────────────────────┴──────────────────────────────────────────┐
     │                                                                                       │
@@ -112,13 +113,17 @@ Full multitrack timeline editing and dynamic sample arrangement:
 
 ## 3. Test Suite & Verification Matrix
 
-The test harness runs under `ctest` and executes **89 comprehensive unit test suites** covering real-time guarantees, stability, and signal integrity.
+The CTest verification matrix runs three independent suites:
+1. **`AudioCoreTestSuite`** (`95 / 95` subsystem unit & integration tests on Linux)
+2. **`RealTimeSafetyTests`** (`5 / 5` cross-platform runtime tests: thread-local `operator new` allocation trap proving **0 heap allocations** across `Engine::process_interleaved()` and `RealtimeScheduler::acquire_realtime_priority()`, hardware FTZ/DAZ denormal protection on `x86_64` & `ARM64`, and multi-threaded TSan stress tests for `InsertSlot` lock-free hot-swap & `RingBuffer` SPSC)
+3. **`GoldenMasterVerify`** (`10 / 10` bit-exact PCM24 FNV-1a / CRC-32 audio regression checks)
 
 ```bash
-$ ./build/audio_tests
-===============================================================================
-   AUDIO ENGINE CORE: REAL-TIME DSP TEST HARNESS
-===============================================================================
+$ ctest --test-dir build --output-on-failure
+    Test #1: RealTimeSafetyTests ...............   Passed
+    Test #2: GoldenMasterVerify ................   Passed
+    Test #3: AudioCoreTestSuite ................   Passed
+
 [TEST 01..10] State-Variable Filters & Anti-Aliased Resampling:  PASSED
 [TEST 11..20] Liquid Vactrol Opto-Leveler & Buchla 292 LPG:       PASSED
 [TEST 21..30] Multi-Head ODE Compressor & Transient Lookahead:    PASSED
@@ -146,9 +151,12 @@ $ ./build/audio_tests
 [TEST 87]     Multiband Transient Span & Ghost-Note Resolution:   PASSED
 [TEST 88]     Arranger Warp-Pins, Elastic Audio & Groove Quant:   PASSED
 [TEST 89]     Sovereign Real-Time Transient Shaper Insert:        PASSED
-===============================================================================
-   89 / 89 UNIT TESTS PASSED (100.0% SUCCESS)
-===============================================================================
+[TEST 90]     Unified DAW Undo/Redo Command Engine:               PASSED
+[TEST 91]     Tracker Timing Engine (LPB / TPL Micro-Ticks):      PASSED
+[TEST 92]     Instrument Phrase Arpeggiator & Drum Variations:    PASSED
+[TEST 93]     Microtonal Scala (.scl) Tuning Engine:              PASSED
+[TEST 94]     Live MIDI Phrase Routing & Track Arpeggiation:      PASSED
+[TEST 95]     Step Sequencer Substep Ratcheting & Decay:          PASSED
 ```
 
 ---
@@ -158,28 +166,45 @@ $ ./build/audio_tests
 ### Prerequisites
 - C++20 compliant compiler (`GCC 11+`, `Clang 14+`)
 - `CMake 3.20+`
-- `libsndfile1-dev` (optional, for native WAV file decoding)
+- **Linux optional**: `libpipewire-0.3-dev`, `libsystemd-dev` (RTKit D-Bus), `libasound2-dev` (ALSA RawMIDI/Seq), `libglfw3-dev` (for `aethel_desk` GUI)
+- **macOS (Apple Silicon / x86_64)**: Xcode Command Line Tools (`audio_core`, `rt_safety_tests`, `golden_master_tool`, `cli_synth`, `ab_summing_shootout` build natively against CoreAudio)
 
 ### Building & Running Tests
 ```bash
-# Clone the repository
-git clone https://github.com/aethelnet/audio-engine-core.git
+# Clone the repository with submodules (wasm3 + Ableton Link + ASIO)
+git clone --recursive https://github.com/aethelnet/audio-engine-core.git
 cd audio-engine-core
 
-# Configure with CMake (Release mode recommended for SIMD vectorization)
+# Configure with CMake (Release mode recommended for auto-vectorization)
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 
 # Compile all targets
 cmake --build build -j$(nproc)
 
-# Run full CTest suite
+# Run full CTest suite (RealTimeSafetyTests + GoldenMasterVerify + AudioCoreTestSuite)
 ctest --test-dir build --output-on-failure
+```
+
+### Sanitizer Verification (ASan + UBSan & ThreadSanitizer)
+```bash
+# AddressSanitizer + UndefinedBehaviorSanitizer
+cmake -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_ASAN=ON
+cmake --build build-asan --target rt_safety_tests golden_master_tool audio_tests -j$(nproc)
+ctest --test-dir build-asan --output-on-failure
+
+# ThreadSanitizer (concurrent InsertSlot hot-swap, Engine RT loop, SPSC RingBuffer)
+cmake -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DAUDIO_CORE_ENABLE_TSAN=ON
+cmake --build build-tsan --target rt_safety_tests -j$(nproc)
+./build-tsan/rt_safety_tests
 ```
 
 ### Running the Golden Master Verification Tool
 ```bash
-# Execute bit-exact checksum verifier
+# Execute cross-platform golden master verifier (< 0.01 dB Peak/RMS/Crest + exact zero crossings)
 ./build/golden_master_tool --verify
+
+# Require strict bit-exact PCM24 FNV64/CRC32 hash equality on matching reference libm
+./build/golden_master_tool --verify --strict
 ```
 
 ---
@@ -188,28 +213,47 @@ ctest --test-dir build --output-on-failure
 
 ```
  audio-engine-core/
+ ├── .github/workflows/
+ │   └── ci.yml                # Linux GCC, Clang ASan/UBSan/TSan & macOS ARM64 CI
+ ├── backends/                 # Desktop (miniaudio), Linux PipeWire, Android AAudio
  ├── include/audio_core/
- │   ├── analysis/             # FFT, Spectrum, Golden Master Checksums
- │   ├── dynamics/             # Liquid ODE Compressor, Vactrol Opto-Leveler
- │   ├── dsp/                  # PurestDrive, TransientShaper, LookaheadDNL, ButterComp2
- │   ├── filters/              # Cytomic SVF, Buchla 292 LPG, LR4 Crossovers
- │   ├── modeled/              # Airwindows DSP: DeRez2, ClipOnly2, Interstage, Baxandall
- │   ├── network/              # IEEE 1588 PTPv2, AES67 RTP L24 Framing
- │   ├── routing/              # Universal Routing Matrix, PDC Delay Lines, MSEG Bridge
- │   ├── sampling/             # DiskStreamer, WSOLA Stretcher, Hermite Resampler, AssetPool
- │   ├── sequencer/            # Clip Launcher, Step Sequencer, Tracker Timing, Instrument Phrase
- │   ├── tuning/               # Scala .scl Parser, TuningTable, Microtonal Scale Dictionary
- │   ├── undo/                 # Real-Time Decoupled DAW Undo/Redo Command Engine
- │   ├── wasm/                 # Sandboxed Plugin Hot-Swap & Gas Watchdog
- │   ├── mixer_graph.hpp       # Lock-Free Multi-Track Mixer Graph
- │   └── ring_buffer.hpp       # Lock-Free SPSC Wait-Free Ring Buffer
- ├── src/                      # Implementation sources
- ├── tests/                    # 95 Automated Unit Test Suites
+ │   ├── analysis/             # Golden Master Checksums, TransientDetector, Measurement
+ │   ├── clock/                # TimelineClock, Ableton Link Bridge
+ │   ├── dsp/                  # Liquid ODE, Vactrol, Cytomic SVF, LR4, Airwindows DSP
+ │   ├── midi/                 # ALSA RawMIDI/Sequencer, MIDI Learn, Sync/MTC
+ │   ├── modulation/           # MSEG, LFO, Polyphonic Synth, ModulationMatrix
+ │   ├── network/              # IEEE 1588 PTPv2, AES67 AoIP, WebSocket Bridge
+ │   ├── platform/             # OS/Arch Detection, FTZ/DAZ ScopedNoDenormals
+ │   ├── protocol/             # 32-Byte Cache-Aligned MixerCommand & Telemetry Packets
+ │   ├── routing/              # Universal Routing Matrix, Automation Curves, MSEG Bridge
+ │   ├── sampling/             # DiskStreamer, WSOLA Stretcher, VariSpeed, AssetPool
+ │   ├── sequencer/            # ArrangerTrack, ClipLauncher, StepSequencer, Tracker
+ │   ├── serialization/        # Pure C++20 Session & Rack Preset Serializer
+ │   ├── threading/            # RTKit/SCHED_FIFO RealtimeScheduler, AudioWorkerPool
+ │   ├── tuning/               # Scala (.scl) Microtonal Tuning Engine
+ │   ├── ui/                   # Modular 500-Series ImGui Widgets & Theme
+ │   ├── undo/                 # Real-Time Decoupled DAW Undo/Redo Engine
+ │   ├── engine.hpp            # Top-Level Audio Engine & Offline Bounce
+ │   ├── insert_slot.hpp       # RCU Epoch Hot-Swap InsertSlot & Circuit Breaker
+ │   ├── mixer_graph.hpp       # Lock-Free Multi-Track Mixer Graph & PDC
+ │   └── ring_buffer.hpp       # Cache-Line-Aligned Lock-Free SPSC Ring Buffer
+ ├── plugins/
+ │   ├── aethel_liquid_ode/    # Standalone CLAP & VST3 Plugin (clap-wrapper)
+ │   └── */                    # Sandboxed Rust -> WebAssembly DSP Modules
+ ├── src/
+ │   ├── engine.cpp            # Engine RT Callback & Offline Bounce
+ │   ├── wasm_host.cpp         # Wasm3 Gas-Metered Sandboxed Plugin Host
+ │   └── wasm/                 # Browser AudioWorklet C++20 WASM DSP Exports
+ ├── tests/
+ │   ├── test_main.cpp         # 95 Subsystem Unit & Integration Test Suites
+ │   └── test_rt_safety.cpp    # Alloc-Trap, FTZ/DAZ & TSan Concurrency Stress Suite
  ├── examples/
  │   ├── aethel_desk.cpp       # ImGui Audio Workstation GUI
- │   └── golden_master_tool.cpp# Bit-Exact Checksum Verification CLI
-├── LICENSE                   # GNU AGPL-3.0
-└── CMakeLists.txt
+ │   ├── golden_master_tool.cpp# Bit-Exact Checksum Verification CLI
+ │   └── ...                   # CLI Synth, WebMixer, PipeWire, PTP & ALSA Tools
+ ├── web/                      # audio.aethelburg.network WebAudio / WASM Showcase
+ ├── LICENSE                   # GNU AGPL-3.0
+ └── CMakeLists.txt
 ```
 
 ---

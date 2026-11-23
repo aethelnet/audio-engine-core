@@ -309,6 +309,7 @@ public:
 // ============================================================================
 struct GoldenMasterDiff {
     bool passed{false};
+    bool bit_exact{false};
     std::string pipeline_name;
     uint64_t expected_fnv64{0};
     uint64_t actual_fnv64{0};
@@ -319,6 +320,10 @@ struct GoldenMasterDiff {
     float actual_peak_db{0.0f};
     float expected_rms_db{0.0f};
     float actual_rms_db{0.0f};
+    float expected_crest_db{0.0f};
+    float actual_crest_db{0.0f};
+    uint32_t expected_zero_crossings{0};
+    uint32_t actual_zero_crossings{0};
 
     float max_abs_diff{0.0f};
     size_t first_mismatch_frame{0};
@@ -329,8 +334,12 @@ struct GoldenMasterDiff {
 
     [[nodiscard]] std::string format_report() const {
         std::ostringstream ss;
-        if (passed) {
-            ss << "[PASS] " << pipeline_name << " (Bit-exact checksums & audio metrics verified)";
+        if (passed && bit_exact) {
+            ss << "[EXACT] " << pipeline_name << " (Bit-exact FNV64/CRC32 & audio metrics verified)";
+        } else if (passed) {
+            ss << "[PASS ~1ULP] " << pipeline_name
+               << " (Cross-libm metric match: Peak/RMS/Crest delta < 0.01 dB, exact zero crossings="
+               << actual_zero_crossings << ")";
         } else {
             ss << "[FAIL] REGRESSION DETECTED IN PIPELINE: " << pipeline_name << "\n"
                << "  -> Checksum Expected: 0x" << std::hex << std::uppercase << expected_fnv64
@@ -340,9 +349,10 @@ struct GoldenMasterDiff {
                << " (Delta: " << (actual_peak_db - expected_peak_db) << " dB)\n"
                << "  -> RMS dBFS: Exp " << expected_rms_db << " | Act " << actual_rms_db
                << " (Delta: " << (actual_rms_db - expected_rms_db) << " dB)\n"
-               << "  -> Max Sample Delta: " << max_abs_diff << "\n"
-               << "  -> First Mismatch: Frame " << std::dec << first_mismatch_frame
-               << " (Ch " << first_mismatch_channel << ") Exp " << expected_sample << " vs Act " << actual_sample;
+               << "  -> Crest dB: Exp " << expected_crest_db << " | Act " << actual_crest_db
+               << " (Delta: " << (actual_crest_db - expected_crest_db) << " dB)\n"
+               << "  -> Zero Crossings: Exp " << std::dec << expected_zero_crossings
+               << " | Act " << actual_zero_crossings;
         }
         return ss.str();
     }
@@ -756,7 +766,7 @@ public:
         return pipes;
     }
 
-    static bool verify_all(std::vector<GoldenMasterDiff>* diffs_out = nullptr) {
+    static bool verify_all(std::vector<GoldenMasterDiff>* diffs_out = nullptr, bool strict_hash = false) {
         auto pipelines = create_canonical_pipelines();
         bool all_passed = true;
 
@@ -781,17 +791,25 @@ public:
             diff.actual_peak_db = m.peak_dbfs;
             diff.expected_rms_db = ref.rms_dbfs;
             diff.actual_rms_db = m.rms_dbfs;
+            diff.expected_crest_db = ref.crest_factor_db;
+            diff.actual_crest_db = m.crest_factor_db;
+            diff.expected_zero_crossings = ref.zero_crossings;
+            diff.actual_zero_crossings = m.zero_crossings;
 
-            // Check bit-exact match or tight mathematical tolerance
-            bool hash_match = (m.pcm24_fnv1a64 == ref.fnv1a64 && m.pcm24_crc32 == ref.crc32);
-            bool metrics_match = (std::abs(m.peak_dbfs - ref.peak_dbfs) < 0.05f &&
-                                  std::abs(m.rms_dbfs - ref.rms_dbfs) < 0.05f &&
-                                  m.zero_crossings == ref.zero_crossings);
+            // Bit-exact match or cross-libm 1-ULP tight analytical tolerance
+            const bool hash_match = (m.pcm24_fnv1a64 == ref.fnv1a64 && m.pcm24_crc32 == ref.crc32);
+            const bool tight_metrics_match = (std::abs(m.peak_dbfs - ref.peak_dbfs) < 0.01f &&
+                                              std::abs(m.rms_dbfs - ref.rms_dbfs) < 0.01f &&
+                                              std::abs(m.crest_factor_db - ref.crest_factor_db) < 0.01f &&
+                                              m.zero_crossings == ref.zero_crossings);
 
-            diff.passed = hash_match && metrics_match;
+            diff.bit_exact = hash_match;
+            diff.passed = strict_hash ? (hash_match && tight_metrics_match) : tight_metrics_match;
             if (!diff.passed) {
                 all_passed = false;
-                diff.error_message = "Hash or metric mismatch against canonical reference";
+                diff.error_message = strict_hash
+                    ? "Bit-exact hash or metric mismatch against canonical reference"
+                    : "Audio metric regression against canonical reference";
             }
 
             if (diffs_out) {

@@ -10,6 +10,7 @@ using namespace audio_core::analysis;
 
 int main(int argc, char* argv[]) {
     bool verify_mode = false;
+    bool strict_mode = false;
     bool generate_mode = false;
     bool render_wavs = false;
     std::string wav_dir = "renders/golden_masters";
@@ -18,6 +19,8 @@ int main(int argc, char* argv[]) {
         std::string arg = argv[i];
         if (arg == "--verify") {
             verify_mode = true;
+        } else if (arg == "--strict") {
+            strict_mode = true;
         } else if (arg == "--generate") {
             generate_mode = true;
         } else if (arg == "--render-wavs") {
@@ -28,7 +31,8 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: golden_master_tool [OPTIONS]\n"
                       << "Options:\n"
-                      << "  --verify       Verify audio output against embedded golden master references\n"
+                      << "  --verify       Verify audio output against golden master references (< 0.01 dB + exact ZC)\n"
+                      << "  --strict       Require bit-exact PCM24 FNV64/CRC32 hash equality with --verify\n"
                       << "  --generate     Compute actual values and print C++ reference definitions\n"
                       << "  --render-wavs  Export 24-bit PCM reference WAVs to directory (default: renders/golden_masters/)\n"
                       << "  --help         Show this help message\n";
@@ -105,7 +109,7 @@ int main(int argc, char* argv[]) {
 
     if (verify_mode) {
         std::vector<GoldenMasterDiff> diffs;
-        bool all_passed = GoldenMasterSuite::verify_all(&diffs);
+        bool all_passed = GoldenMasterSuite::verify_all(&diffs, strict_mode);
 
         std::cout << std::left << std::setw(38) << "Pipeline Name"
                   << std::setw(10) << "Status"
@@ -115,19 +119,21 @@ int main(int argc, char* argv[]) {
         std::cout << std::string(88, '-') << "\n";
 
         for (const auto& d : diffs) {
+            const char* status_tag = !d.passed ? "[FAIL]" : (d.bit_exact ? "[EXACT]" : "[PASS~]");
             std::cout << std::left << std::setw(38) << d.pipeline_name
-                      << std::setw(10) << (d.passed ? "[PASS]" : "[FAIL]")
+                      << std::setw(10) << status_tag
                       << "0x" << std::hex << std::uppercase << std::setw(18) << std::setfill('0') << d.expected_fnv64
                       << "0x" << std::hex << std::uppercase << std::setw(18) << std::setfill('0') << d.actual_fnv64
                       << std::dec << std::setfill(' ')
                       << "\n";
-            if (!d.passed) {
+            if (!d.passed || !d.bit_exact) {
                 std::cout << "  -> " << d.format_report() << "\n";
             }
         }
         std::cout << std::string(88, '-') << "\n";
         if (all_passed) {
-            std::cout << "[SUCCESS] All " << diffs.size() << " canonical golden masters verified bit-exact!\n";
+            std::cout << "[SUCCESS] All " << diffs.size() << " canonical golden masters verified"
+                      << (strict_mode ? " bit-exact!" : " (metric + zero-crossing exact)!") << "\n";
             return 0;
         } else {
             std::cerr << "[ERROR] Audio golden master regression detected!\n";

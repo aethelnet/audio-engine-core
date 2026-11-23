@@ -1,6 +1,14 @@
 #pragma once
 
-#define LINK_PLATFORM_LINUX 1
+#if !defined(LINK_PLATFORM_LINUX) && !defined(LINK_PLATFORM_MACOSX) && !defined(LINK_PLATFORM_WINDOWS)
+#if defined(__APPLE__)
+    #define LINK_PLATFORM_MACOSX 1
+#elif defined(_WIN32)
+    #define LINK_PLATFORM_WINDOWS 1
+#else
+    #define LINK_PLATFORM_LINUX 1
+#endif
+#endif
 #include <ableton/Link.hpp>
 #include "audio_core/clock/timeline_clock.hpp"
 #include <memory>
