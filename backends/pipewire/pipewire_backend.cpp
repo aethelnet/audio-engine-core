@@ -11,6 +11,7 @@
 #include <pipewire/keys.h>
 #include <pipewire/properties.h>
 #include <pipewire/proxy.h>
+#include <pipewire/extensions/metadata.h>
 #include <spa/param/audio/dsp-utils.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/utils/dict.h>
@@ -43,6 +44,9 @@ struct PipeWireBackend::Impl {
     struct pw_core* core{nullptr};
     struct pw_registry* registry{nullptr};
     struct spa_hook registry_listener{};
+    struct pw_metadata* default_metadata{nullptr};
+    struct spa_hook metadata_listener{};
+    std::string default_audio_sink_name;
 
     // Output ports (Master Out L / R)
     void* port_out_l{nullptr};
@@ -109,81 +113,130 @@ struct PipeWireBackend::Impl {
         }
 
         uint32_t n_samples = position ? position->clock.duration : 1024;
-        if (n_samples == 0 || n_samples > 2048) {
-            n_samples = 1024;
+        if (n_samples == 0) {
+            return;
         }
 
-        const uint32_t engine_max = self->mixer.buffer_frames();
-        const uint32_t frames_to_process = std::min(n_samples, engine_max);
+        // Sync engine clock sample rate to PipeWire graph rate when reported
+        if (position && position->clock.rate.denom > 0) {
+            const uint32_t pw_rate = position->clock.rate.denom;
+            if (pw_rate != self->sample_rate) {
+                self->sample_rate = pw_rate;
+                self->mixer.clock().set_sample_rate(pw_rate);
+            }
+        }
 
-        // 1. Pull audio from Virtual Input Sinks (external apps patched into tracks)
+        const uint32_t max_chunk = std::min(self->mixer.buffer_frames(),
+                                            self->master_buffer.num_frames());
+        if (max_chunk == 0) {
+            return;
+        }
+
+        float* dst_l = self->port_out_l
+            ? static_cast<float*>(pw_filter_get_dsp_buffer(self->port_out_l, n_samples))
+            : nullptr;
+        float* dst_r = self->port_out_r
+            ? static_cast<float*>(pw_filter_get_dsp_buffer(self->port_out_r, n_samples))
+            : nullptr;
+
+        // Fetch external virtual-input DSP buffers once for the full PipeWire quantum
+        std::array<const float*, MixerGraph::kMaxTracks> in_ptrs_l{};
+        std::array<const float*, MixerGraph::kMaxTracks> in_ptrs_r{};
         for (size_t i = 0; i < MixerGraph::kMaxTracks; ++i) {
             auto* track = self->mixer.get_track(static_cast<uint32_t>(i + 1));
-            if (!track || !track->is_active()) {
-                continue;
-            }
-
+            if (!track || !track->is_active()) continue;
             auto mode = track->input_mode();
-            if (mode == TrackInputMode::InternalClip || mode == TrackInputMode::NetworkAoip) {
-                continue;
-            }
-
+            if (mode == TrackInputMode::InternalClip || mode == TrackInputMode::NetworkAoip) continue;
             const auto& p_pair = self->track_ports[i];
             if (p_pair.port_in_l && p_pair.port_in_r) {
-                const auto* src_l = static_cast<const float*>(pw_filter_get_dsp_buffer(p_pair.port_in_l, n_samples));
-                const auto* src_r = static_cast<const float*>(pw_filter_get_dsp_buffer(p_pair.port_in_r, n_samples));
+                in_ptrs_l[i] = static_cast<const float*>(pw_filter_get_dsp_buffer(p_pair.port_in_l, n_samples));
+                in_ptrs_r[i] = static_cast<const float*>(pw_filter_get_dsp_buffer(p_pair.port_in_r, n_samples));
+            }
+        }
 
-                if (src_l || src_r) {
-                    Sample* dst_l = track->buffer().view().channel(0);
-                    Sample* dst_r = track->buffer().view().channel(1);
-                    uint32_t track_max = std::min(frames_to_process, track->buffer().num_frames());
+        auto* receiver = self->aoip_receiver.load(std::memory_order_relaxed);
 
-                    if (mode == TrackInputMode::PipeWireStream) {
-                        if (src_l) std::memcpy(dst_l, src_l, track_max * sizeof(float));
-                        else std::memset(dst_l, 0, track_max * sizeof(float));
-                        if (src_r) std::memcpy(dst_r, src_r, track_max * sizeof(float));
-                        else std::memset(dst_r, 0, track_max * sizeof(float));
-                    } else if (mode == TrackInputMode::MergeAll) {
-                        for (uint32_t f = 0; f < track_max; ++f) {
-                            dst_l[f] = src_l ? src_l[f] : 0.0f;
-                            dst_r[f] = src_r ? src_r[f] : 0.0f;
+        // Render full PipeWire quantum in seamless sub-blocks <= max_chunk (zero silent tail gaps)
+        uint32_t offset = 0;
+        while (offset < n_samples) {
+            const uint32_t chunk = std::min(n_samples - offset, max_chunk);
+
+            // 1. Pull audio slice from Virtual Input Sinks (external apps patched into tracks)
+            for (size_t i = 0; i < MixerGraph::kMaxTracks; ++i) {
+                if (!in_ptrs_l[i] && !in_ptrs_r[i]) continue;
+                auto* track = self->mixer.get_track(static_cast<uint32_t>(i + 1));
+                if (!track || !track->is_active()) continue;
+
+                const auto mode = track->input_mode();
+                Sample* trk_l = track->buffer().view().channel(0);
+                Sample* trk_r = track->buffer().view().channel(1);
+                const uint32_t track_max = std::min(chunk, track->buffer().num_frames());
+                const float* src_l = in_ptrs_l[i] ? (in_ptrs_l[i] + offset) : nullptr;
+                const float* src_r = in_ptrs_r[i] ? (in_ptrs_r[i] + offset) : nullptr;
+
+                if (mode == TrackInputMode::PipeWireStream) {
+                    if (src_l) std::memcpy(trk_l, src_l, track_max * sizeof(float));
+                    else std::memset(trk_l, 0, track_max * sizeof(float));
+                    if (src_r) std::memcpy(trk_r, src_r, track_max * sizeof(float));
+                    else std::memset(trk_r, 0, track_max * sizeof(float));
+                } else if (mode == TrackInputMode::MergeAll) {
+                    for (uint32_t f = 0; f < track_max; ++f) {
+                        trk_l[f] = src_l ? src_l[f] : 0.0f;
+                        trk_r[f] = src_r ? src_r[f] : 0.0f;
+                    }
+                }
+            }
+
+            // 1b. Ingest AoIP network packets into mapped tracks
+            if (receiver) {
+                self->mixer.ingest_aoip(*receiver, chunk);
+            }
+
+            // 2. Execute Real-Time Channel Strips, Inserts, DAG Submixes & Master Summing
+            auto master_view = self->master_buffer.view_frames(chunk);
+            self->mixer.render(master_view);
+
+            // 3. Push sub-block Master Output to PipeWire Master Out Ports
+            const Sample* m_l = master_view.channel(0);
+            const Sample* m_r = master_view.channel(1);
+            if (dst_l) {
+                std::memcpy(dst_l + offset, m_l, chunk * sizeof(float));
+            }
+            if (dst_r) {
+                std::memcpy(dst_r + offset, m_r, chunk * sizeof(float));
+            }
+
+            offset += chunk;
+        }
+    }
+
+    static int on_metadata_property(void* data, uint32_t /*subject*/,
+                                    const char* key, const char* /*type*/,
+                                    const char* value) noexcept {
+        auto* self = static_cast<Impl*>(data);
+        if (!self || !key || !value) return 0;
+        if (std::strcmp(key, "default.audio.sink") == 0 ||
+            std::strcmp(key, "default.configured.audio.sink") == 0) {
+            std::string raw(value);
+            // Parse {"name":"<sink_node_name>"} without external JSON parser
+            const std::string needle = "\"name\"";
+            auto pos = raw.find(needle);
+            if (pos != std::string::npos) {
+                pos = raw.find(':', pos + needle.size());
+                if (pos != std::string::npos) {
+                    auto q1 = raw.find('"', pos + 1);
+                    auto q2 = (q1 != std::string::npos) ? raw.find('"', q1 + 1) : std::string::npos;
+                    if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1 + 1) {
+                        std::string sink_name = raw.substr(q1 + 1, q2 - q1 - 1);
+                        std::lock_guard<std::mutex> lock(self->registry_mutex);
+                        if (std::strcmp(key, "default.audio.sink") == 0 || self->default_audio_sink_name.empty()) {
+                            self->default_audio_sink_name = std::move(sink_name);
                         }
                     }
                 }
             }
         }
-
-        // 1b. Ingest AoIP network packets into mapped tracks
-        auto* receiver = self->aoip_receiver.load(std::memory_order_relaxed);
-        if (receiver) {
-            self->mixer.ingest_aoip(*receiver, frames_to_process);
-        }
-
-        // 2. Execute Real-Time Channel Strips, Inserts, DAG Submixes & Master Summing
-        auto master_view = self->master_buffer.view_frames(frames_to_process);
-        self->mixer.render(master_view);
-
-        // 3. Push Master Output to PipeWire Master Out Ports
-        if (self->port_out_l && self->port_out_r) {
-            auto* dst_l = static_cast<float*>(pw_filter_get_dsp_buffer(self->port_out_l, n_samples));
-            auto* dst_r = static_cast<float*>(pw_filter_get_dsp_buffer(self->port_out_r, n_samples));
-
-            const Sample* m_l = master_view.channel(0);
-            const Sample* m_r = master_view.channel(1);
-
-            if (dst_l) {
-                std::memcpy(dst_l, m_l, frames_to_process * sizeof(float));
-                if (n_samples > frames_to_process) {
-                    std::memset(dst_l + frames_to_process, 0, (n_samples - frames_to_process) * sizeof(float));
-                }
-            }
-            if (dst_r) {
-                std::memcpy(dst_r, m_r, frames_to_process * sizeof(float));
-                if (n_samples > frames_to_process) {
-                    std::memset(dst_r + frames_to_process, 0, (n_samples - frames_to_process) * sizeof(float));
-                }
-            }
-        }
+        return 0;
     }
 
     static void on_registry_global(void* data, uint32_t id, uint32_t /*permissions*/,
@@ -191,6 +244,22 @@ struct PipeWireBackend::Impl {
                                    const struct spa_dict* props) noexcept {
         auto* self = static_cast<Impl*>(data);
         if (!self || !props) return;
+
+        if (std::strcmp(type, PW_TYPE_INTERFACE_Metadata) == 0) {
+            const char* mname = spa_dict_lookup(props, "metadata.name");
+            if (mname && std::strcmp(mname, "default") == 0 && !self->default_metadata && self->registry) {
+                self->default_metadata = static_cast<struct pw_metadata*>(
+                    pw_registry_bind(self->registry, id, type, PW_VERSION_METADATA, 0));
+                if (self->default_metadata) {
+                    static const struct pw_metadata_events meta_events = {
+                        .version = PW_VERSION_METADATA_EVENTS,
+                        .property = on_metadata_property,
+                    };
+                    pw_metadata_add_listener(self->default_metadata, &self->metadata_listener, &meta_events, self);
+                }
+            }
+            return;
+        }
 
         std::lock_guard<std::mutex> lock(self->registry_mutex);
 
@@ -407,17 +476,51 @@ struct PipeWireBackend::Impl {
         std::string sink_to_connect;
         {
             std::lock_guard<std::mutex> lock(registry_mutex);
-            for (const auto& [nid, ninfo] : nodes) {
-                if (nid == our_node_id) continue;
-                if (ninfo.media_class == "Audio/Sink" || ninfo.name.rfind("alsa_output", 0) == 0) {
-                    sink_to_connect = ninfo.name;
-                    break;
+
+            // 1. Prefer PipeWire's actual system default audio sink (e.g. WirePlumber default)
+            if (!default_audio_sink_name.empty()) {
+                for (const auto& [nid, ninfo] : nodes) {
+                    if (nid == our_node_id) continue;
+                    if (ninfo.name == default_audio_sink_name) {
+                        sink_to_connect = ninfo.name;
+                        break;
+                    }
+                }
+            }
+
+            // 2. Fallback deterministic priority: USB ALSA > other non-HDMI ALSA > other non-BT > BT > HDMI
+            if (sink_to_connect.empty()) {
+                int best_score = -1;
+                for (const auto& [nid, ninfo] : nodes) {
+                    if (nid == our_node_id) continue;
+                    if (ninfo.media_class != "Audio/Sink" && ninfo.name.rfind("alsa_output", 0) != 0) continue;
+
+                    const bool is_hdmi = (ninfo.name.find("hdmi") != std::string::npos ||
+                                          ninfo.description.find("HDMI") != std::string::npos);
+                    const bool is_bt = (ninfo.name.rfind("bluez_", 0) == 0);
+                    const bool is_usb_alsa = (ninfo.name.rfind("alsa_output.usb-", 0) == 0);
+                    const bool is_alsa = (ninfo.name.rfind("alsa_output", 0) == 0);
+
+                    int score = 50;
+                    if (is_usb_alsa && !is_hdmi) score = 100;
+                    else if (is_alsa && !is_hdmi) score = 80;
+                    else if (!is_bt && !is_hdmi) score = 60;
+                    else if (is_bt) score = 30;
+                    else if (is_hdmi) score = 10;
+
+                    if (score > best_score) {
+                        best_score = score;
+                        sink_to_connect = ninfo.name;
+                    }
                 }
             }
         }
 
         if (!sink_to_connect.empty()) {
-            connect_sink_internal(sink_to_connect);
+            if (connect_sink_internal(sink_to_connect)) {
+                std::cout << "[PipeWireBackend] Auto-connected Master Out -> "
+                          << active_master_sink_display << " (" << active_master_sink_node << ")" << std::endl;
+            }
         }
     }
 };
@@ -590,7 +693,12 @@ void PipeWireBackend::stop() {
     }
     m_impl->track_links.clear();
 
-    // 3. Unbind registry listener
+    // 3. Unbind metadata & registry listener
+    if (m_impl->default_metadata) {
+        spa_hook_remove(&m_impl->metadata_listener);
+        pw_proxy_destroy(reinterpret_cast<struct pw_proxy*>(m_impl->default_metadata));
+        m_impl->default_metadata = nullptr;
+    }
     if (m_impl->registry) {
         spa_hook_remove(&m_impl->registry_listener);
         pw_proxy_destroy(reinterpret_cast<struct pw_proxy*>(m_impl->registry));

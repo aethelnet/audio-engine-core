@@ -1,0 +1,964 @@
+#pragma once
+
+#include "audio_core/clock/timeline_clock.hpp"
+#include "audio_core/dsp/buttercomp2.hpp"
+#include "audio_core/dsp/clip_only2.hpp"
+#include "audio_core/dsp/liquid_ode.hpp"
+#include "audio_core/dsp/liquid_vactrol.hpp"
+#include "audio_core/dsp/oscillator.hpp"
+#include "audio_core/dsp/purest_drive.hpp"
+#include "audio_core/insert_slot.hpp"
+#include "audio_core/platform/platform_detect.hpp"
+#include "audio_core/sampling/audio_clip.hpp"
+#include "audio_core/sampling/wav_reader.hpp"
+#include "audio_core/sequencer/step_sequencer.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <numbers>
+#include <string>
+#include <vector>
+
+namespace aethel_groove {
+
+// ============================================================================
+// Universal Modulator Sources & Destinations (Full Cross-Wiring & Zero Limits)
+// ============================================================================
+enum class ModSrc : int {
+    AmpEnv    = 0, // Channel Amp ADSR
+    EnvA      = 1, // Interactive Multi-Point Custom Envelope A (MSEG)
+    EnvB      = 2, // Interactive Multi-Point Custom Envelope B (MSEG)
+    ClockLfo  = 3, // Clock-Synced Morphing LFO
+    Turing    = 4, // Clock-Synced Turing Machine S&H + Buchla Slew
+    Vactrol   = 5  // Physical Buchla 292 CdS Photo-Conductance C(t)
+};
+
+enum class ModDst : int {
+    // FX & Channel Targets (0..4)
+    OdeCutoff   = 0,
+    OdeDrive    = 1,
+    DarkMemory  = 2,
+    PurestDrive = 3,
+    OutputGain  = 4,
+    // Cross-Modulation / Eurorack Meta Targets (5..11)
+    EnvALength  = 5, // Modulate ENV A Length/Decay (e.g. Clock LFO or ENV B -> ENV A!)
+    EnvACurve   = 6, // Modulate ENV A Curve tension
+    EnvBLength  = 7, // Modulate ENV B Length/Decay
+    EnvBCurve   = 8, // Modulate ENV B Curve tension
+    LfoRate     = 9, // FM on Clock LFO
+    LfoMorph    = 10,// Tilt/PWM on Clock LFO
+    ChaosSlew   = 11 // Slew modulation on Turing Chaos
+};
+
+inline constexpr int kNumModSources = 6;
+inline constexpr int kNumModDests = 12;
+inline constexpr int kMaxModRoutes = 16;
+inline constexpr int kMaxMsegPoints = 12;
+
+inline const char* mod_src_name(int s) noexcept {
+    switch (s) {
+        case 0: return "AMP ENV (ADSR)";
+        case 1: return "ENV A (Multi-Pt)";
+        case 2: return "ENV B (Multi-Pt)";
+        case 3: return "CLOCK LFO";
+        case 4: return "TURING CHAOS";
+        case 5: return "VACTROL CdS";
+        default: return "None";
+    }
+}
+
+inline const char* mod_src_short(int s) noexcept {
+    switch (s) {
+        case 0: return "AMP";
+        case 1: return "ENV A";
+        case 2: return "ENV B";
+        case 3: return "LFO";
+        case 4: return "CHAOS";
+        case 5: return "VACT";
+        default: return "---";
+    }
+}
+
+inline const char* mod_dst_name(int d) noexcept {
+    switch (d) {
+        case 0: return "ODE Cutoff";
+        case 1: return "ODE Drive / Q";
+        case 2: return "Dark Memory";
+        case 3: return "PurestDrive";
+        case 4: return "Channel Gain";
+        case 5: return "ENV A Length/Decay";
+        case 6: return "ENV A Curve";
+        case 7: return "ENV B Length/Decay";
+        case 8: return "ENV B Curve";
+        case 9: return "CLOCK LFO Rate";
+        case 10: return "CLOCK LFO Morph";
+        case 11: return "TURING Slew";
+        default: return "None";
+    }
+}
+
+inline bool mod_dst_is_meta(int d) noexcept { return d >= 5; }
+
+inline constexpr int kNumSyncDivs = 9;
+inline constexpr float kSyncDivBeats[kNumSyncDivs] = {
+    0.25f, 0.3333333f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f, 8.0f, 16.0f
+};
+inline constexpr const char* kSyncDivLabels[kNumSyncDivs] = {
+    "1/16", "1/8T", "1/8", "1/4", "3/8", "1/2", "1 Bar", "2 Bars", "4 Bars"
+};
+
+struct AtomicModRoute {
+    std::atomic<bool> active{false};
+    std::atomic<int> source{1};
+    std::atomic<int> dest{0};
+    std::atomic<float> depth{0.0f};
+    std::atomic<int> op{0}; // 0 = ADD, 1 = MUL* (Eurorack VCA scaling!)
+};
+
+inline float eval_morph_lfo(int wave, float phase, float morph) noexcept {
+    const float p = phase - std::floor(phase);
+    const float skew = std::clamp(0.5f + morph * 0.46f, 0.04f, 0.96f);
+    switch (wave) {
+        case 0: {
+            const float wp = (p < skew) ? (0.5f * p / skew) : (0.5f + 0.5f * (p - skew) / (1.0f - skew));
+            return std::sin(wp * 2.0f * std::numbers::pi_v<float>);
+        }
+        case 1:
+            if (p < skew) return -1.0f + 2.0f * (p / skew);
+            return 1.0f - 2.0f * ((p - skew) / (1.0f - skew));
+        case 2:
+            return (p < skew) ? 1.0f : -1.0f;
+        case 3: {
+            const float exp_k = std::pow(2.0f, morph * 2.5f);
+            return 1.0f - 2.0f * std::pow(p, exp_k);
+        }
+        default:
+            return std::sin(p * 2.0f * std::numbers::pi_v<float>);
+    }
+}
+
+inline float apply_curve(float x, float curve) noexcept {
+    const float cx = std::clamp(x, 0.0f, 1.0f);
+    const float exp_p = std::pow(3.5f, std::clamp(curve, -1.0f, 1.0f));
+    return std::pow(cx, exp_p);
+}
+
+// ============================================================================
+// Lock-Free Multi-Point Custom Curve Envelope (Renoise / Serum / Maths MSEG)
+// Up to 12 draggable control points, curve tension, ms OR clock-sync, loop/cycle!
+// ============================================================================
+struct MsegData {
+    std::atomic<int> num_pts{4};
+    std::array<std::atomic<float>, kMaxMsegPoints> px{};
+    std::array<std::atomic<float>, kMaxMsegPoints> py{};
+    std::atomic<float> length_ms{240.0f};
+    std::atomic<bool> sync{false};
+    std::atomic<int> sync_div_idx{3};   // 1/4 note
+    std::atomic<float> curve{0.30f};    // [-1 Log .. +1 Exp]
+    std::atomic<bool> loop{false};
+    std::atomic<bool> bipolar{false};
+
+    // Live RT telemetry
+    std::atomic<float> tel_phase{0.0f};
+    std::atomic<float> tel_out{0.0f};
+    std::atomic<float> tel_eff_len_ms{240.0f};
+    std::atomic<float> tel_eff_curve{0.30f};
+
+    // RT playback state (audio thread only)
+    bool rt_running{false};
+    double rt_phase{0.0};
+    float rt_out{0.0f};
+
+    void load_preset(int preset_id) noexcept {
+        auto set_pts = [&](std::initializer_list<std::pair<float, float>> pts) {
+            int n = 0;
+            for (const auto& [x, y] : pts) {
+                if (n >= kMaxMsegPoints) break;
+                px[n].store(x, std::memory_order_relaxed);
+                py[n].store(y, std::memory_order_relaxed);
+                ++n;
+            }
+            num_pts.store(std::max(2, n), std::memory_order_relaxed);
+        };
+        switch (preset_id) {
+            case 0: // Punchy Acid Pluck
+                set_pts({{0.0f, 0.0f}, {0.03f, 1.0f}, {0.32f, 0.35f}, {1.0f, 0.0f}});
+                break;
+            case 1: // Double-Peak Bounce
+                set_pts({{0.0f, 0.0f}, {0.05f, 1.0f}, {0.36f, 0.20f}, {0.55f, 0.78f}, {1.0f, 0.0f}});
+                break;
+            case 2: // 4-Step Staircase
+                set_pts({{0.0f, 1.0f}, {0.24f, 1.0f}, {0.26f, 0.68f}, {0.49f, 0.68f},
+                         {0.51f, 0.35f}, {0.74f, 0.35f}, {0.76f, 0.12f}, {1.0f, 0.0f}});
+                break;
+            case 3: // Rising Build-Up Ramp
+                set_pts({{0.0f, 0.0f}, {0.55f, 0.30f}, {0.92f, 1.0f}, {1.0f, 0.0f}});
+                break;
+            case 4: // Sci-Fi Wobble Bell
+                set_pts({{0.0f, 0.0f}, {0.18f, 0.95f}, {0.35f, 0.25f}, {0.52f, 0.85f}, {0.72f, 0.18f}, {1.0f, 0.0f}});
+                break;
+            default: // Classic AD
+                set_pts({{0.0f, 0.0f}, {0.08f, 1.0f}, {1.0f, 0.0f}});
+                break;
+        }
+    }
+
+    float eval_at(float phase, float eff_curve) const noexcept {
+        const int n = std::clamp(num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+        const float p = std::clamp(phase, 0.0f, 1.0f);
+        for (int i = 0; i < n - 1; ++i) {
+            const float x0 = px[i].load(std::memory_order_relaxed);
+            const float x1 = px[i + 1].load(std::memory_order_relaxed);
+            if (p <= x1 || i == n - 2) {
+                const float y0 = py[i].load(std::memory_order_relaxed);
+                const float y1 = py[i + 1].load(std::memory_order_relaxed);
+                const float span = std::max(1e-4f, x1 - x0);
+                const float t = std::clamp((p - x0) / span, 0.0f, 1.0f);
+                const float shaped = (y1 >= y0) ? apply_curve(t, eff_curve)
+                                                : (1.0f - apply_curve(1.0f - t, eff_curve));
+                return y0 + (y1 - y0) * shaped;
+            }
+        }
+        return py[n - 1].load(std::memory_order_relaxed);
+    }
+
+    float step_rt(float block_sec, double bpm, bool triggered, float meta_len, float meta_curve) noexcept {
+        const bool is_loop = loop.load(std::memory_order_relaxed);
+        const bool is_sync = sync.load(std::memory_order_relaxed);
+        const float base_ms = is_sync
+            ? static_cast<float>((60000.0 / std::max(20.0, bpm)) * static_cast<double>(kSyncDivBeats[std::clamp(sync_div_idx.load(std::memory_order_relaxed), 0, kNumSyncDivs - 1)]))
+            : length_ms.load(std::memory_order_relaxed);
+
+        const float eff_ms = std::clamp(base_ms * std::pow(6.0f, meta_len), 8.0f, 16000.0f);
+        const float eff_crv = std::clamp(curve.load(std::memory_order_relaxed) + meta_curve, -1.0f, 1.0f);
+        tel_eff_len_ms.store(eff_ms, std::memory_order_relaxed);
+        tel_eff_curve.store(eff_crv, std::memory_order_relaxed);
+
+        if (triggered) {
+            rt_phase = 0.0;
+            rt_running = true;
+        } else if (is_loop && !rt_running) {
+            rt_running = true;
+        }
+
+        if (rt_running) {
+            rt_phase += static_cast<double>(block_sec) / (static_cast<double>(eff_ms) * 0.001);
+            if (rt_phase >= 1.0) {
+                if (is_loop) {
+                    rt_phase -= std::floor(rt_phase);
+                } else {
+                    rt_phase = 1.0;
+                    rt_running = false;
+                }
+            }
+            const float raw = eval_at(static_cast<float>(rt_phase), eff_crv);
+            rt_out = bipolar.load(std::memory_order_relaxed) ? (raw * 2.0f - 1.0f) : raw;
+        } else {
+            const float end_y = eval_at(1.0f, eff_crv);
+            rt_out = bipolar.load(std::memory_order_relaxed) ? (end_y * 2.0f - 1.0f) : end_y;
+        }
+
+        tel_phase.store(static_cast<float>(rt_phase), std::memory_order_relaxed);
+        tel_out.store(rt_out, std::memory_order_relaxed);
+        return rt_out;
+    }
+
+    bool insert_point(float x, float y) noexcept {
+        const int n = num_pts.load(std::memory_order_relaxed);
+        if (n >= kMaxMsegPoints) return false;
+        const float cx = std::clamp(x, 0.01f, 0.99f);
+        const float cy = std::clamp(y, 0.0f, 1.0f);
+        int ins = n - 1;
+        for (int i = 1; i < n; ++i) {
+            if (cx < px[i].load(std::memory_order_relaxed)) { ins = i; break; }
+        }
+        for (int i = n; i > ins; --i) {
+            px[i].store(px[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            py[i].store(py[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+        px[ins].store(cx, std::memory_order_relaxed);
+        py[ins].store(cy, std::memory_order_relaxed);
+        num_pts.store(n + 1, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool remove_point(int idx) noexcept {
+        const int n = num_pts.load(std::memory_order_relaxed);
+        if (n <= 2 || idx <= 0 || idx >= n - 1) return false;
+        for (int i = idx; i < n - 1; ++i) {
+            px[i].store(px[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            py[i].store(py[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+        num_pts.store(n - 1, std::memory_order_relaxed);
+        return true;
+    }
+};
+
+// ============================================================================
+// LiquidOdeLpgInsert: Real-Time Channel FX + Cross-Wired Multi-Point Mod Engine
+// ============================================================================
+class LiquidOdeLpgInsert : public audio_core::IProcessor {
+public:
+    static constexpr size_t kModScopeSize = 128;
+
+    [[nodiscard]] const char* name() const noexcept override { return "Liquid ODE / LPG + Sci-Fi Mod"; }
+
+    void bind_sources(const audio_core::sequencer::StepSequencer* seq,
+                      const audio_core::clock::TimelineClock* clk) noexcept {
+        m_seq = seq;
+        m_clock = clk;
+    }
+
+    void init(uint32_t sample_rate) noexcept override {
+        m_sample_rate = (sample_rate > 0) ? sample_rate : 48000;
+        const float sr = static_cast<float>(m_sample_rate);
+        m_smooth_coeff = 1.0f - std::exp(-1.0f / (0.005f * sr));
+
+        m_filter_l.set_sample_rate(sr);
+        m_filter_r.set_sample_rate(sr);
+        m_filter_l.reset();
+        m_filter_r.reset();
+
+        m_vactrol.set_sample_rate(m_sample_rate);
+        m_vactrol.reset();
+        m_vactrol.set_mode(audio_core::dsp::VactrolMode::BuchlaLPG);
+        m_vactrol.set_makeup_gain_db(3.0f);
+
+        m_purest_drive.init(m_sample_rate);
+        m_purest_drive.set_parameter(0, m_purest_drive_amt.load(std::memory_order_relaxed));
+
+        m_smooth_cutoff = m_cutoff_hz.load(std::memory_order_relaxed);
+        m_smooth_drive = m_drive.load(std::memory_order_relaxed);
+
+        m_env_a.load_preset(0); // Acid Pluck
+        m_env_b.load_preset(3); // Rising Build-Up
+        m_env_b.sync.store(true, std::memory_order_relaxed);
+        m_env_b.sync_div_idx.store(8, std::memory_order_relaxed); // 4 Bars
+        m_env_b.loop.store(true, std::memory_order_relaxed);
+
+        const float init_reg[8] = {0.85f, -0.40f, 0.25f, 0.95f, -0.75f, 0.10f, -0.20f, 0.60f};
+        for (int i = 0; i < 8; ++i) m_turing_reg[i].store(init_reg[i], std::memory_order_relaxed);
+    }
+
+    void reset() noexcept override {
+        m_filter_l.reset();
+        m_filter_r.reset();
+        m_vactrol.reset();
+        m_purest_drive.reset();
+        m_env_a.rt_running = false; m_env_a.rt_phase = 0.0;
+        m_env_b.rt_running = false; m_env_b.rt_phase = 0.0;
+        m_lfo_phase = 0.0;
+        m_chaos_phase = 0.0;
+    }
+
+    // Core FX Parameters
+    void set_mode(int mode) noexcept { m_mode.store(std::clamp(mode, 0, 4), std::memory_order_relaxed); }
+    [[nodiscard]] int mode() const noexcept { return m_mode.load(std::memory_order_relaxed); }
+
+    void set_cutoff_hz(float hz) noexcept { m_cutoff_hz.store(std::clamp(hz, 40.0f, 18000.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float cutoff_hz() const noexcept { return m_cutoff_hz.load(std::memory_order_relaxed); }
+
+    void set_drive(float drive) noexcept { m_drive.store(std::clamp(drive, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float drive() const noexcept { return m_drive.load(std::memory_order_relaxed); }
+
+    void set_memory_depth(float mem) noexcept { m_memory.store(std::clamp(mem, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float memory_depth() const noexcept { return m_memory.load(std::memory_order_relaxed); }
+
+    void set_purest_drive(float drv) noexcept { m_purest_drive_amt.store(std::clamp(drv, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float purest_drive() const noexcept { return m_purest_drive_amt.load(std::memory_order_relaxed); }
+
+    // Interactive Multi-Point Custom Envelopes A & B
+    MsegData& env_a() noexcept { return m_env_a; }
+    const MsegData& env_a() const noexcept { return m_env_a; }
+    MsegData& env_b() noexcept { return m_env_b; }
+    const MsegData& env_b() const noexcept { return m_env_b; }
+
+    // Clock LFO
+    void set_lfo1(int wave, float rate_hz, bool sync, int sync_div_idx, float morph, bool bipolar, bool key_reset) noexcept {
+        m_lfo_wave.store(std::clamp(wave, 0, 3), std::memory_order_relaxed);
+        m_lfo_rate_hz.store(std::clamp(rate_hz, 0.05f, 30.0f), std::memory_order_relaxed);
+        m_lfo_sync.store(sync, std::memory_order_relaxed);
+        m_lfo_div_idx.store(std::clamp(sync_div_idx, 0, kNumSyncDivs - 1), std::memory_order_relaxed);
+        m_lfo_morph.store(std::clamp(morph, -1.0f, 1.0f), std::memory_order_relaxed);
+        m_lfo_bipolar.store(bipolar, std::memory_order_relaxed);
+        m_lfo_key_reset.store(key_reset, std::memory_order_relaxed);
+    }
+    [[nodiscard]] int lfo_wave() const noexcept { return m_lfo_wave.load(std::memory_order_relaxed); }
+    [[nodiscard]] float lfo_rate_hz() const noexcept { return m_lfo_rate_hz.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool lfo_sync() const noexcept { return m_lfo_sync.load(std::memory_order_relaxed); }
+    [[nodiscard]] int lfo_div_idx() const noexcept { return m_lfo_div_idx.load(std::memory_order_relaxed); }
+    [[nodiscard]] float lfo_morph() const noexcept { return m_lfo_morph.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool lfo_bipolar() const noexcept { return m_lfo_bipolar.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool lfo_key_reset() const noexcept { return m_lfo_key_reset.load(std::memory_order_relaxed); }
+    [[nodiscard]] float lfo_phase_telemetry() const noexcept { return m_tel_lfo_phase.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_lfo_morph() const noexcept { return m_tel_eff_lfo_morph.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_lfo_hz() const noexcept { return m_tel_eff_lfo_hz.load(std::memory_order_relaxed); }
+
+    // Turing Chaos S&H + Buchla Slew
+    void set_chaos(int sync_div_idx, float lock_prob, float slew_ms, bool bipolar) noexcept {
+        m_chaos_div_idx.store(std::clamp(sync_div_idx, 0, kNumSyncDivs - 1), std::memory_order_relaxed);
+        m_chaos_lock.store(std::clamp(lock_prob, 0.0f, 1.0f), std::memory_order_relaxed);
+        m_chaos_slew_ms.store(std::clamp(slew_ms, 0.0f, 500.0f), std::memory_order_relaxed);
+        m_chaos_bipolar.store(bipolar, std::memory_order_relaxed);
+    }
+    [[nodiscard]] int chaos_div_idx() const noexcept { return m_chaos_div_idx.load(std::memory_order_relaxed); }
+    [[nodiscard]] float chaos_lock() const noexcept { return m_chaos_lock.load(std::memory_order_relaxed); }
+    [[nodiscard]] float chaos_slew_ms() const noexcept { return m_chaos_slew_ms.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool chaos_bipolar() const noexcept { return m_chaos_bipolar.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_chaos_slew_ms() const noexcept { return m_tel_eff_chaos_slew.load(std::memory_order_relaxed); }
+    [[nodiscard]] float turing_step(int i) const noexcept { return m_turing_reg[i & 7].load(std::memory_order_relaxed); }
+    void set_turing_step(int i, float v) noexcept { m_turing_reg[i & 7].store(std::clamp(v, -1.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] int turing_active_step() const noexcept { return m_tel_turing_step.load(std::memory_order_relaxed); }
+    void randomize_turing() noexcept {
+        uint32_t s = m_ui_rng;
+        for (int i = 0; i < 8; ++i) {
+            s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+            m_turing_reg[i].store((static_cast<float>(s & 0xFFFFu) / 32767.5f) - 1.0f, std::memory_order_relaxed);
+        }
+        m_ui_rng = s;
+    }
+
+    // Universal Mod Routes
+    AtomicModRoute& route(size_t idx) noexcept { return m_routes[idx % kMaxModRoutes]; }
+    const AtomicModRoute& route(size_t idx) const noexcept { return m_routes[idx % kMaxModRoutes]; }
+
+    void set_route(size_t idx, bool active, int src, int dst, float depth, int op = 0) noexcept {
+        if (idx >= kMaxModRoutes) return;
+        m_routes[idx].source.store(std::clamp(src, 0, kNumModSources - 1), std::memory_order_relaxed);
+        m_routes[idx].dest.store(std::clamp(dst, 0, kNumModDests - 1), std::memory_order_relaxed);
+        m_routes[idx].depth.store(std::clamp(depth, -1.0f, 1.0f), std::memory_order_relaxed);
+        m_routes[idx].op.store(std::clamp(op, 0, 1), std::memory_order_relaxed);
+        m_routes[idx].active.store(active, std::memory_order_relaxed);
+    }
+
+    void bind_quick_route(int src, int dst, float depth) noexcept {
+        for (size_t i = 0; i < kMaxModRoutes; ++i) {
+            if (m_routes[i].active.load(std::memory_order_relaxed) &&
+                m_routes[i].source.load(std::memory_order_relaxed) == src &&
+                m_routes[i].dest.load(std::memory_order_relaxed) == dst) {
+                m_routes[i].depth.store(std::clamp(depth, -1.0f, 1.0f), std::memory_order_relaxed);
+                return;
+            }
+        }
+        for (size_t i = 0; i < kMaxModRoutes; ++i) {
+            if (!m_routes[i].active.load(std::memory_order_relaxed)) {
+                set_route(i, true, src, dst, depth, 0);
+                return;
+            }
+        }
+    }
+
+    void clear_routes_for_dest(int dst) noexcept {
+        for (size_t i = 0; i < kMaxModRoutes; ++i) {
+            if (m_routes[i].dest.load(std::memory_order_relaxed) == dst) {
+                m_routes[i].active.store(false, std::memory_order_relaxed);
+            }
+        }
+    }
+
+    [[nodiscard]] int count_routes_for_src(int src) const noexcept {
+        int n = 0;
+        for (size_t i = 0; i < kMaxModRoutes; ++i) {
+            if (m_routes[i].active.load(std::memory_order_relaxed) &&
+                m_routes[i].source.load(std::memory_order_relaxed) == src) ++n;
+        }
+        return n;
+    }
+
+    [[nodiscard]] bool has_mod_for_dest(int dst) const noexcept {
+        for (size_t i = 0; i < kMaxModRoutes; ++i) {
+            if (m_routes[i].active.load(std::memory_order_relaxed) &&
+                m_routes[i].dest.load(std::memory_order_relaxed) == dst) return true;
+        }
+        return false;
+    }
+
+    // Scopes & Telemetry
+    void set_inspected_dest(int dst) noexcept { m_inspected_dst.store(std::clamp(dst, 0, kNumModDests - 1), std::memory_order_relaxed); }
+
+    void copy_result_scope(std::array<float, kModScopeSize>& out) const noexcept {
+        const uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < kModScopeSize; ++i) {
+            out[i] = m_result_scope[(wr + i) & (kModScopeSize - 1)].load(std::memory_order_relaxed);
+        }
+    }
+
+    void copy_chaos_scope(std::array<float, kModScopeSize>& out) const noexcept {
+        const uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < kModScopeSize; ++i) {
+            out[i] = m_chaos_scope[(wr + i) & (kModScopeSize - 1)].load(std::memory_order_relaxed);
+        }
+    }
+    void copy_vactrol_scopes(std::array<float, kModScopeSize>& cond_out,
+                             std::array<float, kModScopeSize>& trap_out) const noexcept {
+        const uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < kModScopeSize; ++i) {
+            cond_out[i] = m_vact_cond_scope[(wr + i) & (kModScopeSize - 1)].load(std::memory_order_relaxed);
+            trap_out[i] = m_vact_trap_scope[(wr + i) & (kModScopeSize - 1)].load(std::memory_order_relaxed);
+        }
+    }
+
+    [[nodiscard]] float vactrol_conductance() const noexcept { return m_tel_conductance.load(std::memory_order_relaxed); }
+    [[nodiscard]] float vactrol_trap_charge() const noexcept { return m_tel_trap.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_cutoff_hz() const noexcept { return m_tel_eff_cutoff.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_drive() const noexcept { return m_tel_eff_drive.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_memory() const noexcept { return m_tel_eff_memory.load(std::memory_order_relaxed); }
+    [[nodiscard]] float eff_purest_drive() const noexcept { return m_tel_eff_pdrive.load(std::memory_order_relaxed); }
+    [[nodiscard]] float mod_src_telemetry(int src) const noexcept {
+        return (src >= 0 && src < kNumModSources) ? m_tel_src[src].load(std::memory_order_relaxed) : 0.0f;
+    }
+
+    void set_parameter(uint32_t index, float value) noexcept override {
+        switch (index) {
+            case 0: set_mode(static_cast<int>(std::lround(value))); break;
+            case 1: set_cutoff_hz(value); break;
+            case 2: set_drive(value); break;
+            case 3: set_memory_depth(value); break;
+            case 4: set_purest_drive(value); break;
+            default: break;
+        }
+    }
+
+    [[nodiscard]] float get_parameter(uint32_t index) const noexcept override {
+        switch (index) {
+            case 0: return static_cast<float>(mode());
+            case 1: return cutoff_hz();
+            case 2: return drive();
+            case 3: return memory_depth();
+            case 4: return purest_drive();
+            default: return 0.0f;
+        }
+    }
+
+    [[nodiscard]] uint32_t parameter_count() const noexcept override { return 5; }
+    [[nodiscard]] const char* parameter_name(uint32_t index) const noexcept override {
+        switch (index) {
+            case 0: return "Mode";
+            case 1: return "Cutoff";
+            case 2: return "ODE Drive";
+            case 3: return "Dark Memory";
+            case 4: return "PurestDrive";
+            default: return "";
+        }
+    }
+
+    void process_stereo(audio_core::Sample* left, audio_core::Sample* right, uint32_t frames) noexcept override {
+        if (!left || !right || frames == 0) return;
+        audio_core::platform::ScopedNoDenormals no_denormals;
+
+        const float sr = static_cast<float>(m_sample_rate);
+        const float block_sec = static_cast<float>(frames) / sr;
+        const double bpm = m_clock ? m_clock->bpm() : 120.0;
+
+        float amp_val = 0.0f;
+        bool triggered = false;
+        if (m_seq) {
+            amp_val = m_seq->amp_env_level();
+            const uint64_t tc = m_seq->trigger_counter();
+            if (tc != m_seen_trig_counter) { m_seen_trig_counter = tc; triggered = true; }
+        }
+        if (triggered && m_lfo_key_reset.load(std::memory_order_relaxed)) {
+            m_lfo_phase = 0.0;
+        }
+
+        // Previous-block outputs (safe 1-block feedback delay for arbitrary Cross-Envelope / Meta loops!)
+        float prev_src[kNumModSources] = {
+            amp_val, m_env_a.rt_out, m_env_b.rt_out, m_last_lfo_val, m_last_chaos_out, m_last_vactrol_cond
+        };
+
+        auto eval_dest = [&](int target_dst, const float srcs[kNumModSources]) noexcept -> float {
+            float acc = 0.0f;
+            bool has_add = false;
+            for (size_t i = 0; i < kMaxModRoutes; ++i) {
+                if (!m_routes[i].active.load(std::memory_order_relaxed)) continue;
+                if (m_routes[i].dest.load(std::memory_order_relaxed) != target_dst) continue;
+                const int s = m_routes[i].source.load(std::memory_order_relaxed);
+                const float dep = m_routes[i].depth.load(std::memory_order_relaxed);
+                const int op = m_routes[i].op.load(std::memory_order_relaxed);
+                if (s < 0 || s >= kNumModSources) continue;
+                if (op == 0) {
+                    acc += srcs[s] * dep;
+                    has_add = true;
+                } else {
+                    const float scale = 1.0f + srcs[s] * dep;
+                    acc = has_add ? (acc * scale) : (srcs[s] * dep);
+                }
+            }
+            return std::clamp(acc, -2.0f, 2.0f);
+        };
+
+        // Pass 1: Cross-Modulation / Envelope-to-Envelope / Meta-Modulation!
+        const float meta_ea_len = eval_dest(static_cast<int>(ModDst::EnvALength), prev_src);
+        const float meta_ea_crv = eval_dest(static_cast<int>(ModDst::EnvACurve), prev_src);
+        const float meta_eb_len = eval_dest(static_cast<int>(ModDst::EnvBLength), prev_src);
+        const float meta_eb_crv = eval_dest(static_cast<int>(ModDst::EnvBCurve), prev_src);
+        const float meta_l_rate = eval_dest(static_cast<int>(ModDst::LfoRate), prev_src);
+        const float meta_l_mrph = eval_dest(static_cast<int>(ModDst::LfoMorph), prev_src);
+        const float meta_c_slew = eval_dest(static_cast<int>(ModDst::ChaosSlew), prev_src);
+
+        // Step ENV A & ENV B (Multi-Point Custom Envelopes!)
+        const float out_ea = m_env_a.step_rt(block_sec, bpm, triggered, meta_ea_len, meta_ea_crv);
+        const float out_eb = m_env_b.step_rt(block_sec, bpm, triggered, meta_eb_len, meta_eb_crv);
+
+        // Step Clock LFO
+        const bool l_sync = m_lfo_sync.load(std::memory_order_relaxed);
+        const int l_div = m_lfo_div_idx.load(std::memory_order_relaxed);
+        const double base_hz = l_sync
+            ? ((bpm / 60.0) / static_cast<double>(kSyncDivBeats[l_div]))
+            : static_cast<double>(m_lfo_rate_hz.load(std::memory_order_relaxed));
+        const double eff_lfo_hz = std::clamp(base_hz * std::pow(4.0, static_cast<double>(meta_l_rate)), 0.02, 40.0);
+        m_tel_eff_lfo_hz.store(static_cast<float>(eff_lfo_hz), std::memory_order_relaxed);
+        m_lfo_phase += eff_lfo_hz * static_cast<double>(block_sec);
+        m_lfo_phase -= std::floor(m_lfo_phase);
+
+        const float eff_morph = std::clamp(m_lfo_morph.load(std::memory_order_relaxed) + meta_l_mrph, -1.0f, 1.0f);
+        m_tel_eff_lfo_morph.store(eff_morph, std::memory_order_relaxed);
+        m_tel_lfo_phase.store(static_cast<float>(m_lfo_phase), std::memory_order_relaxed);
+
+        float lfo_val = eval_morph_lfo(m_lfo_wave.load(std::memory_order_relaxed),
+                                       static_cast<float>(m_lfo_phase), eff_morph);
+        if (!m_lfo_bipolar.load(std::memory_order_relaxed)) lfo_val = 0.5f * (lfo_val + 1.0f);
+        m_last_lfo_val = lfo_val;
+
+        // Step Turing Chaos + Buchla Slew
+        const int c_div = m_chaos_div_idx.load(std::memory_order_relaxed);
+        const double chaos_hz = (bpm / 60.0) / static_cast<double>(kSyncDivBeats[c_div]);
+        m_chaos_phase += chaos_hz * static_cast<double>(block_sec);
+        if (m_chaos_phase >= 1.0) {
+            m_chaos_phase -= std::floor(m_chaos_phase);
+            m_turing_idx = (m_turing_idx + 1) & 7;
+            m_tel_turing_step.store(m_turing_idx, std::memory_order_relaxed);
+            m_rng ^= m_rng << 13; m_rng ^= m_rng >> 17; m_rng ^= m_rng << 5;
+            const float r01 = static_cast<float>(m_rng & 0xFFFFu) / 65535.0f;
+            if (r01 > m_chaos_lock.load(std::memory_order_relaxed)) {
+                m_rng ^= m_rng << 13; m_rng ^= m_rng >> 17; m_rng ^= m_rng << 5;
+                m_turing_reg[m_turing_idx].store((static_cast<float>(m_rng & 0xFFFFu) / 32767.5f) - 1.0f,
+                                                 std::memory_order_relaxed);
+            }
+            m_chaos_target = m_turing_reg[m_turing_idx].load(std::memory_order_relaxed);
+        }
+        const float eff_slew_ms = std::clamp(m_chaos_slew_ms.load(std::memory_order_relaxed) * std::pow(4.0f, meta_c_slew), 0.0f, 800.0f);
+        m_tel_eff_chaos_slew.store(eff_slew_ms, std::memory_order_relaxed);
+        if (eff_slew_ms <= 0.5f) {
+            m_chaos_slewed = m_chaos_target;
+        } else {
+            const float alpha = 1.0f - std::exp(-block_sec / (eff_slew_ms * 0.001f));
+            m_chaos_slewed += alpha * (m_chaos_target - m_chaos_slewed);
+        }
+        const float chaos_out = m_chaos_bipolar.load(std::memory_order_relaxed)
+            ? m_chaos_slewed : (0.5f * (m_chaos_slewed + 1.0f));
+        m_last_chaos_out = chaos_out;
+
+        // Fresh source outputs for Audio FX Destinations
+        float cur_src[kNumModSources] = {
+            amp_val, out_ea, out_eb, lfo_val, chaos_out, m_last_vactrol_cond
+        };
+        for (int s = 0; s < kNumModSources; ++s) {
+            m_tel_src[s].store(cur_src[s], std::memory_order_relaxed);
+        }
+
+        const float mod_cut  = eval_dest(0, cur_src);
+        const float mod_drv  = eval_dest(1, cur_src);
+        const float mod_mem  = eval_dest(2, cur_src);
+        const float mod_pdrv = eval_dest(3, cur_src);
+        const float mod_gain = eval_dest(4, cur_src);
+
+        const int cur_mode = m_mode.load(std::memory_order_relaxed);
+        const float base_fc = m_cutoff_hz.load(std::memory_order_relaxed);
+        const float target_fc = std::clamp(base_fc * std::pow(2.0f, mod_cut * 4.0f), 40.0f, sr * 0.44f);
+        const float target_drv = std::clamp(m_drive.load(std::memory_order_relaxed) + mod_drv, 0.0f, 1.0f);
+        const float target_mem = std::clamp(m_memory.load(std::memory_order_relaxed) + mod_mem, 0.0f, 1.0f);
+        const float target_pdrv = std::clamp(m_purest_drive_amt.load(std::memory_order_relaxed) + mod_pdrv, 0.0f, 1.0f);
+        const float eff_gain_mult = std::clamp(1.0f + mod_gain, 0.0f, 2.0f);
+
+        m_tel_eff_cutoff.store(target_fc, std::memory_order_relaxed);
+        m_tel_eff_drive.store(target_drv, std::memory_order_relaxed);
+        m_tel_eff_memory.store(target_mem, std::memory_order_relaxed);
+        m_tel_eff_pdrive.store(target_pdrv, std::memory_order_relaxed);
+
+        const float c = m_smooth_coeff;
+
+        // Stage A: Liquid ODE Multimode Filter or Buchla 292 Vactrol LPG
+        if (cur_mode >= 1 && cur_mode <= 3) {
+            using Mode = audio_core::dsp::LiquidMultimodeFilter::Mode;
+            const Mode m = (cur_mode == 1) ? Mode::Lowpass
+                         : (cur_mode == 2) ? Mode::Highpass : Mode::Bandpass;
+            m_filter_l.set_mode(m);
+            m_filter_r.set_mode(m);
+            for (uint32_t i = 0; i < frames; ++i) {
+                m_smooth_cutoff += c * (target_fc - m_smooth_cutoff);
+                m_smooth_drive += c * (target_drv - m_smooth_drive);
+                const float fc = std::clamp(m_smooth_cutoff, 40.0f, sr * 0.44f);
+                const float drv = 1.0f + m_smooth_drive * 3.0f;
+                if (cur_mode == 3) {
+                    const float f_lo = std::clamp(fc * 0.5f, 40.0f, sr * 0.40f);
+                    const float f_hi = std::clamp(fc * 2.0f, f_lo + 40.0f, sr * 0.44f);
+                    m_filter_l.set_bandpass_corners(f_lo, f_hi);
+                    m_filter_r.set_bandpass_corners(f_lo, f_hi);
+                } else {
+                    m_filter_l.set_cutoff(fc);
+                    m_filter_r.set_cutoff(fc);
+                }
+                m_filter_l.set_drive(drv);
+                m_filter_r.set_drive(drv);
+                left[i] = m_filter_l.process_sample(left[i]);
+                right[i] = m_filter_r.process_sample(right[i]);
+            }
+            m_last_vactrol_cond = 0.0f;
+            m_tel_conductance.store(0.0f, std::memory_order_relaxed);
+            m_tel_trap.store(0.0f, std::memory_order_relaxed);
+        } else if (cur_mode == 4) {
+            const float block_alpha = 1.0f - std::pow(1.0f - c, static_cast<float>(frames));
+            m_smooth_cutoff += block_alpha * (target_fc - m_smooth_cutoff);
+            m_smooth_drive += block_alpha * (target_drv - m_smooth_drive);
+            const float fc_norm = std::clamp(std::log(m_smooth_cutoff / 40.0f) / std::log(18000.0f / 40.0f), 0.0f, 1.0f);
+            m_vactrol.set_mode(audio_core::dsp::VactrolMode::BuchlaLPG);
+            m_vactrol.set_peak_reduction(std::clamp(0.30f + 0.70f * fc_norm, 0.1f, 1.0f));
+            m_vactrol.set_lpg_resonance(std::clamp(m_smooth_drive * 0.75f, 0.0f, 0.9f));
+            m_vactrol.set_memory_depth(target_mem);
+            m_vactrol.process_stereo(left, right, frames);
+            m_last_vactrol_cond = m_vactrol.conductance_l();
+            m_tel_conductance.store(m_last_vactrol_cond, std::memory_order_relaxed);
+            m_tel_trap.store(m_vactrol.trap_charge_l(), std::memory_order_relaxed);
+        } else {
+            m_smooth_cutoff = target_fc;
+            m_smooth_drive = target_drv;
+            m_last_vactrol_cond = 0.0f;
+            m_tel_conductance.store(0.0f, std::memory_order_relaxed);
+            m_tel_trap.store(0.0f, std::memory_order_relaxed);
+        }
+
+        // Update rolling scopes for Combined Result, Chaos & Vactrol optical display
+        const float all_dst_mods[kNumModDests] = {
+            mod_cut, mod_drv, mod_mem, mod_pdrv, mod_gain,
+            meta_ea_len, meta_ea_crv, meta_eb_len, meta_eb_crv,
+            meta_l_rate, meta_l_mrph, meta_c_slew
+        };
+        const int insp = std::clamp(m_inspected_dst.load(std::memory_order_relaxed), 0, kNumModDests - 1);
+        const uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
+        m_result_scope[wr & (kModScopeSize - 1)].store(all_dst_mods[insp], std::memory_order_relaxed);
+        m_chaos_scope[wr & (kModScopeSize - 1)].store(chaos_out, std::memory_order_relaxed);
+        m_vact_cond_scope[wr & (kModScopeSize - 1)].store(m_last_vactrol_cond, std::memory_order_relaxed);
+        m_vact_trap_scope[wr & (kModScopeSize - 1)].store(m_tel_trap.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        m_scope_wr.store(wr + 1, std::memory_order_relaxed);
+
+        // Stage B: Airwindows PurestDrive
+        if (target_pdrv > 0.002f) {
+            m_purest_drive.set_parameter(0, target_pdrv);
+            const float in_g = 1.0f + 2.2f * target_pdrv;
+            const float out_g = 1.0f / (1.0f + 0.9f * target_pdrv);
+            for (uint32_t i = 0; i < frames; ++i) { left[i] *= in_g; right[i] *= in_g; }
+            m_purest_drive.process_stereo(left, right, frames);
+            for (uint32_t i = 0; i < frames; ++i) { left[i] *= out_g; right[i] *= out_g; }
+        }
+
+        // Stage C: Modulated Output Gain
+        if (std::abs(eff_gain_mult - 1.0f) > 0.001f) {
+            for (uint32_t i = 0; i < frames; ++i) { left[i] *= eff_gain_mult; right[i] *= eff_gain_mult; }
+        }
+    }
+
+private:
+    const audio_core::sequencer::StepSequencer* m_seq{nullptr};
+    const audio_core::clock::TimelineClock* m_clock{nullptr};
+
+    uint32_t m_sample_rate{48000};
+    float m_smooth_coeff{0.004f};
+    float m_smooth_cutoff{2400.0f};
+    float m_smooth_drive{0.25f};
+
+    std::atomic<int> m_mode{1};
+    std::atomic<float> m_cutoff_hz{2400.0f};
+    std::atomic<float> m_drive{0.25f};
+    std::atomic<float> m_memory{0.45f};
+    std::atomic<float> m_purest_drive_amt{0.15f};
+
+    MsegData m_env_a;
+    MsegData m_env_b;
+    uint64_t m_seen_trig_counter{0};
+
+    // Clock LFO
+    std::atomic<int> m_lfo_wave{1};
+    std::atomic<float> m_lfo_rate_hz{1.5f};
+    std::atomic<bool> m_lfo_sync{true};
+    std::atomic<int> m_lfo_div_idx{7}; // 2 Bars
+    std::atomic<float> m_lfo_morph{0.0f};
+    std::atomic<bool> m_lfo_bipolar{true};
+    std::atomic<bool> m_lfo_key_reset{false};
+    double m_lfo_phase{0.0};
+    float m_last_lfo_val{0.0f};
+
+    // Turing Chaos
+    std::atomic<int> m_chaos_div_idx{2}; // 1/8
+    std::atomic<float> m_chaos_lock{0.75f};
+    std::atomic<float> m_chaos_slew_ms{35.0f};
+    std::atomic<bool> m_chaos_bipolar{true};
+    double m_chaos_phase{0.0};
+    uint32_t m_rng{0xA37E19C5u};
+    uint32_t m_ui_rng{0x5F12B931u};
+    std::array<std::atomic<float>, 8> m_turing_reg{};
+    int m_turing_idx{0};
+    float m_chaos_target{0.0f};
+    float m_chaos_slewed{0.0f};
+    float m_last_chaos_out{0.0f};
+
+    float m_last_vactrol_cond{0.0f};
+    std::array<AtomicModRoute, kMaxModRoutes> m_routes{};
+
+    std::atomic<int> m_inspected_dst{0};
+    std::array<std::atomic<float>, kModScopeSize> m_result_scope{};
+    std::array<std::atomic<float>, kModScopeSize> m_chaos_scope{};
+    std::array<std::atomic<float>, kModScopeSize> m_vact_cond_scope{};
+    std::array<std::atomic<float>, kModScopeSize> m_vact_trap_scope{};
+    std::atomic<uint32_t> m_scope_wr{0};
+
+    std::atomic<float> m_tel_conductance{0.0f};
+    std::atomic<float> m_tel_trap{0.0f};
+    std::atomic<float> m_tel_eff_cutoff{2400.0f};
+    std::atomic<float> m_tel_eff_drive{0.25f};
+    std::atomic<float> m_tel_eff_memory{0.45f};
+    std::atomic<float> m_tel_eff_pdrive{0.15f};
+    std::atomic<float> m_tel_lfo_phase{0.0f};
+    std::atomic<float> m_tel_eff_lfo_morph{0.0f};
+    std::atomic<float> m_tel_eff_lfo_hz{1.5f};
+    std::atomic<float> m_tel_eff_chaos_slew{35.0f};
+    std::atomic<int> m_tel_turing_step{0};
+    std::array<std::atomic<float>, kNumModSources> m_tel_src{};
+
+    audio_core::dsp::LiquidMultimodeFilter m_filter_l;
+    audio_core::dsp::LiquidMultimodeFilter m_filter_r;
+    audio_core::dsp::LiquidVactrol m_vactrol;
+    audio_core::dsp::PurestDrive m_purest_drive;
+};
+
+// ============================================================================
+// MasterChainInsert: ButterComp2 -> Optional ClipOnly2 -> Lock-Free Scope Tap
+// ============================================================================
+class MasterChainInsert : public audio_core::IProcessor {
+public:
+    static constexpr size_t kScopeSize = 512;
+
+    [[nodiscard]] const char* name() const noexcept override { return "Master Chain"; }
+
+    void set_parameter(uint32_t index, float value) noexcept override {
+        if (index == 0) set_comp_amount(value);
+        else if (index == 1) set_limiter_enabled(value >= 0.5f);
+    }
+
+    [[nodiscard]] float get_parameter(uint32_t index) const noexcept override {
+        if (index == 0) return comp_amount();
+        if (index == 1) return limiter_enabled() ? 1.0f : 0.0f;
+        return 0.0f;
+    }
+
+    void init(uint32_t sample_rate) noexcept override {
+        m_comp.init(sample_rate);
+        m_comp.set_parameter(0, m_comp_amount.load(std::memory_order_relaxed));
+        m_comp.set_parameter(1, 1.0f);
+        m_clipper.init(sample_rate);
+    }
+
+    void reset() noexcept override { m_comp.reset(); m_clipper.reset(); }
+
+    void set_comp_amount(float amt) noexcept { m_comp_amount.store(std::clamp(amt, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float comp_amount() const noexcept { return m_comp_amount.load(std::memory_order_relaxed); }
+
+    void set_limiter_enabled(bool enabled) noexcept { m_limiter_enabled.store(enabled, std::memory_order_relaxed); }
+    [[nodiscard]] bool limiter_enabled() const noexcept { return m_limiter_enabled.load(std::memory_order_relaxed); }
+
+    [[nodiscard]] float peak_l() const noexcept { return m_peak_l.load(std::memory_order_relaxed); }
+    [[nodiscard]] float peak_r() const noexcept { return m_peak_r.load(std::memory_order_relaxed); }
+
+    void copy_scope(std::array<float, kScopeSize>& out) const noexcept {
+        const uint32_t wr = m_scope_write.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < kScopeSize; ++i) {
+            out[i] = m_scope[(wr + i) & (kScopeSize - 1)].load(std::memory_order_relaxed);
+        }
+    }
+
+    void process_stereo(audio_core::Sample* left, audio_core::Sample* right, uint32_t frames) noexcept override {
+        if (!left || !right || frames == 0) return;
+        audio_core::platform::ScopedNoDenormals no_denormals;
+
+        const float comp = m_comp_amount.load(std::memory_order_relaxed);
+        if (comp > 0.001f) { m_comp.set_parameter(0, comp); m_comp.process_stereo(left, right, frames); }
+        if (m_limiter_enabled.load(std::memory_order_relaxed)) m_clipper.process_stereo(left, right, frames);
+
+        float pk_l = m_peak_l.load(std::memory_order_relaxed) * 0.92f;
+        float pk_r = m_peak_r.load(std::memory_order_relaxed) * 0.92f;
+        uint32_t wr = m_scope_write.load(std::memory_order_relaxed);
+        for (uint32_t i = 0; i < frames; ++i) {
+            float l = left[i], r = right[i];
+            if (!std::isfinite(l)) l = 0.0f;
+            if (!std::isfinite(r)) r = 0.0f;
+            left[i] = l; right[i] = r;
+            pk_l = std::max(pk_l, std::abs(l));
+            pk_r = std::max(pk_r, std::abs(r));
+            m_scope[wr & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
+            ++wr;
+        }
+        m_scope_write.store(wr, std::memory_order_relaxed);
+        m_peak_l.store(pk_l, std::memory_order_relaxed);
+        m_peak_r.store(pk_r, std::memory_order_relaxed);
+    }
+
+private:
+    audio_core::dsp::ButterComp2 m_comp;
+    audio_core::dsp::ClipOnly2 m_clipper;
+    std::atomic<float> m_comp_amount{0.25f};
+    std::atomic<bool> m_limiter_enabled{true};
+    std::atomic<float> m_peak_l{0.0f};
+    std::atomic<float> m_peak_r{0.0f};
+    std::array<std::atomic<float>, kScopeSize> m_scope{};
+    std::atomic<uint32_t> m_scope_write{0};
+};
+
+inline std::shared_ptr<audio_core::sampling::AudioClip> make_polyblep_voice_clip(
+    audio_core::dsp::Waveform wf, uint32_t sample_rate = 48000) {
+    constexpr double kRootC3Hz = 130.81278265;
+    constexpr uint32_t kExactCycles = 131;
+    const uint32_t total_frames = static_cast<uint32_t>(std::lround(
+        static_cast<double>(kExactCycles) * (static_cast<double>(sample_rate) / kRootC3Hz)));
+    const float exact_hz = static_cast<float>(
+        static_cast<double>(kExactCycles) * static_cast<double>(sample_rate) / static_cast<double>(total_frames));
+
+    auto clip = std::make_shared<audio_core::sampling::AudioClip>("PolyBLEP", sample_rate, 2, total_frames);
+    audio_core::dsp::Oscillator osc;
+    osc.init(sample_rate);
+    osc.set_waveform(wf);
+    osc.set_frequency(exact_hz);
+
+    float* ch0 = clip->channel(0);
+    float* ch1 = clip->channel(1);
+    for (uint32_t i = 0; i < total_frames; ++i) {
+        const float s = osc.process_sample() * 0.42f;
+        ch0[i] = s; ch1[i] = s;
+    }
+    clip->slices().clear();
+    clip->slices().push_back({0, 0, total_frames, 1.0f, 0});
+    return clip;
+}
+
+inline std::shared_ptr<audio_core::sampling::AudioClip> load_wav_clip(const std::string& filepath) {
+    std::vector<std::vector<float>> channels;
+    uint32_t sr = 48000;
+    if (!audio_core::sampling::WavReader::load_wav(filepath, channels, sr) || channels.empty()) return nullptr;
+    const uint32_t frames = static_cast<uint32_t>(channels[0].size());
+    if (frames == 0) return nullptr;
+
+    std::string label = std::filesystem::path(filepath).filename().string();
+    auto clip = std::make_shared<audio_core::sampling::AudioClip>(label, sr, 2, frames);
+    std::copy(channels[0].begin(), channels[0].end(), clip->channel(0));
+    const auto& src_r = (channels.size() > 1) ? channels[1] : channels[0];
+    std::copy(src_r.begin(), src_r.end(), clip->channel(1));
+    clip->slices().clear();
+    clip->slices().push_back({0, 0, frames, 1.0f, 0});
+    return clip;
+}
+
+} // namespace aethel_groove

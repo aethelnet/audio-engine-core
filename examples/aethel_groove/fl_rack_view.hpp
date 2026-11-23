@@ -1,0 +1,489 @@
+#pragma once
+
+#include "groove_state.hpp"
+#include "imgui.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace aethel_groove {
+
+// Compute whether step `s` sits inside an active Note-On -> OFF sustain span
+inline bool is_step_sustained(const audio_core::sequencer::Pattern& pat, int s) noexcept {
+    if (pat.steps[s].active || pat.steps[s].note_off) return false;
+    int prev_note = -1;
+    for (int i = s - 1; i >= 0; --i) {
+        if (pat.steps[i].note_off) return false;
+        if (pat.steps[i].active) { prev_note = i; break; }
+    }
+    if (prev_note < 0) return false;
+    // Highlight sustain bridge whenever an explicit OFF terminates this span later in the pattern
+    for (int j = s + 1; j < static_cast<int>(pat.num_steps); ++j) {
+        if (pat.steps[j].note_off) return true;
+        if (pat.steps[j].active) return false;
+    }
+    return false;
+}
+
+inline void render_fl_graph_editor(GrooveApp& app, float left_col_w, float avail_w,
+                                   float step_w, float spacing, float group_gap, uint32_t live_step) {
+    auto& ch = app.channels[app.selected_ch];
+    auto& pat = ch.seq->pattern(app.active_pattern);
+    const int steps = app.num_steps;
+
+    ImGui::Separator();
+
+    // Graph Editor Mode Tabs (aligned to Renoise FX commands!)
+    const char* lane_names[8] = {
+        "VEL", "PITCH", "CUT (0F)", "RATCHET (R)", "PROB (0Y)", "DELAY (0D)", "REV (0B)", "SLICE (0S)"
+    };
+    ImGui::TextDisabled("FL GRAPH -> CH%d:", app.selected_ch + 1);
+    for (int l = 0; l < 8; ++l) {
+        ImGui::SameLine(0.0f, 3.0f);
+        const bool active_l = (static_cast<int>(app.graph_lane) == l);
+        if (active_l) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::SmallButton(lane_names[l])) {
+            app.graph_lane = static_cast<GraphLane>(l);
+        }
+        if (active_l) ImGui::PopStyleColor(2);
+    }
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::TextDisabled("(Click & Drag across bars to paint FX)");
+
+    // Draw pixel-aligned interactive bar canvas directly under the steps
+    const float graph_h = 84.0f;
+    ImGui::Dummy(ImVec2(left_col_w, graph_h));
+    ImGui::SameLine();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##FlGraphCanvas", ImVec2(avail_w, graph_h));
+
+    // Background frame
+    dl->AddRectFilled(origin, ImVec2(origin.x + avail_w, origin.y + graph_h), IM_COL32(238, 241, 246, 255), 2.0f);
+    dl->AddRect(origin, ImVec2(origin.x + avail_w, origin.y + graph_h), IM_COL32(195, 202, 214, 255), 2.0f);
+
+    // Center line for bipolar lanes (Delay / Pitch)
+    if (app.graph_lane == GraphLane::Delay || app.graph_lane == GraphLane::Pitch) {
+        dl->AddLine(ImVec2(origin.x, origin.y + graph_h * 0.5f),
+                    ImVec2(origin.x + avail_w, origin.y + graph_h * 0.5f),
+                    IM_COL32(160, 168, 182, 160), 1.0f);
+    }
+
+    const bool mouse_paint = ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    const bool mouse_reset = ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+    const ImVec2 mp = ImGui::GetMousePos();
+
+    const int max_slice = (ch.seq->clip() && ch.seq->clip()->slices().size() > 1)
+        ? static_cast<int>(ch.seq->clip()->slices().size()) - 1
+        : 7;
+
+    for (int s = 0; s < steps; ++s) {
+        const float gx = static_cast<float>(s / 4) * group_gap;
+        const float x0 = origin.x + static_cast<float>(s) * (step_w + spacing) + gx;
+        const float x1 = x0 + step_w;
+        auto& st = pat.steps[s];
+
+        // Paint on Click & Drag directly over step column
+        if ((mouse_paint || mouse_reset) && mp.x >= x0 - 2.0f && mp.x <= x1 + 2.0f) {
+            const float norm_y = std::clamp(1.0f - (mp.y - origin.y) / graph_h, 0.0f, 1.0f);
+            app.selected_step = s;
+            app.tracker_row = s;
+
+            if (mouse_reset) {
+                switch (app.graph_lane) {
+                    case GraphLane::Velocity:    st.velocity = 0.90f; break;
+                    case GraphLane::Pitch:       st.pitch_ratio = 1.0f; break;
+                    case GraphLane::Cutoff:      st.filter_cutoff = 20000.0f; break;
+                    case GraphLane::Ratchet:     st.ratchet_count = 1; break;
+                    case GraphLane::Probability: st.probability = 100; break;
+                    case GraphLane::Delay:       st.micro_timing = 0.0f; break;
+                    case GraphLane::Reverse:     st.reverse = false; break;
+                    case GraphLane::Slice:       st.slice_id = 0; break;
+                }
+            } else {
+                if (!st.active && !st.note_off && app.graph_lane != GraphLane::Reverse) {
+                    pat.set_step(static_cast<size_t>(s), 0, 0.90f, 1.0f);
+                }
+                if (st.active) {
+                    switch (app.graph_lane) {
+                        case GraphLane::Velocity:
+                            st.velocity = std::clamp(0.05f + norm_y * 0.95f, 0.05f, 1.0f);
+                            break;
+                        case GraphLane::Pitch: {
+                            const int midi = 24 + static_cast<int>(std::lround(norm_y * 48.0f)); // C-1 .. C-5
+                            st.pitch_ratio = midi_to_pitch_ratio(midi);
+                            break;
+                        }
+                        case GraphLane::Cutoff:
+                            st.filter_cutoff = 80.0f * std::pow(250.0f, norm_y); // 80 Hz .. 20 kHz log
+                            break;
+                        case GraphLane::Ratchet:
+                            st.ratchet_count = static_cast<uint8_t>(std::clamp(1 + static_cast<int>(norm_y * 7.99f), 1, 8));
+                            break;
+                        case GraphLane::Probability:
+                            st.probability = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(norm_y * 100.0f)), 0, 100));
+                            break;
+                        case GraphLane::Delay:
+                            st.micro_timing = std::clamp((norm_y - 0.5f) * 1.0f, -0.5f, 0.5f);
+                            break;
+                        case GraphLane::Reverse:
+                            st.reverse = (norm_y >= 0.45f);
+                            break;
+                        case GraphLane::Slice:
+                            st.slice_id = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(norm_y * static_cast<float>(max_slice))), 0, max_slice));
+                            break;
+                    }
+                }
+            }
+        }
+
+        // Compute normalized display value [0..1]
+        float norm = 0.0f;
+        char val_txt[10] = "";
+        if (st.active) {
+            switch (app.graph_lane) {
+                case GraphLane::Velocity:
+                    norm = st.velocity;
+                    std::snprintf(val_txt, sizeof(val_txt), "%02X", static_cast<int>(std::lround(st.velocity * 127.0f)));
+                    break;
+                case GraphLane::Pitch: {
+                    const int m = pitch_ratio_to_midi(st.pitch_ratio);
+                    norm = std::clamp(static_cast<float>(m - 24) / 48.0f, 0.0f, 1.0f);
+                    std::snprintf(val_txt, sizeof(val_txt), "%s", midi_to_note_name(m).c_str());
+                    break;
+                }
+                case GraphLane::Cutoff:
+                    norm = std::clamp(std::log(std::max(80.0f, st.filter_cutoff) / 80.0f) / std::log(250.0f), 0.0f, 1.0f);
+                    if (st.filter_cutoff < 19000.0f) {
+                        std::snprintf(val_txt, sizeof(val_txt), "%02X", std::clamp(static_cast<int>(st.filter_cutoff / 100.0f), 0, 255));
+                    }
+                    break;
+                case GraphLane::Ratchet:
+                    norm = static_cast<float>(st.ratchet_count) / 8.0f;
+                    if (st.ratchet_count > 1) std::snprintf(val_txt, sizeof(val_txt), "x%u", static_cast<unsigned>(st.ratchet_count));
+                    break;
+                case GraphLane::Probability:
+                    norm = static_cast<float>(st.probability) / 100.0f;
+                    if (st.probability < 100) std::snprintf(val_txt, sizeof(val_txt), "%u", static_cast<unsigned>(st.probability));
+                    break;
+                case GraphLane::Delay:
+                    norm = std::clamp(st.micro_timing + 0.5f, 0.0f, 1.0f);
+                    if (std::abs(st.micro_timing) > 0.02f) std::snprintf(val_txt, sizeof(val_txt), "%+.0f", st.micro_timing * 100.0f);
+                    break;
+                case GraphLane::Reverse:
+                    norm = st.reverse ? 1.0f : 0.12f;
+                    if (st.reverse) std::snprintf(val_txt, sizeof(val_txt), "0B");
+                    break;
+                case GraphLane::Slice:
+                    norm = (max_slice > 0) ? std::clamp(static_cast<float>(st.slice_id + 1) / static_cast<float>(max_slice + 1), 0.1f, 1.0f) : 0.5f;
+                    std::snprintf(val_txt, sizeof(val_txt), "S%u", static_cast<unsigned>(st.slice_id));
+                    break;
+            }
+        }
+
+        const bool is_live = (static_cast<uint32_t>(s) == live_step);
+        const ImU32 slot_bg = ((s / 4) % 2 == 1) ? IM_COL32(226, 231, 239, 255) : IM_COL32(244, 246, 250, 255);
+        dl->AddRectFilled(ImVec2(x0, origin.y + 1.0f), ImVec2(x1, origin.y + graph_h - 1.0f), slot_bg, 1.5f);
+
+        if (st.active) {
+            const ImU32 bar_col = is_live
+                ? IM_COL32(235, 130, 10, 235)
+                : ImGui::ColorConvertFloat4ToU32(ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.82f));
+            if (app.graph_lane == GraphLane::Delay) {
+                const float mid_y = origin.y + graph_h * 0.5f;
+                const float val_y = origin.y + (1.0f - norm) * (graph_h - 4.0f) + 2.0f;
+                dl->AddRectFilled(ImVec2(x0 + 1.0f, std::min(mid_y, val_y)),
+                                  ImVec2(x1 - 1.0f, std::max(mid_y, val_y)), bar_col, 1.5f);
+            } else {
+                const float bar_top = origin.y + (1.0f - norm) * (graph_h - 6.0f) + 3.0f;
+                dl->AddRectFilled(ImVec2(x0 + 1.0f, bar_top), ImVec2(x1 - 1.0f, origin.y + graph_h - 2.0f), bar_col, 1.5f);
+            }
+            if (val_txt[0] != '\0' && step_w >= 22.0f) {
+                dl->AddText(ImVec2(x0 + 2.0f, origin.y + 3.0f), IM_COL32(26, 30, 40, 220), val_txt);
+            }
+        } else if (st.note_off) {
+            dl->AddText(ImVec2(x0 + 2.0f, origin.y + graph_h * 0.4f), IM_COL32(190, 60, 40, 220), "OFF");
+        }
+    }
+}
+
+inline void render_fl_rack_view(GrooveApp& app) {
+    ImGui::BeginChild("##FlRackContainer", ImVec2(0, 0), true);
+
+    const uint32_t live_step = app.is_playing
+        ? app.channels[0].seq->current_step_index() % static_cast<uint32_t>(app.num_steps)
+        : 9999u;
+
+    const float left_col_w = 278.0f;
+    ImGui::Dummy(ImVec2(left_col_w, 16.0f));
+    ImGui::SameLine();
+
+    const float avail_w = std::max(240.0f, ImGui::GetContentRegionAvail().x);
+    const float spacing = 3.0f;
+    const int steps = app.num_steps;
+    const int groups = steps / 4;
+    const float group_gap = 6.0f;
+    const float step_w = std::max(14.0f, (avail_w - spacing * (steps - 1) - group_gap * (groups - 1)) / static_cast<float>(steps));
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 hdr_origin = ImGui::GetCursorScreenPos();
+    for (int s = 0; s < steps; ++s) {
+        const float gx = static_cast<float>(s / 4) * group_gap;
+        const float x = hdr_origin.x + static_cast<float>(s) * (step_w + spacing) + gx;
+        const bool is_live = (static_cast<uint32_t>(s) == live_step);
+        char num[16];
+        std::snprintf(num, sizeof(num), "%02d", s + 1);
+        const ImU32 col = is_live ? IM_COL32(217, 119, 6, 255)
+                        : ((s % 4 == 0) ? IM_COL32(26, 30, 40, 255) : IM_COL32(120, 130, 145, 220));
+        dl->AddText(ImVec2(x + 2.0f, hdr_origin.y), col, num);
+    }
+    ImGui::Dummy(ImVec2(avail_w, 16.0f));
+    ImGui::Separator();
+
+    // Tap-&-Vertical-Drag pitch editing state (Touch-ready interaction!)
+    static int s_drag_ch = -1;
+    static int s_drag_step = -1;
+    static int s_drag_start_midi = kRootMidiNote;
+    static float s_drag_start_y = 0.0f;
+    static bool s_drag_moved = false;
+
+    for (int c = 0; c < kNumChannels; ++c) {
+        auto& ch = app.channels[c];
+        auto& pat = ch.seq->pattern(app.active_pattern);
+        const bool is_sel_ch = (app.selected_ch == c);
+
+        ImGui::PushID(c);
+        ImGui::BeginGroup();
+
+        const ImVec2 row_pos = ImGui::GetCursorScreenPos();
+        const ImU32 accent = ImGui::ColorConvertFloat4ToU32(
+            ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 1.0f));
+        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + 4.0f, row_pos.y + 32.0f), accent, 1.5f);
+        ImGui::Dummy(ImVec2(7.0f, 32.0f));
+        ImGui::SameLine(0.0f, 3.0f);
+
+        if (ImGui::Button(">", ImVec2(24.0f, 32.0f))) {
+            app.selected_ch = c;
+            app.tracker_ch = c;
+            app.audition_channel(c);
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+
+        const bool muted = ch.track->is_muted();
+        if (muted) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.22f, 0.22f, 0.85f));
+        if (muted) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button("M", ImVec2(22.0f, 32.0f))) ch.track->set_mute(!muted);
+        if (muted) ImGui::PopStyleColor(2);
+        ImGui::SameLine(0.0f, 2.0f);
+
+        const bool solo = ch.track->is_solo();
+        if (solo) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.55f, 0.08f, 0.90f));
+        if (solo) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button("S", ImVec2(22.0f, 32.0f))) ch.track->set_solo(!solo);
+        if (solo) ImGui::PopStyleColor(2);
+        ImGui::SameLine(0.0f, 4.0f);
+
+        std::string btn_text;
+        if (ch.kind == ChannelKind::SampleSlot) {
+            btn_text = ch.wav_filename.empty()
+                ? ("S" + std::to_string(c + 1) + " [Drop .WAV]")
+                : ("S" + std::to_string(c + 1) + " " + ch.wav_filename);
+        } else {
+            const char* mode_tag = (ch.ode_lpg->mode() == 4) ? "LPG" : "ODE";
+            btn_text = "CH" + std::to_string(c + 1) + " " + waveform_label(ch.synth_waveform) + " · " + mode_tag;
+        }
+        if (btn_text.size() > 20) btn_text = btn_text.substr(0, 19) + "~";
+
+        if (is_sel_ch) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.18f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.90f));
+        }
+        if (ImGui::Button(btn_text.c_str(), ImVec2(140.0f, 32.0f))) {
+            app.selected_ch = c;
+            app.tracker_ch = c;
+            if (ch.kind == ChannelKind::SampleSlot && ch.wav_filename.empty()) {
+                app.show_browser = true;
+            }
+        }
+        if (is_sel_ch) ImGui::PopStyleColor(2);
+        ImGui::SameLine(0.0f, 4.0f);
+
+        float g = ch.track->gain();
+        ImGui::SetNextItemWidth(44.0f);
+        if (ImGui::SliderFloat("##gain", &g, 0.0f, 1.4f, "")) ch.track->set_gain(g);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel Gain: %.0f%%", g * 100.0f);
+
+        ImGui::SameLine(0.0f, 8.0f);
+
+        for (int s = 0; s < steps; ++s) {
+            if (s > 0) {
+                const float gap = (s % 4 == 0) ? (spacing + group_gap) : spacing;
+                ImGui::SameLine(0.0f, gap);
+            }
+
+            auto& st = pat.steps[s];
+            const bool is_live = (static_cast<uint32_t>(s) == live_step);
+            const bool is_sel = (app.selected_ch == c && app.selected_step == s);
+            const bool alt_group = ((s / 4) % 2 == 1);
+            const bool sustained = is_step_sustained(pat, s);
+
+            ImVec4 bg;
+            if (st.active) {
+                const float br = 0.55f + 0.45f * st.velocity;
+                bg = ImVec4(ch.accent_rgb[0] * br, ch.accent_rgb[1] * br, ch.accent_rgb[2] * br, 0.95f);
+            } else if (st.note_off) {
+                bg = ImVec4(0.86f, 0.72f, 0.68f, 1.0f);
+            } else if (sustained) {
+                bg = ImVec4(
+                    0.78f + ch.accent_rgb[0] * 0.18f,
+                    0.80f + ch.accent_rgb[1] * 0.16f,
+                    0.84f + ch.accent_rgb[2] * 0.14f, 1.0f);
+            } else {
+                bg = alt_group ? ImVec4(0.84f, 0.87f, 0.91f, 1.0f) : ImVec4(0.92f, 0.94f, 0.96f, 1.0f);
+            }
+
+            if (is_live) {
+                bg.x = std::min(1.0f, bg.x + 0.22f);
+                bg.y = std::min(1.0f, bg.y + 0.14f);
+                bg.z = std::max(0.0f, bg.z - 0.10f);
+            }
+
+            ImGui::PushID(s);
+            ImGui::PushStyleColor(ImGuiCol_Button, bg);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(
+                std::min(1.0f, bg.x + 0.07f), std::min(1.0f, bg.y + 0.07f), std::min(1.0f, bg.z + 0.07f), 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                st.active ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                : (st.note_off ? ImVec4(0.65f, 0.14f, 0.12f, 1.0f) : ImVec4(0.38f, 0.42f, 0.48f, 1.0f)));
+            if (is_sel) {
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.10f, 0.12f, 0.16f, 1.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+            }
+
+            char cell_lbl[12] = "";
+            if (st.active) {
+                if (st.ratchet_count > 1) std::snprintf(cell_lbl, sizeof(cell_lbl), "x%u", static_cast<unsigned>(st.ratchet_count));
+                else if (st.reverse) std::snprintf(cell_lbl, sizeof(cell_lbl), "<<");
+                else if (ch.kind == ChannelKind::SynthVoice) std::snprintf(cell_lbl, sizeof(cell_lbl), "%s", midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio)).c_str());
+            } else if (st.note_off) {
+                std::snprintf(cell_lbl, sizeof(cell_lbl), "OFF");
+            }
+
+            const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::Button(cell_lbl, ImVec2(step_w, 32.0f));
+
+            // Tap & Vertical Drag gesture (touch/mouse ready!)
+            if (ImGui::IsItemActivated()) {
+                s_drag_ch = c;
+                s_drag_step = s;
+                s_drag_start_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio) : kRootMidiNote;
+                s_drag_start_y = ImGui::GetMousePos().y;
+                s_drag_moved = false;
+            }
+            if (ImGui::IsItemActive() && s_drag_ch == c && s_drag_step == s) {
+                const float dy = s_drag_start_y - ImGui::GetMousePos().y;
+                if (std::abs(dy) > 10.0f) {
+                    s_drag_moved = true;
+                    if (!st.active) {
+                        pat.set_step(static_cast<size_t>(s), 0, 0.90f, midi_to_pitch_ratio(s_drag_start_midi));
+                    }
+                    const int new_midi = std::clamp(s_drag_start_midi + static_cast<int>(dy / 9.0f), 24, 84);
+                    if (new_midi != pitch_ratio_to_midi(st.pitch_ratio)) {
+                        st.pitch_ratio = midi_to_pitch_ratio(new_midi);
+                        app.selected_ch = c;
+                        app.selected_step = s;
+                        app.audition_channel(c, new_midi, st.velocity);
+                    }
+                }
+            }
+            if (ImGui::IsItemDeactivated()) {
+                if (s_drag_ch == c && s_drag_step == s && !s_drag_moved && ImGui::IsItemHovered()) {
+                    app.selected_ch = c;
+                    app.selected_step = s;
+                    app.tracker_ch = c;
+                    app.tracker_row = s;
+                    if (ImGui::GetIO().KeyShift) {
+                        if (st.note_off) pat.clear_step(static_cast<size_t>(s));
+                        else pat.set_note_off(static_cast<size_t>(s));
+                    } else {
+                        if (!st.active) {
+                            pat.set_step(static_cast<size_t>(s), 0, 0.90f, 1.0f);
+                        } else {
+                            pat.clear_step(static_cast<size_t>(s));
+                        }
+                    }
+                }
+                s_drag_ch = -1;
+                s_drag_step = -1;
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                app.selected_ch = c;
+                app.selected_step = s;
+                app.tracker_ch = c;
+                app.tracker_row = s;
+                pat.clear_step(static_cast<size_t>(s));
+            }
+
+            // Sustain bridge stripe (FL <-> Renoise OFF visualization!)
+            if (sustained) {
+                const ImU32 bridge_col = ImGui::ColorConvertFloat4ToU32(
+                    ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.55f));
+                dl->AddRectFilled(ImVec2(p0.x - spacing, p0.y + 12.0f),
+                                  ImVec2(p0.x + step_w + spacing, p0.y + 20.0f), bridge_col);
+            }
+            if (is_live) {
+                dl->AddRectFilled(p0, ImVec2(p0.x + step_w, p0.y + 4.0f), IM_COL32(235, 130, 10, 255));
+            }
+            if (st.active) {
+                const float vw = std::max(2.0f, step_w * st.velocity);
+                dl->AddRectFilled(ImVec2(p0.x, p0.y + 28.0f), ImVec2(p0.x + vw, p0.y + 32.0f), IM_COL32(255, 255, 255, 185));
+                // P-Lock indicator dot (Cutoff / Prob / Micro-timing / Reverse)
+                const bool has_fx = (st.filter_cutoff < 19000.0f || st.probability < 100 ||
+                                     std::abs(st.micro_timing) > 0.02f || st.reverse || st.ratchet_count > 1);
+                if (has_fx) {
+                    dl->AddCircleFilled(ImVec2(p0.x + step_w - 5.0f, p0.y + 6.0f), 3.0f, IM_COL32(255, 220, 70, 255));
+                }
+            }
+
+            // Hover tooltip showing exact Renoise FX commands for this step
+            if (ImGui::IsItemHovered() && (st.active || st.note_off)) {
+                if (st.note_off) {
+                    ImGui::SetTooltip("Step %02d: === OFF (Note Release)\nShift+Click to remove", s + 1);
+                } else {
+                    const std::string note = midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio));
+                    ImGui::SetTooltip("Step %02d: %s | Vel %02X | R%u | 0F%02X | 0Y%02u%s\nDrag Up/Down: Pitch | Shift+Click: OFF",
+                                      s + 1, note.c_str(),
+                                      static_cast<int>(std::lround(st.velocity * 127.0f)),
+                                      static_cast<unsigned>(st.ratchet_count),
+                                      std::clamp(static_cast<int>(st.filter_cutoff / 100.0f), 0, 255),
+                                      static_cast<unsigned>(st.probability),
+                                      st.reverse ? " | 0B00 (REV)" : "");
+                }
+            }
+
+            if (is_sel) {
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::PopID();
+        }
+
+        ImGui::EndGroup();
+        ImGui::PopID();
+        ImGui::Spacing();
+    }
+
+    // Collapsible FL Graph Editor directly aligned under the 16/32 steps
+    if (app.show_graph_editor) {
+        render_fl_graph_editor(app, left_col_w, avail_w, step_w, spacing, group_gap, live_step);
+    }
+
+    ImGui::EndChild();
+}
+
+} // namespace aethel_groove

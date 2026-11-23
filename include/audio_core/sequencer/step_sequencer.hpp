@@ -38,6 +38,7 @@ enum class VoiceMode : uint8_t {
 
 struct StepTrigger {
     bool active{false};
+    bool note_off{false};      // Explicit Renoise OFF / FL Sustain-End release trigger
     uint32_t slice_id{0};
     float velocity{1.0f};      // [0.0f, 1.0f]
     float pitch_ratio{1.0f};   // 1.0 = normal, 0.5 = octave down, 2.0 = octave up
@@ -89,6 +90,7 @@ struct Pattern {
         if (idx < kMaxSteps) {
             steps[idx] = StepTrigger{
                 .active = true,
+                .note_off = false,
                 .slice_id = slice_id,
                 .velocity = std::clamp(velocity, 0.0f, 1.0f),
                 .pitch_ratio = std::clamp(pitch_ratio, 0.125f, 8.0f),
@@ -167,12 +169,27 @@ struct Pattern {
     void toggle_step(size_t idx, uint32_t slice_id = 0, float velocity = 1.0f) noexcept {
         if (idx < kMaxSteps) {
             steps[idx].active = !steps[idx].active;
+            steps[idx].note_off = false;
             if (steps[idx].active) {
                 steps[idx].slice_id = slice_id;
                 steps[idx].velocity = std::clamp(velocity, 0.0f, 1.0f);
                 if (steps[idx].pitch_ratio <= 0.0f) steps[idx].pitch_ratio = 1.0f;
                 if (steps[idx].probability == 0) steps[idx].probability = 100;
             }
+        }
+    }
+
+    void set_note_off(size_t idx) noexcept {
+        if (idx < kMaxSteps) {
+            steps[idx].active = false;
+            steps[idx].note_off = true;
+        }
+    }
+
+    void clear_step(size_t idx) noexcept {
+        if (idx < kMaxSteps) {
+            steps[idx].active = false;
+            steps[idx].note_off = false;
         }
     }
 };
@@ -215,6 +232,7 @@ public:
         float send_a{0.0f};
         float send_b{0.0f};
         bool reverse{false};
+        bool is_note_off{false};
         uint32_t sample_offset{0};
     };
 
@@ -328,10 +346,42 @@ public:
             .send_a = std::clamp(send_a, 0.0f, 1.0f),
             .send_b = std::clamp(send_b, 0.0f, 1.0f),
             .reverse = reverse,
+            .is_note_off = false,
             .sample_offset = sample_offset
         };
         return m_manual_queue.try_push(ev);
     }
+
+    // Lock-free manual Note-Off (Key-Up release for typing keyboard / MIDI)
+    bool trigger_note_off() noexcept {
+        ManualTrigger ev{};
+        ev.is_note_off = true;
+        return m_manual_queue.try_push(ev);
+    }
+
+    // Per-Channel ADSR Amp Envelope (disabled by default = pure One-Shot for full backward compatibility)
+    void set_amp_env_enabled(bool enabled) noexcept { m_amp_env_enabled.store(enabled, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_amp_env_enabled() const noexcept { return m_amp_env_enabled.load(std::memory_order_relaxed); }
+
+    void set_amp_adsr(float attack_ms, float decay_ms, float sustain, float release_ms) noexcept {
+        m_env_attack_ms.store(std::clamp(attack_ms, 0.0f, 4000.0f), std::memory_order_relaxed);
+        m_env_decay_ms.store(std::clamp(decay_ms, 1.0f, 5000.0f), std::memory_order_relaxed);
+        m_env_sustain.store(std::clamp(sustain, 0.0f, 1.0f), std::memory_order_relaxed);
+        m_env_release_ms.store(std::clamp(release_ms, 2.0f, 5000.0f), std::memory_order_relaxed);
+    }
+    [[nodiscard]] float env_attack_ms() const noexcept { return m_env_attack_ms.load(std::memory_order_relaxed); }
+    [[nodiscard]] float env_decay_ms() const noexcept { return m_env_decay_ms.load(std::memory_order_relaxed); }
+    [[nodiscard]] float env_sustain() const noexcept { return m_env_sustain.load(std::memory_order_relaxed); }
+    [[nodiscard]] float env_release_ms() const noexcept { return m_env_release_ms.load(std::memory_order_relaxed); }
+
+    void set_loop_clip(bool loop) noexcept { m_loop_clip.store(loop, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_loop_clip() const noexcept { return m_loop_clip.load(std::memory_order_relaxed); }
+
+    // Lock-free modulation sync telemetry (for universal channel modulators)
+    [[nodiscard]] uint64_t trigger_counter() const noexcept { return m_trigger_counter.load(std::memory_order_relaxed); }
+    [[nodiscard]] uint64_t note_off_counter() const noexcept { return m_note_off_counter.load(std::memory_order_relaxed); }
+    [[nodiscard]] float last_velocity() const noexcept { return m_last_velocity.load(std::memory_order_relaxed); }
+    [[nodiscard]] float amp_env_level() const noexcept { return m_amp_env_level.load(std::memory_order_relaxed); }
 
     // Auto-Chop & Slice-to-MIDI Groove Engine:
     // 1. Analyzes audio clip using dual-envelope HF-flux onset detection.
@@ -556,6 +606,7 @@ public:
             float send_a{0.0f};
             float send_b{0.0f};
             bool reverse{false};
+            bool is_note_off{false};
         };
 
         static constexpr size_t kMaxPendingTriggers = 32;
@@ -580,7 +631,7 @@ public:
             for (int64_t S = s_min; S <= s_max && num_pending < kMaxPendingTriggers; ++S) {
                 const uint32_t step_idx = static_cast<uint32_t>(S % N);
                 const auto& step = active_pattern.steps[step_idx];
-                if (!step.active) continue;
+                if (!step.active && !step.note_off) continue;
 
                 // Micro-timing with per-note quantization
                 const float effective_micro = step.micro_timing * (1.0f - step.quantize_pct);
@@ -594,6 +645,18 @@ public:
                 int64_t trig_sample = static_cast<int64_t>(std::round(trig_sample_flt));
                 if (S == 0 && trig_sample < 0) {
                     trig_sample = 0; // Downbeat start guard
+                }
+
+                // Explicit Note-Off step (Renoise OFF / FL Sustain End)
+                if (step.note_off && !step.active) {
+                    if (trig_sample >= static_cast<int64_t>(start_pos) &&
+                        trig_sample < static_cast<int64_t>(start_pos + frames)) {
+                        PendingTrigger off_trig{};
+                        off_trig.frame_offset = static_cast<uint32_t>(trig_sample - start_pos);
+                        off_trig.is_note_off = true;
+                        pending[num_pending++] = off_trig;
+                    }
+                    continue;
                 }
 
                 // Step probability check (deterministic hash per step instance)
@@ -644,26 +707,34 @@ public:
             if (i == 0) {
                 ManualTrigger manual_ev;
                 while (m_manual_queue.try_pop(manual_ev)) {
-                    start_slice_voice(manual_ev.slice_id, manual_ev.velocity,
-                                      manual_ev.pitch_ratio, manual_ev.reverse,
-                                      manual_ev.pan, manual_ev.choke_group,
-                                      manual_ev.cutoff, manual_ev.res,
-                                      manual_ev.filter_type, manual_ev.decay_ms,
-                                      manual_ev.drive, manual_ev.send_a, manual_ev.send_b,
-                                      engine_sr);
+                    if (manual_ev.is_note_off) {
+                        release_active_voices();
+                    } else {
+                        start_slice_voice(manual_ev.slice_id, manual_ev.velocity,
+                                          manual_ev.pitch_ratio, manual_ev.reverse,
+                                          manual_ev.pan, manual_ev.choke_group,
+                                          manual_ev.cutoff, manual_ev.res,
+                                          manual_ev.filter_type, manual_ev.decay_ms,
+                                          manual_ev.drive, manual_ev.send_a, manual_ev.send_b,
+                                          engine_sr);
+                    }
                 }
             }
 
             // Dispatch sample-accurate step triggers
             for (size_t p = 0; p < num_pending; ++p) {
                 if (pending[p].frame_offset == i) {
-                    start_slice_voice(pending[p].slice_id, pending[p].velocity,
-                                      pending[p].pitch_ratio, pending[p].reverse,
-                                      pending[p].pan, pending[p].choke_group,
-                                      pending[p].filter_cutoff, pending[p].filter_res,
-                                      pending[p].filter_type, pending[p].decay_ms,
-                                      pending[p].drive, pending[p].send_a, pending[p].send_b,
-                                      engine_sr);
+                    if (pending[p].is_note_off) {
+                        release_active_voices();
+                    } else {
+                        start_slice_voice(pending[p].slice_id, pending[p].velocity,
+                                          pending[p].pitch_ratio, pending[p].reverse,
+                                          pending[p].pan, pending[p].choke_group,
+                                          pending[p].filter_cutoff, pending[p].filter_res,
+                                          pending[p].filter_type, pending[p].decay_ms,
+                                          pending[p].drive, pending[p].send_a, pending[p].send_b,
+                                          engine_sr);
+                    }
                 }
             }
 
@@ -725,6 +796,7 @@ public:
             float send_a{0.0f};
             float send_b{0.0f};
             bool reverse{false};
+            bool is_note_off{false};
         };
 
         static constexpr size_t kMaxPending = 32;
@@ -862,7 +934,33 @@ private:
         bool is_fading_out{false};
         uint32_t fade_out_remaining{0};
         uint32_t fade_out_total{0};
+
+        // Optional Per-Voice ADSR Amp Envelope + Seamless Loop
+        enum class EnvStage : uint8_t { Off = 0, Attack, Decay, Sustain, Release };
+        EnvStage env_stage{EnvStage::Off};
+        float env_level{1.0f};
+        float env_attack_inc{0.0f};
+        float env_decay_dec{0.0f};
+        float env_sustain_lvl{1.0f};
+        float env_release_dec{0.0f};
+        bool loop_clip{false};
     };
+
+    void release_active_voices() noexcept {
+        m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
+        for (auto& v : m_voices) {
+            if (!v.active) continue;
+            if (v.env_stage != SliceVoice::EnvStage::Off) {
+                if (v.env_stage != SliceVoice::EnvStage::Release) {
+                    v.env_stage = SliceVoice::EnvStage::Release;
+                }
+            } else if (!v.is_fading_out) {
+                v.is_fading_out = true;
+                v.fade_out_remaining = kMicroFadeFrames;
+                v.fade_out_total = kMicroFadeFrames;
+            }
+        }
+    }
 
     static double calculate_step_duration(StepSubdivision sub, double samples_per_beat) noexcept {
         switch (sub) {
@@ -993,6 +1091,35 @@ private:
         target->fade_in_remaining = 0;
         target->fade_in_total = 0;
         target->is_fading_out = false;
+        target->loop_clip = m_loop_clip.load(std::memory_order_relaxed);
+
+        // Per-Channel ADSR Amp Envelope initialization
+        const float sr_f = static_cast<float>(std::max<uint32_t>(1000u, sample_rate));
+        if (m_amp_env_enabled.load(std::memory_order_relaxed)) {
+            const float a_ms = m_env_attack_ms.load(std::memory_order_relaxed);
+            const float d_ms = m_env_decay_ms.load(std::memory_order_relaxed);
+            const float s_lvl = m_env_sustain.load(std::memory_order_relaxed);
+            const float r_ms = m_env_release_ms.load(std::memory_order_relaxed);
+
+            target->env_sustain_lvl = s_lvl;
+            target->env_decay_dec = (1.0f - s_lvl) / std::max(1.0f, (d_ms * 0.001f) * sr_f);
+            target->env_release_dec = 1.0f / std::max(1.0f, (r_ms * 0.001f) * sr_f);
+            if (a_ms <= 0.5f) {
+                target->env_stage = SliceVoice::EnvStage::Decay;
+                target->env_level = 1.0f;
+                target->env_attack_inc = 1.0f;
+            } else {
+                target->env_stage = SliceVoice::EnvStage::Attack;
+                target->env_level = 0.0f;
+                target->env_attack_inc = 1.0f / std::max(1.0f, (a_ms * 0.001f) * sr_f);
+            }
+        } else {
+            target->env_stage = SliceVoice::EnvStage::Off;
+            target->env_level = 1.0f;
+        }
+
+        m_last_velocity.store(velocity, std::memory_order_relaxed);
+        m_trigger_counter.fetch_add(1, std::memory_order_relaxed);
     }
 
     inline void render_voice_frame(SliceVoice& v, float fade_gain,
@@ -1011,15 +1138,58 @@ private:
             return;
         }
 
-        // Trigger micro-fade out if decay envelope reached
+        // Trigger release or micro-fade out if fixed step decay reached
         if (v.decay_frames > 0 && v.elapsed_frames >= v.decay_frames) {
-            if (!v.is_fading_out) {
+            if (v.env_stage != SliceVoice::EnvStage::Off) {
+                if (v.env_stage != SliceVoice::EnvStage::Release) {
+                    v.env_stage = SliceVoice::EnvStage::Release;
+                }
+            } else if (!v.is_fading_out) {
                 v.is_fading_out = true;
                 v.fade_out_remaining = kMicroFadeFrames;
                 v.fade_out_total = kMicroFadeFrames;
             }
         }
         v.elapsed_frames++;
+
+        // Step ADSR Amp Envelope if active
+        float env_gain = 1.0f;
+        if (v.env_stage != SliceVoice::EnvStage::Off) {
+            switch (v.env_stage) {
+                case SliceVoice::EnvStage::Attack:
+                    v.env_level += v.env_attack_inc;
+                    if (v.env_level >= 1.0f) {
+                        v.env_level = 1.0f;
+                        v.env_stage = SliceVoice::EnvStage::Decay;
+                    }
+                    break;
+                case SliceVoice::EnvStage::Decay:
+                    v.env_level -= v.env_decay_dec;
+                    if (v.env_level <= v.env_sustain_lvl) {
+                        v.env_level = v.env_sustain_lvl;
+                        v.env_stage = SliceVoice::EnvStage::Sustain;
+                        if (v.env_sustain_lvl <= 0.0005f) {
+                            v.active = false;
+                            return;
+                        }
+                    }
+                    break;
+                case SliceVoice::EnvStage::Sustain:
+                    v.env_level = v.env_sustain_lvl;
+                    break;
+                case SliceVoice::EnvStage::Release:
+                    v.env_level -= v.env_release_dec;
+                    if (v.env_level <= 0.0002f) {
+                        v.env_level = 0.0f;
+                        v.active = false;
+                        return;
+                    }
+                    break;
+                case SliceVoice::EnvStage::Off:
+                    break;
+            }
+            env_gain = v.env_level;
+        }
 
         double global_pos = static_cast<double>(v.start_frame) + v.playhead;
 
@@ -1043,7 +1213,7 @@ private:
         }
 
         // 3. Constant power stereo panning (0 dB center, +3 dB hard pan)
-        const float total_gain = v.velocity * v.slice_gain * fade_gain;
+        const float total_gain = v.velocity * v.slice_gain * fade_gain * env_gain;
         const float norm_pan = std::clamp(v.pan, -1.0f, 1.0f);
         const float theta = (norm_pan + 1.0f) * 0.25f * 3.14159265358979323846f;
         const float pan_l = std::cos(theta) * 1.41421356f;
@@ -1069,12 +1239,20 @@ private:
         if (v.reverse) {
             v.playhead -= step_advance;
             if (v.playhead < 0.0) {
-                v.active = false;
+                if (v.loop_clip) {
+                    v.playhead += static_cast<double>(slice_len);
+                } else {
+                    v.active = false;
+                }
             }
         } else {
             v.playhead += step_advance;
             if (v.playhead >= static_cast<double>(slice_len)) {
-                v.active = false;
+                if (v.loop_clip) {
+                    v.playhead -= static_cast<double>(slice_len);
+                } else {
+                    v.active = false;
+                }
             }
         }
     }
@@ -1111,6 +1289,15 @@ private:
 
             render_voice_frame(v, cur_gain, out_l, out_r, s_a_l, s_a_r, s_b_l, s_b_r, rate_ratio);
         }
+
+        float max_env = 0.0f;
+        for (const auto& v : m_voices) {
+            if (v.active) {
+                const float lvl = (v.env_stage != SliceVoice::EnvStage::Off) ? v.env_level : 1.0f;
+                if (lvl > max_env) max_env = lvl;
+            }
+        }
+        m_amp_env_level.store(max_env, std::memory_order_relaxed);
     }
 
     inline void render_sample(float& out_l, float& out_r, double rate_ratio = 1.0) noexcept {
@@ -1136,6 +1323,19 @@ private:
 
     AudioBuffer m_send_a_buffer{2, 8192};
     AudioBuffer m_send_b_buffer{2, 8192};
+
+    // Per-Channel ADSR Amp Envelope & Modulation Sync State
+    std::atomic<bool> m_amp_env_enabled{false};
+    std::atomic<float> m_env_attack_ms{2.0f};
+    std::atomic<float> m_env_decay_ms{180.0f};
+    std::atomic<float> m_env_sustain{0.55f};
+    std::atomic<float> m_env_release_ms{160.0f};
+    std::atomic<bool> m_loop_clip{false};
+
+    std::atomic<uint64_t> m_trigger_counter{0};
+    std::atomic<uint64_t> m_note_off_counter{0};
+    std::atomic<float> m_last_velocity{1.0f};
+    std::atomic<float> m_amp_env_level{0.0f};
 };
 
 } // namespace audio_core::sequencer

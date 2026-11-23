@@ -345,6 +345,22 @@ if (UNIX AND NOT APPLE AND NOT ANDROID)
             glfw
             OpenGL::GL
         )
+
+        # Focused Dual-Perspective Groovebox (FL Channel Rack <-> Renoise Tracker)
+        add_executable(aethel_groove
+            examples/aethel_groove/main.cpp
+        )
+        target_include_directories(aethel_groove PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/examples/aethel_groove
+            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
+            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends
+        )
+        target_link_libraries(aethel_groove PRIVATE
+            audio_core
+            imgui_core
+            glfw
+            OpenGL::GL
+        )
     else()
         message(STATUS "OpenGL or GLFW3 not found: skipping desktop GUI target (aethel_desk); headless/WebMixer targets enabled.")
     endif()
