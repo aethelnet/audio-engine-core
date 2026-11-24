@@ -851,6 +851,76 @@ inline void draw_cad_dual_scope(const char* id,
     if (hud_text) dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 3.0f), cad_col::kInkDark, hud_text);
 }
 
+inline ImU32 cad_mod_src_color(int src, uint8_t alpha = 210) noexcept {
+    switch (src) {
+        case 0: return IM_COL32(62, 108, 178, alpha);  // AMP ENV: Slate Blue
+        case 1: return IM_COL32(31, 97, 217, alpha);   // ENV A: Blueprint Cobalt
+        case 2: return IM_COL32(18, 138, 126, alpha);  // ENV B: CAD Teal
+        case 3: return IM_COL32(198, 120, 18, alpha);  // CLOCK LFO: Technical Ochre
+        case 4: return IM_COL32(126, 72, 184, alpha);  // TURING: Drafting Violet
+        case 5: return IM_COL32(217, 91, 22, alpha);   // VACTROL: Vermilion
+        default: return IM_COL32(62, 76, 98, alpha);
+    }
+}
+
+// Renoise-style Overlapping Multi-Modulator CAD Plot:
+// Renders every active modulator targeting `insp_dst` as overlapping translucent CAD layers
+// with the bold combined output sum plotted directly over them!
+inline void draw_cad_overlapping_mod_scope(const char* id, const LiquidOdeLpgInsert& dsp, int insp_dst,
+                                           int selected_src, const char* hud_text, float height) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float w = std::max(220.0f, ImGui::GetContentRegionAvail().x);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 p1(p0.x + w, p0.y + height);
+    ImGui::InvisibleButton(id, ImVec2(w, height));
+
+    const float pad = 8.0f;
+    const float iw = w - pad * 2.0f - 18.0f;
+    const float ih = height - pad * 2.0f;
+    draw_cad_paper_grid(dl, p0, p1, pad, true);
+
+    const float y_mid = p0.y + pad + ih * 0.5f;
+    auto to_y = [&](float val) -> float {
+        const float n = std::clamp(0.5f + val * 0.45f, 0.0f, 1.0f);
+        return p1.y - pad - n * ih;
+    };
+
+    // 1. Draw each active source contributing to `insp_dst` as overlapping translucent CAD curves
+    std::array<float, LiquidOdeLpgInsert::kModScopeSize> src_hist{};
+    std::array<ImVec2, LiquidOdeLpgInsert::kModScopeSize> pts{};
+    for (size_t r = 0; r < kMaxModRoutes; ++r) {
+        const auto& rt = dsp.route(r);
+        if (!rt.active.load(std::memory_order_relaxed)) continue;
+        if (rt.dest.load(std::memory_order_relaxed) != insp_dst) continue;
+        const int s = rt.source.load(std::memory_order_relaxed);
+        const float dep = rt.depth.load(std::memory_order_relaxed);
+        dsp.copy_src_scope(s, src_hist);
+
+        const bool is_sel = (s == selected_src);
+        const ImU32 line_col = cad_mod_src_color(s, is_sel ? 235 : 160);
+        const ImU32 wash_col = cad_mod_src_color(s, is_sel ? 38 : 20);
+        for (size_t i = 0; i < src_hist.size(); ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(src_hist.size() - 1);
+            pts[i] = ImVec2(p0.x + pad + t * iw, to_y(src_hist[i] * dep));
+        }
+        for (size_t i = 1; i < pts.size(); ++i) {
+            dl->AddQuadFilled(pts[i - 1], pts[i], ImVec2(pts[i].x, y_mid), ImVec2(pts[i - 1].x, y_mid), wash_col);
+        }
+        dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), line_col, ImDrawFlags_None, is_sel ? 1.8f : 1.3f);
+    }
+
+    // 2. Draw bold combined output sum right on top of the overlapping layers
+    std::array<float, LiquidOdeLpgInsert::kModScopeSize> res_hist{};
+    dsp.copy_result_scope(res_hist);
+    for (size_t i = 0; i < res_hist.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(res_hist.size() - 1);
+        pts[i] = ImVec2(p0.x + pad + t * iw, to_y(res_hist[i]));
+    }
+    dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), cad_col::kInkDark, ImDrawFlags_None, 2.2f);
+
+    if (hud_text) dl->AddText(ImVec2(p0.x + 8.0f, p0.y + 3.0f), cad_col::kInkDark, hud_text);
+}
+
 // ============================================================================
 // MAIN 3-COLUMN CAD-LIGHT MODULATION WORKBENCH (Cohesive White-Obsidian Look)
 // ============================================================================
@@ -964,24 +1034,26 @@ inline void render_modulation_tab(GrooveApp& app) {
         char chip[40];
         std::snprintf(chip, sizeof(chip), "%s %+.0f%%##ch%zu", mod_src_short(s), dep * 100.0f, i);
         const bool is_cur_chip = (s == sel_src);
+        const ImVec4 scol = ImGui::ColorConvertU32ToFloat4(cad_mod_src_color(s, 235));
         if (is_cur_chip) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Button, scol);
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Border, scol);
+            ImGui::PushStyleColor(ImGuiCol_Text, scol);
         }
         if (ImGui::SmallButton(chip)) app.selected_mod_src = s;
-        if (is_cur_chip) ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(2);
         ++chain_n;
     }
 
-    std::array<float, LiquidOdeLpgInsert::kModScopeSize> res_hist{};
-    dsp.copy_result_scope(res_hist);
-    char res_hud[80];
-    if (insp_dst == 0) std::snprintf(res_hud, sizeof(res_hud), "OUT %.0f Hz (base %.0f Hz)", dsp.eff_cutoff_hz(), dsp.cutoff_hz());
-    else if (insp_dst == 5) std::snprintf(res_hud, sizeof(res_hud), "OUT ENV A Len: %.0f ms", dsp.env_a().tel_eff_len_ms.load(std::memory_order_relaxed));
-    else if (insp_dst == 6) std::snprintf(res_hud, sizeof(res_hud), "OUT ENV A Curve: %+.2f", dsp.env_a().tel_eff_curve.load(std::memory_order_relaxed));
-    else if (insp_dst == 7) std::snprintf(res_hud, sizeof(res_hud), "OUT ENV B Len: %.0f ms", dsp.env_b().tel_eff_len_ms.load(std::memory_order_relaxed));
-    else std::snprintf(res_hud, sizeof(res_hud), "COMBINED OUTPUT -> %s", mod_dst_name(insp_dst));
-    draw_cad_dual_scope("##CombinedResScope", res_hist, cad_col::kInkDark, nullptr, 0, true, res_hud, 62.0f);
+    char res_hud[96];
+    if (insp_dst == 0) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  OUT %.0f Hz (base %.0f Hz)", dsp.eff_cutoff_hz(), dsp.cutoff_hz());
+    else if (insp_dst == 5) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV A Len: %.0f ms", dsp.env_a().tel_eff_len_ms.load(std::memory_order_relaxed));
+    else if (insp_dst == 6) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV A Curve: %+.2f", dsp.env_a().tel_eff_curve.load(std::memory_order_relaxed));
+    else if (insp_dst == 7) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV B Len: %.0f ms", dsp.env_b().tel_eff_len_ms.load(std::memory_order_relaxed));
+    else std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  ->  %s", mod_dst_name(insp_dst));
+    draw_cad_overlapping_mod_scope("##CombinedResScope", dsp, insp_dst, sel_src, res_hud, 84.0f);
 
     ImGui::Spacing();
     ImGui::Text("%s  //  CURVE PLOT", mod_src_name(sel_src));
@@ -1001,7 +1073,9 @@ inline void render_modulation_tab(GrooveApp& app) {
         ImGui::SetNextItemWidth(center_w * 0.42f); chg |= ImGui::SliderFloat("Attack",  &a, 0.0f, 1500.0f, "%.0f ms", ImGuiSliderFlags_Logarithmic);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-60.0f);           chg |= ImGui::SliderFloat("Decay",   &d, 5.0f, 2000.0f, "%.0f ms", ImGuiSliderFlags_Logarithmic);
-        ImGui::SetNextItemWidth(center_w * 0.42f); chg |= ImGui::SliderFloat("Sustain", &s, 0.0f, 1.0f,    "%.0f%%");
+        float s_pct = s * 100.0f;
+        ImGui::SetNextItemWidth(center_w * 0.42f);
+        if (ImGui::SliderFloat("Sustain", &s_pct, 0.0f, 100.0f, "%.0f%%")) { s = s_pct * 0.01f; chg = true; }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-60.0f);           chg |= ImGui::SliderFloat("Release", &r, 5.0f, 2500.0f, "%.0f ms", ImGuiSliderFlags_Logarithmic);
         if (chg) ch.seq->set_amp_adsr(a, d, s, r);
@@ -1121,7 +1195,9 @@ inline void render_modulation_tab(GrooveApp& app) {
         bool chg = false;
         ImGui::SetNextItemWidth(86.0f);  chg |= ImGui::Combo("Div", &cdiv, kSyncDivLabels, kNumSyncDivs);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(100.0f); chg |= ImGui::SliderFloat("Lock", &lk, 0.0f, 1.0f, "%.0f%%");
+        float lk_pct = lk * 100.0f;
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::SliderFloat("Lock", &lk_pct, 0.0f, 100.0f, "%.0f%%")) { lk = lk_pct * 0.01f; chg = true; }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(105.0f); chg |= ImGui::SliderFloat("Slew", &sl, 0.0f, 400.0f, "%.0f ms", ImGuiSliderFlags_Logarithmic);
         attach_cross_mod_overlay(app, dsp, static_cast<int>(ModDst::ChaosSlew),
@@ -1204,9 +1280,10 @@ inline void render_modulation_tab(GrooveApp& app) {
         ImGui::SameLine(0.0f, 3.0f);
         if (ImGui::SmallButton("X")) rt.active.store(false, std::memory_order_relaxed);
 
+        float dep_pct = dep * 100.0f;
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##dep", &dep, -1.0f, 1.0f, "%+.0f%%")) {
-            rt.depth.store(dep, std::memory_order_relaxed);
+        if (ImGui::SliderFloat("##dep", &dep_pct, -100.0f, 100.0f, "%+.0f%%")) {
+            rt.depth.store(dep_pct * 0.01f, std::memory_order_relaxed);
             app.inspected_mod_dst = d;
         }
         ImGui::EndChild();

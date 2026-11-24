@@ -281,7 +281,9 @@ int main() {
 
         ImGui::SameLine(0.0f, 8.0f);
         ImGui::SetNextItemWidth(72.0f);
-        if (ImGui::SliderFloat("Swg", &app.swing, 0.0f, 0.75f, "%.0f%%")) {
+        float swing_pct = app.swing * 100.0f;
+        if (ImGui::SliderFloat("Swg", &swing_pct, 0.0f, 75.0f, "%.0f%%")) {
+            app.swing = swing_pct * 0.01f;
             app.sync_pattern_meta();
         }
 

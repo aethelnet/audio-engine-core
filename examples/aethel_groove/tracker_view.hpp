@@ -57,8 +57,9 @@ inline void handle_tracker_navigation(GrooveApp& app) {
         return;
     }
 
-    // Explicit Note-Off (=== OFF): CapsLock, Backslash (\), or Shift+O
-    if (ImGui::IsKeyPressed(ImGuiKey_CapsLock) ||
+    // Explicit Note-Off (=== OFF): A (classic Renoise!), CapsLock, Backslash (\), or Shift+O
+    if (ImGui::IsKeyPressed(ImGuiKey_A) ||
+        ImGui::IsKeyPressed(ImGuiKey_CapsLock) ||
         ImGui::IsKeyPressed(ImGuiKey_Backslash) ||
         (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_O))) {
         pat.set_note_off(static_cast<size_t>(app.tracker_row));
@@ -122,7 +123,7 @@ inline void render_tracker_view(GrooveApp& app) {
     if (ImGui::SmallButton("+##es")) app.tracker_edit_step = std::clamp(app.tracker_edit_step + 1, 0, 4);
 
     ImGui::SameLine(0.0f, 12.0f);
-    if (ImGui::SmallButton("Insert OFF [Caps/\\]")) {
+    if (ImGui::SmallButton("Insert OFF [A/Caps]")) {
         app.channels[app.tracker_ch].seq->pattern(app.active_pattern).set_note_off(static_cast<size_t>(app.tracker_row));
         app.tracker_row = (app.tracker_row + app.tracker_edit_step) % app.num_steps;
         app.selected_step = app.tracker_row;

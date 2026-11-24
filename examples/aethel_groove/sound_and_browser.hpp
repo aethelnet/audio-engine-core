@@ -164,14 +164,22 @@ inline void render_right_inspector(GrooveApp& app) {
 
         ImGui::TextDisabled("ODE Drive / Resonance");
         float ode_drv = ch.ode_lpg->drive();
+        float ode_drv_pct = ode_drv * 100.0f;
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##insp_drv", &ode_drv, 0.0f, 1.0f, "%.0f%%")) ch.ode_lpg->set_drive(ode_drv);
+        if (ImGui::SliderFloat("##insp_drv", &ode_drv_pct, 0.0f, 100.0f, "%.0f%%")) {
+            ode_drv = ode_drv_pct * 0.01f;
+            ch.ode_lpg->set_drive(ode_drv);
+        }
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::OdeDrive), ode_drv, ch.ode_lpg->eff_drive(), "##mod_drv");
 
         ImGui::TextDisabled("Buchla Vactrol Dark Memory");
         float mem = ch.ode_lpg->memory_depth();
+        float mem_pct = mem * 100.0f;
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##insp_mem", &mem, 0.0f, 1.0f, "%.0f%%")) ch.ode_lpg->set_memory_depth(mem);
+        if (ImGui::SliderFloat("##insp_mem", &mem_pct, 0.0f, 100.0f, "%.0f%%")) {
+            mem = mem_pct * 0.01f;
+            ch.ode_lpg->set_memory_depth(mem);
+        }
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::DarkMemory), mem, ch.ode_lpg->eff_memory(), "##mod_mem");
 
         if (cur_mode == 4) {
@@ -185,8 +193,10 @@ inline void render_right_inspector(GrooveApp& app) {
     // ========================================================================
     if (ImGui::CollapsingHeader("03 // PURESTDRIVE", ImGuiTreeNodeFlags_DefaultOpen)) {
         float pdrv = ch.ode_lpg->purest_drive();
+        float pdrv_pct = pdrv * 100.0f;
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##insp_pdrv", &pdrv, 0.0f, 1.0f, "Saturation %.0f%%")) {
+        if (ImGui::SliderFloat("##insp_pdrv", &pdrv_pct, 0.0f, 100.0f, "Saturation %.0f%%")) {
+            pdrv = pdrv_pct * 0.01f;
             ch.ode_lpg->set_purest_drive(pdrv);
         }
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::PurestDrive), pdrv, ch.ode_lpg->eff_purest_drive(), "##mod_pdrv");
@@ -267,9 +277,11 @@ inline void render_right_inspector(GrooveApp& app) {
         ImGui::SetNextItemWidth(142.0f);
         if (ImGui::SliderFloat("##mvol", &mvol, 0.0f, 1.5f, "Master %.2f")) app.mixer.set_master_volume(mvol);
         ImGui::SameLine(0.0f, 4.0f);
-        float comp = app.master_chain->comp_amount();
+        float comp_pct = app.master_chain->comp_amount() * 100.0f;
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##mcomp", &comp, 0.0f, 1.0f, "Comp %.0f%%")) app.master_chain->set_comp_amount(comp);
+        if (ImGui::SliderFloat("##mcomp", &comp_pct, 0.0f, 100.0f, "Comp %.0f%%")) {
+            app.master_chain->set_comp_amount(comp_pct * 0.01f);
+        }
 
         bool lim = app.master_chain->limiter_enabled();
         if (ImGui::Checkbox("ClipOnly2", &lim)) app.master_chain->set_limiter_enabled(lim);

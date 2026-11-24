@@ -96,7 +96,8 @@ struct GrooveApp {
     static constexpr uint32_t kSampleRate = 48000;
     static constexpr uint32_t kBlockFrames = 512;
 
-    audio_core::MixerGraph mixer{kBlockFrames};
+    // Single-threaded inline RT execution for 6 tracks -> zero futex wakeups / zero RT priority inversion!
+    audio_core::MixerGraph mixer{kBlockFrames, false};
     std::array<GrooveChannel, kNumChannels> channels{};
     std::shared_ptr<MasterChainInsert> master_chain;
 
@@ -201,6 +202,7 @@ struct GrooveApp {
             ch.seq->set_amp_adsr(sp.env_a, sp.env_d, sp.env_s, sp.env_r);
             ch.seq->set_amp_env_enabled(sp.kind == ChannelKind::SynthVoice);
             ch.seq->set_loop_clip(sp.kind == ChannelKind::SynthVoice);
+            ch.seq->set_live_synth(sp.kind == ChannelKind::SynthVoice, ch.synth_waveform);
             for (int p = 0; p < kNumPatterns; ++p) {
                 ch.seq->pattern(p).num_steps = static_cast<uint32_t>(num_steps);
                 ch.seq->pattern(p).swing = swing;
@@ -350,6 +352,7 @@ struct GrooveApp {
         ch.kind = ChannelKind::SampleSlot;
         ch.wav_path = path;
         ch.wav_filename = std::filesystem::path(path).filename().string();
+        ch.seq->set_live_synth(false);
         ch.seq->set_loop_clip(false);
         ch.seq->set_amp_env_enabled(false); // Pure One-Shot by default; user can toggle ENV ON anytime
         ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
@@ -362,6 +365,7 @@ struct GrooveApp {
     void set_synth_waveform(int ch_idx, audio_core::dsp::Waveform wf) {
         if (ch_idx < 0 || ch_idx >= kNumChannels) return;
         auto& ch = channels[ch_idx];
+        const bool was_synth = (ch.kind == ChannelKind::SynthVoice && ch.seq->is_live_synth_enabled());
         ch.kind = ChannelKind::SynthVoice;
         ch.synth_waveform = wf;
         ch.wav_path.clear();
@@ -369,14 +373,17 @@ struct GrooveApp {
         ch.seq->set_loop_clip(true);
         ch.seq->set_amp_env_enabled(true);
         ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Monophonic);
-        auto clip = make_polyblep_voice_clip(wf, kSampleRate);
-        swap_clip_safely(ch, clip);
+        ch.seq->set_live_synth(true, wf);
+        if (!was_synth) {
+            auto clip = make_polyblep_voice_clip(wf, kSampleRate);
+            swap_clip_safely(ch, clip);
+        }
     }
 
     void audition_channel(int ch_idx, int midi_note = kRootMidiNote, float vel = 0.9f, bool sustained = false) {
         if (ch_idx < 0 || ch_idx >= kNumChannels) return;
         auto& ch = channels[ch_idx];
-        if (!ch.seq->clip()) return;
+        if (!ch.seq->clip() && !ch.seq->is_live_synth_enabled()) return;
         const float auto_decay = (!sustained && ch.kind == ChannelKind::SynthVoice) ? 160.0f : 0.0f;
         ch.seq->trigger_slice(0, vel, midi_to_pitch_ratio(midi_note), false, 0.0f, 0,
                               20000.0f, 0.707f, audio_core::dsp::FilterType::Lowpass,

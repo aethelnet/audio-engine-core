@@ -243,10 +243,10 @@ inline void render_mixer_view(GrooveApp& app) {
     ImGui::Text("MASTER OUT");
     ImGui::Separator();
 
-    float comp = app.master_chain->comp_amount();
+    float comp_pct = app.master_chain->comp_amount() * 100.0f;
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("##mcomp", &comp, 0.0f, 1.0f, "Comp %.0f%%")) {
-        app.master_chain->set_comp_amount(comp);
+    if (ImGui::SliderFloat("##mcomp", &comp_pct, 0.0f, 100.0f, "Comp %.0f%%")) {
+        app.master_chain->set_comp_amount(comp_pct * 0.01f);
     }
 
     bool lim = app.master_chain->limiter_enabled();

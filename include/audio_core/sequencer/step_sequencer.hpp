@@ -6,6 +6,7 @@
 #include "audio_core/ring_buffer.hpp"
 #include "audio_core/analysis/transient_detector.hpp"
 #include "audio_core/dsp/biquad_filter.hpp"
+#include "audio_core/dsp/oscillator.hpp"
 
 #include <array>
 #include <vector>
@@ -377,6 +378,16 @@ public:
     void set_loop_clip(bool loop) noexcept { m_loop_clip.store(loop, std::memory_order_relaxed); }
     [[nodiscard]] bool is_loop_clip() const noexcept { return m_loop_clip.load(std::memory_order_relaxed); }
 
+    // Optional Live PolyBLEP Oscillator Mode (zero aliasing, zero loop-seam clicks, infinite sustain)
+    void set_live_synth(bool enabled, dsp::Waveform wf = dsp::Waveform::Saw, float root_hz = 130.81278265f) noexcept {
+        m_live_synth_waveform.store(static_cast<uint8_t>(wf), std::memory_order_relaxed);
+        m_live_synth_root_hz.store(std::clamp(root_hz, 20.0f, 2000.0f), std::memory_order_relaxed);
+        m_live_synth_enabled.store(enabled, std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool is_live_synth_enabled() const noexcept {
+        return m_live_synth_enabled.load(std::memory_order_relaxed);
+    }
+
     // Lock-free modulation sync telemetry (for universal channel modulators)
     [[nodiscard]] uint64_t trigger_counter() const noexcept { return m_trigger_counter.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t note_off_counter() const noexcept { return m_note_off_counter.load(std::memory_order_relaxed); }
@@ -542,7 +553,7 @@ public:
         Sample* s_b_l_ptr = m_send_b_buffer.channel(0);
         Sample* s_b_r_ptr = m_send_b_buffer.channel(1);
 
-        for (uint32_t i = 0; i < frames; ++i) {
+        for (uint32_t i = 0; i < render_frames; ++i) {
             s_a_l_ptr[i] = 0.0f;
             s_a_r_ptr[i] = 0.0f;
             s_b_l_ptr[i] = 0.0f;
@@ -561,7 +572,7 @@ public:
             }
         }
 
-        if (!m_clip) return;
+        if (!m_clip && !m_live_synth_enabled.load(std::memory_order_relaxed)) return;
 
         // 1. Evaluate Scheduled Pattern Switches
         if (m_has_queued_pattern.load(std::memory_order_relaxed)) {
@@ -935,15 +946,17 @@ private:
         uint32_t fade_out_remaining{0};
         uint32_t fade_out_total{0};
 
-        // Optional Per-Voice ADSR Amp Envelope + Seamless Loop
+        // Optional Per-Voice ADSR Amp Envelope + Seamless Loop + Live PolyBLEP Osc
         enum class EnvStage : uint8_t { Off = 0, Attack, Decay, Sustain, Release };
         EnvStage env_stage{EnvStage::Off};
         float env_level{1.0f};
         float env_attack_inc{0.0f};
-        float env_decay_dec{0.0f};
+        float env_decay_coeff{0.999f};
         float env_sustain_lvl{1.0f};
-        float env_release_dec{0.0f};
+        float env_release_coeff{0.999f};
         bool loop_clip{false};
+        bool is_live_synth{false};
+        dsp::Oscillator osc;
     };
 
     void release_active_voices() noexcept {
@@ -980,15 +993,27 @@ private:
                            float decay_ms = 0.0f, float drive = 0.0f,
                            float send_a = 0.0f, float send_b = 0.0f,
                            uint32_t sample_rate = 48000) noexcept {
-        if (!m_clip) return;
-        const auto& slices = m_clip->slices();
-        if (slice_id >= slices.size()) return;
+        const bool use_live_synth = m_live_synth_enabled.load(std::memory_order_relaxed);
+        uint32_t sl_start = 0;
+        uint32_t sl_end = 1;
+        uint32_t slice_len = 1;
+        float sl_gain = 1.0f;
+        uint8_t sl_choke = 0;
 
-        const auto& slice = slices[slice_id];
-        const uint32_t slice_len = (slice.end_frame > slice.start_frame) ? (slice.end_frame - slice.start_frame) : 0;
-        if (slice_len == 0) return;
+        if (!use_live_synth) {
+            if (!m_clip) return;
+            const auto& slices = m_clip->slices();
+            if (slice_id >= slices.size()) return;
+            const auto& slice = slices[slice_id];
+            slice_len = (slice.end_frame > slice.start_frame) ? (slice.end_frame - slice.start_frame) : 0;
+            if (slice_len == 0) return;
+            sl_start = slice.start_frame;
+            sl_end = slice.end_frame;
+            sl_gain = slice.gain;
+            sl_choke = slice.choke_group;
+        }
 
-        uint8_t eff_choke = (choke_group > 0) ? choke_group : slice.choke_group;
+        uint8_t eff_choke = (choke_group > 0) ? choke_group : sl_choke;
         const auto v_mode = m_voice_mode.load(std::memory_order_relaxed);
 
         // 1. Choke Evaluation:
@@ -1013,8 +1038,9 @@ private:
 
             if (should_choke) {
                 v.is_fading_out = true;
-                v.fade_out_remaining = kMicroFadeFrames;
-                v.fade_out_total = kMicroFadeFrames;
+                const uint32_t choke_fade = use_live_synth ? 192u : kMicroFadeFrames; // 4 ms silky synth crossfade
+                v.fade_out_remaining = choke_fade;
+                v.fade_out_total = choke_fade;
             }
         }
 
@@ -1046,16 +1072,28 @@ private:
         // 3. Initialize target voice:
         target->active = true;
         target->slice_id = slice_id;
-        target->start_frame = slice.start_frame;
-        target->end_frame = slice.end_frame;
+        target->start_frame = sl_start;
+        target->end_frame = sl_end;
         target->playhead = reverse ? static_cast<double>(slice_len - 1) : 0.0;
         target->velocity = velocity;
-        target->slice_gain = slice.gain;
+        target->slice_gain = sl_gain;
         target->pitch_ratio = std::clamp(pitch_ratio, 0.125f, 8.0f);
         target->pan = std::clamp(pan, -1.0f, 1.0f);
         target->reverse = reverse;
         target->choke_group = eff_choke;
         target->age = ++m_voice_age_counter;
+        target->is_live_synth = use_live_synth;
+
+        if (use_live_synth) {
+            const uint32_t safe_sr = (sample_rate > 0) ? sample_rate : 48000;
+            const auto wf = static_cast<dsp::Waveform>(std::clamp<uint8_t>(
+                m_live_synth_waveform.load(std::memory_order_relaxed), 0, 3));
+            const float freq = m_live_synth_root_hz.load(std::memory_order_relaxed) * target->pitch_ratio;
+            target->osc.init(safe_sr);
+            target->osc.set_waveform(wf);
+            target->osc.set_frequency(freq);
+            target->osc.reset_phase();
+        }
 
         // Envelope decay
         if (decay_ms > 0.0f && sample_rate > 0) {
@@ -1093,26 +1131,21 @@ private:
         target->is_fading_out = false;
         target->loop_clip = m_loop_clip.load(std::memory_order_relaxed);
 
-        // Per-Channel ADSR Amp Envelope initialization
+        // Per-Channel ADSR Amp Envelope initialization (smooth exponential Decay/Release + anti-click attack)
         const float sr_f = static_cast<float>(std::max<uint32_t>(1000u, sample_rate));
         if (m_amp_env_enabled.load(std::memory_order_relaxed)) {
-            const float a_ms = m_env_attack_ms.load(std::memory_order_relaxed);
-            const float d_ms = m_env_decay_ms.load(std::memory_order_relaxed);
+            const float a_ms = std::max(1.5f, m_env_attack_ms.load(std::memory_order_relaxed));
+            const float d_ms = std::max(4.0f, m_env_decay_ms.load(std::memory_order_relaxed));
             const float s_lvl = m_env_sustain.load(std::memory_order_relaxed);
-            const float r_ms = m_env_release_ms.load(std::memory_order_relaxed);
+            const float r_ms = std::max(4.0f, m_env_release_ms.load(std::memory_order_relaxed));
 
             target->env_sustain_lvl = s_lvl;
-            target->env_decay_dec = (1.0f - s_lvl) / std::max(1.0f, (d_ms * 0.001f) * sr_f);
-            target->env_release_dec = 1.0f / std::max(1.0f, (r_ms * 0.001f) * sr_f);
-            if (a_ms <= 0.5f) {
-                target->env_stage = SliceVoice::EnvStage::Decay;
-                target->env_level = 1.0f;
-                target->env_attack_inc = 1.0f;
-            } else {
-                target->env_stage = SliceVoice::EnvStage::Attack;
-                target->env_level = 0.0f;
-                target->env_attack_inc = 1.0f / std::max(1.0f, (a_ms * 0.001f) * sr_f);
-            }
+            target->env_stage = SliceVoice::EnvStage::Attack;
+            target->env_level = 0.0f;
+            target->env_attack_inc = 1.0f / std::max(1.0f, (a_ms * 0.001f) * sr_f);
+            // Smooth analog exponential decay/release (~60 dB fall over d_ms / r_ms)
+            target->env_decay_coeff   = std::exp(-4.6f / std::max(1.0f, (d_ms * 0.001f) * sr_f));
+            target->env_release_coeff = std::exp(-6.2f / std::max(1.0f, (r_ms * 0.001f) * sr_f));
         } else {
             target->env_stage = SliceVoice::EnvStage::Off;
             target->env_level = 1.0f;
@@ -1127,15 +1160,14 @@ private:
                                    float& s_a_l, float& s_a_r,
                                    float& s_b_l, float& s_b_r,
                                    double rate_ratio = 1.0) noexcept {
-        const uint32_t slice_len = (v.end_frame > v.start_frame) ? (v.end_frame - v.start_frame) : 0;
-        if (slice_len == 0) {
-            v.active = false;
-            return;
-        }
-
-        if (v.playhead < 0.0 || v.playhead >= static_cast<double>(slice_len)) {
-            v.active = false;
-            return;
+        uint32_t slice_len = 0;
+        if (!v.is_live_synth) {
+            if (!m_clip) { v.active = false; return; }
+            slice_len = (v.end_frame > v.start_frame) ? (v.end_frame - v.start_frame) : 0;
+            if (slice_len == 0 || v.playhead < 0.0 || v.playhead >= static_cast<double>(slice_len)) {
+                v.active = false;
+                return;
+            }
         }
 
         // Trigger release or micro-fade out if fixed step decay reached
@@ -1152,7 +1184,7 @@ private:
         }
         v.elapsed_frames++;
 
-        // Step ADSR Amp Envelope if active
+        // Step ADSR Amp Envelope if active (analog exponential Decay/Release -> zero click elbows)
         float env_gain = 1.0f;
         if (v.env_stage != SliceVoice::EnvStage::Off) {
             switch (v.env_stage) {
@@ -1164,8 +1196,8 @@ private:
                     }
                     break;
                 case SliceVoice::EnvStage::Decay:
-                    v.env_level -= v.env_decay_dec;
-                    if (v.env_level <= v.env_sustain_lvl) {
+                    v.env_level = v.env_sustain_lvl + (v.env_level - v.env_sustain_lvl) * v.env_decay_coeff;
+                    if (v.env_level <= v.env_sustain_lvl + 0.0008f) {
                         v.env_level = v.env_sustain_lvl;
                         v.env_stage = SliceVoice::EnvStage::Sustain;
                         if (v.env_sustain_lvl <= 0.0005f) {
@@ -1178,8 +1210,8 @@ private:
                     v.env_level = v.env_sustain_lvl;
                     break;
                 case SliceVoice::EnvStage::Release:
-                    v.env_level -= v.env_release_dec;
-                    if (v.env_level <= 0.0002f) {
+                    v.env_level *= v.env_release_coeff;
+                    if (v.env_level <= 0.0003f) {
                         v.env_level = 0.0f;
                         v.active = false;
                         return;
@@ -1191,13 +1223,27 @@ private:
             env_gain = v.env_level;
         }
 
-        double global_pos = static_cast<double>(v.start_frame) + v.playhead;
-
-        const float* src_l = m_clip->channel(0);
-        const float* src_r = (m_clip->num_channels() > 1) ? m_clip->channel(1) : src_l;
-
-        float sample_l = dsp::sample_hermite(src_l, global_pos, m_clip->num_frames());
-        float sample_r = dsp::sample_hermite(src_r, global_pos, m_clip->num_frames());
+        float sample_l = 0.0f;
+        float sample_r = 0.0f;
+        if (v.is_live_synth) {
+            const auto wf = static_cast<dsp::Waveform>(std::clamp<uint8_t>(
+                m_live_synth_waveform.load(std::memory_order_relaxed), 0, 3));
+            v.osc.set_waveform(wf);
+            const float osc_s = v.osc.process_sample() * 0.42f;
+            sample_l = osc_s;
+            sample_r = osc_s;
+        } else {
+            double global_pos = static_cast<double>(v.start_frame) + v.playhead;
+            const float* src_l = m_clip->channel(0);
+            const float* src_r = (m_clip->num_channels() > 1) ? m_clip->channel(1) : src_l;
+            if (v.loop_clip) {
+                sample_l = dsp::sample_hermite_wrapped(src_l, global_pos, m_clip->num_frames());
+                sample_r = dsp::sample_hermite_wrapped(src_r, global_pos, m_clip->num_frames());
+            } else {
+                sample_l = dsp::sample_hermite(src_l, global_pos, m_clip->num_frames());
+                sample_r = dsp::sample_hermite(src_r, global_pos, m_clip->num_frames());
+            }
+        }
 
         // 1. Per-Voice Filter Processing (Parameter Locks)
         if (v.filter_enabled) {
@@ -1234,24 +1280,25 @@ private:
             s_b_r += sample_r * gain_b * pan_r;
         }
 
-        const double step_advance = rate_ratio * static_cast<double>(v.pitch_ratio);
-
-        if (v.reverse) {
-            v.playhead -= step_advance;
-            if (v.playhead < 0.0) {
-                if (v.loop_clip) {
-                    v.playhead += static_cast<double>(slice_len);
-                } else {
-                    v.active = false;
+        if (!v.is_live_synth) {
+            const double step_advance = rate_ratio * static_cast<double>(v.pitch_ratio);
+            if (v.reverse) {
+                v.playhead -= step_advance;
+                if (v.playhead < 0.0) {
+                    if (v.loop_clip) {
+                        v.playhead += static_cast<double>(slice_len);
+                    } else {
+                        v.active = false;
+                    }
                 }
-            }
-        } else {
-            v.playhead += step_advance;
-            if (v.playhead >= static_cast<double>(slice_len)) {
-                if (v.loop_clip) {
-                    v.playhead -= static_cast<double>(slice_len);
-                } else {
-                    v.active = false;
+            } else {
+                v.playhead += step_advance;
+                if (v.playhead >= static_cast<double>(slice_len)) {
+                    if (v.loop_clip) {
+                        v.playhead -= static_cast<double>(slice_len);
+                    } else {
+                        v.active = false;
+                    }
                 }
             }
         }
@@ -1331,6 +1378,9 @@ private:
     std::atomic<float> m_env_sustain{0.55f};
     std::atomic<float> m_env_release_ms{160.0f};
     std::atomic<bool> m_loop_clip{false};
+    std::atomic<bool> m_live_synth_enabled{false};
+    std::atomic<uint8_t> m_live_synth_waveform{static_cast<uint8_t>(dsp::Waveform::Saw)};
+    std::atomic<float> m_live_synth_root_hz{130.81278265f};
 
     std::atomic<uint64_t> m_trigger_counter{0};
     std::atomic<uint64_t> m_note_off_counter{0};

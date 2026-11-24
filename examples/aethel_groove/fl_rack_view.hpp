@@ -368,7 +368,11 @@ inline void render_fl_rack_view(GrooveApp& app) {
             if (st.active) {
                 if (st.ratchet_count > 1) std::snprintf(cell_lbl, sizeof(cell_lbl), "x%u", static_cast<unsigned>(st.ratchet_count));
                 else if (st.reverse) std::snprintf(cell_lbl, sizeof(cell_lbl), "<<");
-                else if (ch.kind == ChannelKind::SynthVoice) std::snprintf(cell_lbl, sizeof(cell_lbl), "%s", midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio)).c_str());
+                else if (ch.kind == ChannelKind::SampleSlot && st.slice_id > 0 && pitch_ratio_to_midi(st.pitch_ratio) == kRootMidiNote) {
+                    std::snprintf(cell_lbl, sizeof(cell_lbl), "S%u", static_cast<unsigned>(st.slice_id));
+                } else {
+                    std::snprintf(cell_lbl, sizeof(cell_lbl), "%s", midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio)).c_str());
+                }
             } else if (st.note_off) {
                 std::snprintf(cell_lbl, sizeof(cell_lbl), "OFF");
             }
