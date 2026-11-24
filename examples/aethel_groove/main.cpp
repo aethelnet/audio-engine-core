@@ -1,5 +1,6 @@
 #include "fl_rack_view.hpp"
 #include "groove_state.hpp"
+#include "mixer_view.hpp"
 #include "mod_tab_view.hpp"
 #include "sound_and_browser.hpp"
 #include "tracker_view.hpp"
@@ -224,7 +225,8 @@ int main() {
         if (!io.WantTextInput) {
             if (ImGui::IsKeyPressed(ImGuiKey_Space)) app.set_playing(!app.is_playing);
             if (ImGui::IsKeyPressed(ImGuiKey_Tab)) {
-                if (app.view == aethel_groove::Perspective::Modulation) {
+                if (app.view == aethel_groove::Perspective::Modulation ||
+                    app.view == aethel_groove::Perspective::Mixer) {
                     app.view = app.last_seq_view;
                 } else {
                     app.view = (app.view == aethel_groove::Perspective::FlRack)
@@ -311,72 +313,74 @@ int main() {
             if (is_cur || is_queued) ImGui::PopStyleColor(2);
         }
 
-        // HERO 3-TAB NAVIGATION: FL RACK <-> RENOISE TRACKER [TAB] | SCI-FI MOD LAB
+        // HERO 4-TAB NAVIGATION: FL RACK | TRACKER [TAB] | MODULATOR | MIXER
         ImGui::SameLine(0.0f, 10.0f);
         const bool is_fl  = (app.view == aethel_groove::Perspective::FlRack);
         const bool is_trk = (app.view == aethel_groove::Perspective::RenoiseTracker);
         const bool is_mod = (app.view == aethel_groove::Perspective::Modulation);
+        const bool is_mix = (app.view == aethel_groove::Perspective::Mixer);
 
-        if (is_fl) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        }
-        if (ImGui::Button("FL RACK", ImVec2(76.0f, 30.0f))) {
-            app.view = aethel_groove::Perspective::FlRack;
-            app.last_seq_view = app.view;
-        }
-        if (is_fl) ImGui::PopStyleColor(2);
+        auto tab_btn = [&](const char* label, float w, bool active, aethel_groove::Perspective target, bool is_seq) {
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button(label, ImVec2(w, 30.0f))) {
+                if (!is_seq && (app.view == aethel_groove::Perspective::FlRack ||
+                                app.view == aethel_groove::Perspective::RenoiseTracker)) {
+                    app.last_seq_view = app.view;
+                }
+                app.view = target;
+                if (is_seq) app.last_seq_view = target;
+            }
+            if (active) ImGui::PopStyleColor(2);
+        };
 
+        tab_btn("FL RACK",       74.0f, is_fl,  aethel_groove::Perspective::FlRack,         true);
         ImGui::SameLine(0.0f, 2.0f);
-        if (is_trk) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        }
-        if (ImGui::Button("TRACKER [TAB]", ImVec2(106.0f, 30.0f))) {
-            app.view = aethel_groove::Perspective::RenoiseTracker;
-            app.last_seq_view = app.view;
-        }
-        if (is_trk) ImGui::PopStyleColor(2);
-
+        tab_btn("TRACKER [TAB]", 104.0f, is_trk, aethel_groove::Perspective::RenoiseTracker, true);
         ImGui::SameLine(0.0f, 2.0f);
-        if (is_mod) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.45f, 0.05f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        }
-        if (ImGui::Button("MOD LAB", ImVec2(78.0f, 30.0f))) {
-            if (!is_mod) app.last_seq_view = app.view;
-            app.view = aethel_groove::Perspective::Modulation;
-        }
-        if (is_mod) ImGui::PopStyleColor(2);
+        tab_btn("MODULATOR",     84.0f, is_mod, aethel_groove::Perspective::Modulation,     false);
+        ImGui::SameLine(0.0f, 2.0f);
+        tab_btn("MIXER",         62.0f, is_mix, aethel_groove::Perspective::Mixer,          false);
 
         if (is_fl) {
             ImGui::SameLine(0.0f, 6.0f);
             const bool was_graph = app.show_graph_editor;
             if (was_graph) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.48f, 0.05f, 0.88f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
-            if (ImGui::Button("Graph", ImVec2(54.0f, 30.0f))) app.show_graph_editor = !was_graph;
+            if (ImGui::Button("Graph", ImVec2(50.0f, 30.0f))) app.show_graph_editor = !was_graph;
             if (was_graph) ImGui::PopStyleColor(2);
         }
 
         ImGui::SameLine(0.0f, 8.0f);
         const bool was_browser = app.show_browser;
         if (was_browser) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.62f, 0.35f, 0.85f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("Samples", ImVec2(66.0f, 30.0f))) app.show_browser = !was_browser;
+        if (ImGui::Button("Samples", ImVec2(64.0f, 30.0f))) app.show_browser = !was_browser;
         if (was_browser) ImGui::PopStyleColor(2);
 
+        ImGui::SameLine(0.0f, 3.0f);
+        const bool was_insp = app.show_inspector;
+        if (was_insp) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button("Inspector", ImVec2(72.0f, 30.0f))) app.show_inspector = !was_insp;
+        if (was_insp) ImGui::PopStyleColor(2);
+
         ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button("Save", ImVec2(48.0f, 30.0f))) {
+        if (ImGui::Button("Save", ImVec2(46.0f, 30.0f))) {
             if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
                 app.status_banner = "Saved kit -> " + aethel_groove::GrooveApp::default_kit_path();
             }
         }
         ImGui::SameLine(0.0f, 3.0f);
-        if (ImGui::Button("Load", ImVec2(48.0f, 30.0f))) {
+        if (ImGui::Button("Load", ImVec2(46.0f, 30.0f))) {
             if (app.load_kit(aethel_groove::GrooveApp::default_kit_path())) {
                 app.status_banner = "Reloaded saved kit.";
             }
@@ -385,27 +389,37 @@ int main() {
         ImGui::Separator();
 
         // ====================================================================
-        // CENTER STAGE
+        // MAIN FULL-HEIGHT WORKSPACE + RIGHT VERTICAL CAD INSPECTOR
         // ====================================================================
-        const float center_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 224.0f);
-        ImGui::BeginChild("##CenterStage", ImVec2(0.0f, center_h), false);
+        const float work_h = std::max(260.0f, ImGui::GetContentRegionAvail().y - 24.0f);
+        ImGui::BeginChild("##MainWorkspaceRow", ImVec2(0.0f, work_h), false);
+
         if (app.show_browser) {
             aethel_groove::render_sample_browser(app);
             ImGui::SameLine();
         }
+
+        const float main_w = app.show_inspector
+            ? std::max(420.0f, ImGui::GetContentRegionAvail().x - 328.0f)
+            : 0.0f;
+        ImGui::BeginChild("##PrimaryStage", ImVec2(main_w, 0.0f), false);
         if (app.view == aethel_groove::Perspective::FlRack) {
             aethel_groove::render_fl_rack_view(app);
         } else if (app.view == aethel_groove::Perspective::RenoiseTracker) {
             aethel_groove::render_tracker_view(app);
-        } else {
+        } else if (app.view == aethel_groove::Perspective::Modulation) {
             aethel_groove::render_modulation_tab(app);
+        } else {
+            aethel_groove::render_mixer_view(app);
         }
         ImGui::EndChild();
 
-        // ====================================================================
-        // BOTTOM SOUND & MODULATOR STRIP
-        // ====================================================================
-        aethel_groove::render_bottom_sound_strip(app);
+        if (app.show_inspector) {
+            ImGui::SameLine();
+            aethel_groove::render_right_inspector(app);
+        }
+
+        ImGui::EndChild();
 
         ImGui::TextDisabled("Oct %d ([/])  |  %s", app.tracker_octave, app.status_banner.c_str());
 

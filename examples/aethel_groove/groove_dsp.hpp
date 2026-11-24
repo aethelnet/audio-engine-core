@@ -149,17 +149,30 @@ inline float apply_curve(float x, float curve) noexcept {
 }
 
 // ============================================================================
-// Lock-Free Multi-Point Custom Curve Envelope (Renoise / Serum / Maths MSEG)
-// Up to 12 draggable control points, curve tension, ms OR clock-sync, loop/cycle!
+// Lock-Free Cubic Bezier Multi-Point Curve Envelope (FontLab / Illustrator MSEG)
+// Up to 12 Bezier nodes with Corner/Smooth/Symmetric handles, De Casteljau
+// subdivision, ms OR clock-sync, loop/cycle, and global curve cross-modulation!
 // ============================================================================
+enum class BezierNodeType : int {
+    Corner    = 0, // Square glyph: independent in/out tangent handles (cusp)
+    Smooth    = 1, // Circle glyph: collinear tangents, independent lengths
+    Symmetric = 2  // Diamond glyph: collinear tangents, equal mirrored lengths
+};
+
 struct MsegData {
     std::atomic<int> num_pts{4};
     std::array<std::atomic<float>, kMaxMsegPoints> px{};
     std::array<std::atomic<float>, kMaxMsegPoints> py{};
+    std::array<std::atomic<float>, kMaxMsegPoints> in_dx{};   // <= 0 relative to px[i]
+    std::array<std::atomic<float>, kMaxMsegPoints> in_dy{};   // relative to py[i]
+    std::array<std::atomic<float>, kMaxMsegPoints> out_dx{};  // >= 0 relative to px[i]
+    std::array<std::atomic<float>, kMaxMsegPoints> out_dy{};  // relative to py[i]
+    std::array<std::atomic<int>,   kMaxMsegPoints> node_type{}; // BezierNodeType
+
     std::atomic<float> length_ms{240.0f};
     std::atomic<bool> sync{false};
     std::atomic<int> sync_div_idx{3};   // 1/4 note
-    std::atomic<float> curve{0.30f};    // [-1 Log .. +1 Exp]
+    std::atomic<float> curve{0.0f};     // Global exp/log tension macro [-1 .. +1]
     std::atomic<bool> loop{false};
     std::atomic<bool> bipolar{false};
 
@@ -167,64 +180,190 @@ struct MsegData {
     std::atomic<float> tel_phase{0.0f};
     std::atomic<float> tel_out{0.0f};
     std::atomic<float> tel_eff_len_ms{240.0f};
-    std::atomic<float> tel_eff_curve{0.30f};
+    std::atomic<float> tel_eff_curve{0.0f};
 
     // RT playback state (audio thread only)
     bool rt_running{false};
     double rt_phase{0.0};
     float rt_out{0.0f};
 
+    struct NodeSpec {
+        float x, y;
+        float idx, idy;
+        float odx, ody;
+        BezierNodeType type;
+    };
+
+    void set_nodes(std::initializer_list<NodeSpec> pts) noexcept {
+        int n = 0;
+        for (const auto& nd : pts) {
+            if (n >= kMaxMsegPoints) break;
+            px[n].store(std::clamp(nd.x, 0.0f, 1.0f), std::memory_order_relaxed);
+            py[n].store(std::clamp(nd.y, 0.0f, 1.0f), std::memory_order_relaxed);
+            in_dx[n].store(std::min(0.0f, nd.idx), std::memory_order_relaxed);
+            in_dy[n].store(nd.idy, std::memory_order_relaxed);
+            out_dx[n].store(std::max(0.0f, nd.odx), std::memory_order_relaxed);
+            out_dy[n].store(nd.ody, std::memory_order_relaxed);
+            node_type[n].store(static_cast<int>(nd.type), std::memory_order_relaxed);
+            ++n;
+        }
+        num_pts.store(std::max(2, n), std::memory_order_release);
+    }
+
+    void clear_all_handles() noexcept {
+        for (int i = 0; i < kMaxMsegPoints; ++i) {
+            in_dx[i].store(0.0f, std::memory_order_relaxed);
+            in_dy[i].store(0.0f, std::memory_order_relaxed);
+            out_dx[i].store(0.0f, std::memory_order_relaxed);
+            out_dy[i].store(0.0f, std::memory_order_relaxed);
+            node_type[i].store(static_cast<int>(BezierNodeType::Corner), std::memory_order_relaxed);
+        }
+    }
+
     void load_preset(int preset_id) noexcept {
-        auto set_pts = [&](std::initializer_list<std::pair<float, float>> pts) {
-            int n = 0;
-            for (const auto& [x, y] : pts) {
-                if (n >= kMaxMsegPoints) break;
-                px[n].store(x, std::memory_order_relaxed);
-                py[n].store(y, std::memory_order_relaxed);
-                ++n;
-            }
-            num_pts.store(std::max(2, n), std::memory_order_relaxed);
-        };
+        curve.store(0.0f, std::memory_order_relaxed);
         switch (preset_id) {
-            case 0: // Punchy Acid Pluck
-                set_pts({{0.0f, 0.0f}, {0.03f, 1.0f}, {0.32f, 0.35f}, {1.0f, 0.0f}});
+            case 0: // Punchy Acid Pluck (sharp cusp peak + swooping Bezier decay)
+                set_nodes({
+                    {0.00f, 0.00f,  0.00f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner},
+                    {0.03f, 1.00f,  0.00f,  0.00f,  0.04f, -0.52f, BezierNodeType::Corner},
+                    {0.34f, 0.28f, -0.10f,  0.14f,  0.18f, -0.22f, BezierNodeType::Smooth},
+                    {1.00f, 0.00f, -0.32f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
                 break;
-            case 1: // Double-Peak Bounce
-                set_pts({{0.0f, 0.0f}, {0.05f, 1.0f}, {0.36f, 0.20f}, {0.55f, 0.78f}, {1.0f, 0.0f}});
+            case 1: // Double-Peak Bounce (sculpted FontLab smooth peaks)
+                set_nodes({
+                    {0.00f, 0.00f,  0.00f,  0.00f,  0.01f,  0.70f, BezierNodeType::Corner},
+                    {0.08f, 0.98f, -0.04f,  0.00f,  0.10f,  0.00f, BezierNodeType::Smooth},
+                    {0.36f, 0.18f, -0.10f,  0.00f,  0.08f,  0.00f, BezierNodeType::Smooth},
+                    {0.58f, 0.78f, -0.08f,  0.00f,  0.12f,  0.00f, BezierNodeType::Smooth},
+                    {1.00f, 0.00f, -0.22f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
                 break;
-            case 2: // 4-Step Staircase
-                set_pts({{0.0f, 1.0f}, {0.24f, 1.0f}, {0.26f, 0.68f}, {0.49f, 0.68f},
-                         {0.51f, 0.35f}, {0.74f, 0.35f}, {0.76f, 0.12f}, {1.0f, 0.0f}});
+            case 2: // 4-Step Staircase (crisp CAD corner nodes, zero tangents)
+                set_nodes({
+                    {0.00f, 1.00f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.24f, 1.00f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.26f, 0.68f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.49f, 0.68f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.51f, 0.35f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.74f, 0.35f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.76f, 0.12f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {1.00f, 0.00f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner}
+                });
                 break;
-            case 3: // Rising Build-Up Ramp
-                set_pts({{0.0f, 0.0f}, {0.55f, 0.30f}, {0.92f, 1.0f}, {1.0f, 0.0f}});
+            case 3: // Rising Build-Up S-Ramp (classic Illustrator S-curve)
+                set_nodes({
+                    {0.00f, 0.00f,  0.00f,  0.00f,  0.34f,  0.00f, BezierNodeType::Corner},
+                    {0.58f, 0.34f, -0.18f, -0.14f,  0.18f,  0.14f, BezierNodeType::Symmetric},
+                    {0.93f, 1.00f, -0.12f,  0.00f,  0.02f,  0.00f, BezierNodeType::Corner},
+                    {1.00f, 0.00f,  0.00f,  0.25f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
                 break;
-            case 4: // Sci-Fi Wobble Bell
-                set_pts({{0.0f, 0.0f}, {0.18f, 0.95f}, {0.35f, 0.25f}, {0.52f, 0.85f}, {0.72f, 0.18f}, {1.0f, 0.0f}});
+            case 4: // Organic Wobble Wave (symmetric diamond nodes)
+                set_nodes({
+                    {0.00f, 0.00f,  0.00f,  0.00f,  0.08f,  0.00f, BezierNodeType::Corner},
+                    {0.18f, 0.94f, -0.07f,  0.00f,  0.07f,  0.00f, BezierNodeType::Symmetric},
+                    {0.38f, 0.22f, -0.07f,  0.00f,  0.07f,  0.00f, BezierNodeType::Symmetric},
+                    {0.58f, 0.84f, -0.07f,  0.00f,  0.07f,  0.00f, BezierNodeType::Symmetric},
+                    {0.78f, 0.16f, -0.07f,  0.00f,  0.07f,  0.00f, BezierNodeType::Symmetric},
+                    {1.00f, 0.00f, -0.10f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
                 break;
             default: // Classic AD
-                set_pts({{0.0f, 0.0f}, {0.08f, 1.0f}, {1.0f, 0.0f}});
+                set_nodes({
+                    {0.00f, 0.00f,  0.00f,  0.00f,  0.02f,  0.50f, BezierNodeType::Corner},
+                    {0.08f, 1.00f, -0.03f,  0.00f,  0.15f, -0.60f, BezierNodeType::Corner},
+                    {1.00f, 0.00f, -0.40f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
                 break;
         }
     }
 
-    float eval_at(float phase, float eff_curve) const noexcept {
-        const int n = std::clamp(num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+    // Clamp control points of segment [i, i+1] into monotonic X span [x0, x3] and Y in [0, 1]
+    void get_clamped_segment(int i, float& x0, float& y0, float& x1, float& y1,
+                             float& x2, float& y2, float& x3, float& y3) const noexcept {
+        x0 = px[i].load(std::memory_order_relaxed);
+        y0 = py[i].load(std::memory_order_relaxed);
+        x3 = px[i + 1].load(std::memory_order_relaxed);
+        y3 = py[i + 1].load(std::memory_order_relaxed);
+        const float span = std::max(1e-4f, x3 - x0);
+        const float odx = std::clamp(out_dx[i].load(std::memory_order_relaxed), 0.0f, span);
+        const float ody = out_dy[i].load(std::memory_order_relaxed);
+        const float idx = std::clamp(in_dx[i + 1].load(std::memory_order_relaxed), -span, 0.0f);
+        const float idy = in_dy[i + 1].load(std::memory_order_relaxed);
+
+        x1 = std::clamp(x0 + odx, x0, x3);
+        y1 = std::clamp(y0 + ody, 0.0f, 1.0f);
+        x2 = std::clamp(x3 + idx, x0, x3);
+        y2 = std::clamp(y3 + idy, 0.0f, 1.0f);
+    }
+
+    // Guaranteed-monotonic bracketed Newton-Raphson solver for cubic Bezier x(t) = target_x
+    static float solve_bezier_t_for_u(float u, float u1, float u2) noexcept {
+        if (u <= 0.0f) return 0.0f;
+        if (u >= 1.0f) return 1.0f;
+        // Fast path for zero/linear X handles
+        const float cx = 3.0f * u1;
+        const float bx = 3.0f * (u2 - u1) - cx;
+        const float ax = 1.0f - cx - bx;
+        if (std::abs(ax) < 1e-4f && std::abs(bx) < 1e-4f && std::abs(cx - 1.0f) < 1e-4f) {
+            return u;
+        }
+        float lo = 0.0f;
+        float hi = 1.0f;
+        float t = u;
+        for (int iter = 0; iter < 8; ++iter) {
+            const float x_est = ((ax * t + bx) * t + cx) * t;
+            const float err = x_est - u;
+            if (std::abs(err) < 1e-5f) break;
+            if (err < 0.0f) lo = t;
+            else hi = t;
+            const float dx = (3.0f * ax * t + 2.0f * bx) * t + cx;
+            if (dx > 1e-4f) {
+                const float next_t = t - err / dx;
+                t = (next_t > lo && next_t < hi) ? next_t : 0.5f * (lo + hi);
+            } else {
+                t = 0.5f * (lo + hi);
+            }
+        }
+        return std::clamp(t, 0.0f, 1.0f);
+    }
+
+    float eval_bezier_raw(float phase) const noexcept {
+        const int n = std::clamp(num_pts.load(std::memory_order_acquire), 2, kMaxMsegPoints);
         const float p = std::clamp(phase, 0.0f, 1.0f);
         for (int i = 0; i < n - 1; ++i) {
-            const float x0 = px[i].load(std::memory_order_relaxed);
-            const float x1 = px[i + 1].load(std::memory_order_relaxed);
-            if (p <= x1 || i == n - 2) {
-                const float y0 = py[i].load(std::memory_order_relaxed);
-                const float y1 = py[i + 1].load(std::memory_order_relaxed);
-                const float span = std::max(1e-4f, x1 - x0);
-                const float t = std::clamp((p - x0) / span, 0.0f, 1.0f);
-                const float shaped = (y1 >= y0) ? apply_curve(t, eff_curve)
-                                                : (1.0f - apply_curve(1.0f - t, eff_curve));
-                return y0 + (y1 - y0) * shaped;
+            const float x3 = px[i + 1].load(std::memory_order_relaxed);
+            if (p <= x3 || i == n - 2) {
+                float sx0, sy0, sx1, sy1, sx2, sy2, sx3, sy3;
+                get_clamped_segment(i, sx0, sy0, sx1, sy1, sx2, sy2, sx3, sy3);
+                const float span = std::max(1e-4f, sx3 - sx0);
+                // If both handles are collapsed at anchors, pure linear segment!
+                const bool zero_h1 = (std::abs(sx1 - sx0) < 1e-5f && std::abs(sy1 - sy0) < 1e-5f);
+                const bool zero_h2 = (std::abs(sx2 - sx3) < 1e-5f && std::abs(sy2 - sy3) < 1e-5f);
+                const float u = std::clamp((p - sx0) / span, 0.0f, 1.0f);
+                if (zero_h1 && zero_h2) {
+                    return sy0 + (sy3 - sy0) * u;
+                }
+                const float u1 = std::clamp((sx1 - sx0) / span, 0.0f, 1.0f);
+                const float u2 = std::clamp((sx2 - sx0) / span, 0.0f, 1.0f);
+                const float t = solve_bezier_t_for_u(u, u1, u2);
+                const float omt = 1.0f - t;
+                const float y_bez = omt * omt * omt * sy0
+                                  + 3.0f * omt * omt * t * sy1
+                                  + 3.0f * omt * t * t * sy2
+                                  + t * t * t * sy3;
+                return std::clamp(y_bez, 0.0f, 1.0f);
             }
         }
         return py[n - 1].load(std::memory_order_relaxed);
+    }
+
+    float eval_at(float phase, float eff_curve) const noexcept {
+        const float y_bez = eval_bezier_raw(phase);
+        if (std::abs(eff_curve) < 0.002f) return y_bez;
+        return apply_curve(y_bez, eff_curve);
     }
 
     float step_rt(float block_sec, double bpm, bool triggered, float meta_len, float meta_curve) noexcept {
@@ -268,23 +407,204 @@ struct MsegData {
         return rt_out;
     }
 
-    bool insert_point(float x, float y) noexcept {
+    // Clamp a node's handles to stay within adjacent segment spans and [0, 1] Y
+    void clamp_node_handles(int idx) noexcept {
+        const int n = std::clamp(num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+        if (idx < 0 || idx >= n) return;
+        const float x = px[idx].load(std::memory_order_relaxed);
+        const float y = py[idx].load(std::memory_order_relaxed);
+        if (idx > 0) {
+            const float max_in = std::max(0.0f, x - px[idx - 1].load(std::memory_order_relaxed));
+            const float ix = std::clamp(in_dx[idx].load(std::memory_order_relaxed), -max_in, 0.0f);
+            const float iy = std::clamp(in_dy[idx].load(std::memory_order_relaxed), -y, 1.0f - y);
+            in_dx[idx].store(ix, std::memory_order_relaxed);
+            in_dy[idx].store(iy, std::memory_order_relaxed);
+        } else {
+            in_dx[idx].store(0.0f, std::memory_order_relaxed);
+            in_dy[idx].store(0.0f, std::memory_order_relaxed);
+        }
+        if (idx < n - 1) {
+            const float max_out = std::max(0.0f, px[idx + 1].load(std::memory_order_relaxed) - x);
+            const float ox = std::clamp(out_dx[idx].load(std::memory_order_relaxed), 0.0f, max_out);
+            const float oy = std::clamp(out_dy[idx].load(std::memory_order_relaxed), -y, 1.0f - y);
+            out_dx[idx].store(ox, std::memory_order_relaxed);
+            out_dy[idx].store(oy, std::memory_order_relaxed);
+        } else {
+            out_dx[idx].store(0.0f, std::memory_order_relaxed);
+            out_dy[idx].store(0.0f, std::memory_order_relaxed);
+        }
+    }
+
+    // FontLab-style Auto-Smooth: synthesize clean collinear Catmull-Rom tangents
+    void auto_smooth_node(int idx, BezierNodeType target_type = BezierNodeType::Smooth) noexcept {
+        const int n = std::clamp(num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+        if (idx < 0 || idx >= n) return;
+        node_type[idx].store(static_cast<int>(target_type), std::memory_order_relaxed);
+        const float x = px[idx].load(std::memory_order_relaxed);
+        const float y = py[idx].load(std::memory_order_relaxed);
+        if (idx == 0) {
+            const float span = std::max(0.01f, px[1].load(std::memory_order_relaxed) - x);
+            const float dy = py[1].load(std::memory_order_relaxed) - y;
+            out_dx[0].store(span * 0.33f, std::memory_order_relaxed);
+            out_dy[0].store(dy * 0.33f, std::memory_order_relaxed);
+        } else if (idx == n - 1) {
+            const float span = std::max(0.01f, x - px[n - 2].load(std::memory_order_relaxed));
+            const float dy = y - py[n - 2].load(std::memory_order_relaxed);
+            in_dx[idx].store(-span * 0.33f, std::memory_order_relaxed);
+            in_dy[idx].store(-dy * 0.33f, std::memory_order_relaxed);
+        } else {
+            const float xp = px[idx - 1].load(std::memory_order_relaxed);
+            const float yp = py[idx - 1].load(std::memory_order_relaxed);
+            const float xn = px[idx + 1].load(std::memory_order_relaxed);
+            const float yn = py[idx + 1].load(std::memory_order_relaxed);
+            const float span_l = std::max(0.01f, x - xp);
+            const float span_r = std::max(0.01f, xn - x);
+            const float slope = (yn - yp) / std::max(0.02f, xn - xp);
+            const float len_l = (target_type == BezierNodeType::Symmetric) ? (std::min(span_l, span_r) * 0.33f) : (span_l * 0.33f);
+            const float len_r = (target_type == BezierNodeType::Symmetric) ? len_l : (span_r * 0.33f);
+            in_dx[idx].store(-len_l, std::memory_order_relaxed);
+            in_dy[idx].store(-len_l * slope, std::memory_order_relaxed);
+            out_dx[idx].store(len_r, std::memory_order_relaxed);
+            out_dy[idx].store(len_r * slope, std::memory_order_relaxed);
+        }
+        clamp_node_handles(idx);
+    }
+
+    void retract_node_handles(int idx) noexcept {
+        const int n = std::clamp(num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+        if (idx < 0 || idx >= n) return;
+        in_dx[idx].store(0.0f, std::memory_order_relaxed);
+        in_dy[idx].store(0.0f, std::memory_order_relaxed);
+        out_dx[idx].store(0.0f, std::memory_order_relaxed);
+        out_dy[idx].store(0.0f, std::memory_order_relaxed);
+        node_type[idx].store(static_cast<int>(BezierNodeType::Corner), std::memory_order_relaxed);
+    }
+
+    // Update one handle while enforcing Smooth (collinear) or Symmetric (mirrored) constraint!
+    void set_handle_with_constraint(int idx, bool is_out, float dx, float dy, bool break_corner) noexcept {
+        const int n = std::clamp(num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+        if (idx < 0 || idx >= n) return;
+        if (break_corner) {
+            node_type[idx].store(static_cast<int>(BezierNodeType::Corner), std::memory_order_relaxed);
+        }
+        const auto nt = static_cast<BezierNodeType>(node_type[idx].load(std::memory_order_relaxed));
+        const float x = px[idx].load(std::memory_order_relaxed);
+        const float y = py[idx].load(std::memory_order_relaxed);
+
+        if (is_out && idx < n - 1) {
+            const float max_out = std::max(0.0f, px[idx + 1].load(std::memory_order_relaxed) - x);
+            const float ox = std::clamp(dx, 0.0f, max_out);
+            const float oy = std::clamp(dy, -y, 1.0f - y);
+            out_dx[idx].store(ox, std::memory_order_relaxed);
+            out_dy[idx].store(oy, std::memory_order_relaxed);
+
+            if (idx > 0 && (nt == BezierNodeType::Smooth || nt == BezierNodeType::Symmetric)) {
+                const float len = std::hypot(ox, oy);
+                if (len > 1e-4f) {
+                    const float ux = ox / len;
+                    const float uy = oy / len;
+                    float opp_len = (nt == BezierNodeType::Symmetric)
+                        ? len
+                        : std::hypot(in_dx[idx].load(std::memory_order_relaxed), in_dy[idx].load(std::memory_order_relaxed));
+                    if (opp_len < 0.01f) opp_len = std::min(len, (x - px[idx - 1].load(std::memory_order_relaxed)) * 0.35f);
+                    in_dx[idx].store(-ux * opp_len, std::memory_order_relaxed);
+                    in_dy[idx].store(-uy * opp_len, std::memory_order_relaxed);
+                    clamp_node_handles(idx);
+                }
+            }
+        } else if (!is_out && idx > 0) {
+            const float max_in = std::max(0.0f, x - px[idx - 1].load(std::memory_order_relaxed));
+            const float ix = std::clamp(dx, -max_in, 0.0f);
+            const float iy = std::clamp(dy, -y, 1.0f - y);
+            in_dx[idx].store(ix, std::memory_order_relaxed);
+            in_dy[idx].store(iy, std::memory_order_relaxed);
+
+            if (idx < n - 1 && (nt == BezierNodeType::Smooth || nt == BezierNodeType::Symmetric)) {
+                const float len = std::hypot(ix, iy);
+                if (len > 1e-4f) {
+                    const float ux = ix / len;
+                    const float uy = iy / len;
+                    float opp_len = (nt == BezierNodeType::Symmetric)
+                        ? len
+                        : std::hypot(out_dx[idx].load(std::memory_order_relaxed), out_dy[idx].load(std::memory_order_relaxed));
+                    if (opp_len < 0.01f) opp_len = std::min(len, (px[idx + 1].load(std::memory_order_relaxed) - x) * 0.35f);
+                    out_dx[idx].store(-ux * opp_len, std::memory_order_relaxed);
+                    out_dy[idx].store(-uy * opp_len, std::memory_order_relaxed);
+                    clamp_node_handles(idx);
+                }
+            }
+        }
+    }
+
+    // Insert point: if close to existing Bezier curve, performs exact De Casteljau subdivision!
+    int insert_point(float x, float y, bool subdivide_if_near = true) noexcept {
         const int n = num_pts.load(std::memory_order_relaxed);
-        if (n >= kMaxMsegPoints) return false;
+        if (n >= kMaxMsegPoints) return -1;
         const float cx = std::clamp(x, 0.01f, 0.99f);
         const float cy = std::clamp(y, 0.0f, 1.0f);
         int ins = n - 1;
         for (int i = 1; i < n; ++i) {
             if (cx < px[i].load(std::memory_order_relaxed)) { ins = i; break; }
         }
+
+        const int seg = ins - 1;
+        float sx0, sy0, sx1, sy1, sx2, sy2, sx3, sy3;
+        get_clamped_segment(seg, sx0, sy0, sx1, sy1, sx2, sy2, sx3, sy3);
+        const float span = std::max(1e-4f, sx3 - sx0);
+        const float u = std::clamp((cx - sx0) / span, 0.02f, 0.98f);
+        const float u1 = std::clamp((sx1 - sx0) / span, 0.0f, 1.0f);
+        const float u2 = std::clamp((sx2 - sx0) / span, 0.0f, 1.0f);
+        const float t = solve_bezier_t_for_u(u, u1, u2);
+        const float omt = 1.0f - t;
+
+        // De Casteljau split of cubic Bezier (sx0..sx3, sy0..sy3) at t
+        const float ax = omt * sx0 + t * sx1, ay = omt * sy0 + t * sy1;
+        const float bx = omt * sx1 + t * sx2, by = omt * sy1 + t * sy2;
+        const float ccx = omt * sx2 + t * sx3, ccy = omt * sy2 + t * sy3;
+        const float dx = omt * ax + t * bx, dy = omt * ay + t * by;
+        const float ex = omt * bx + t * ccx, ey = omt * by + t * ccy;
+        const float fx = omt * dx + t * ex, fy = omt * dy + t * ey;
+
+        const bool do_subdiv = subdivide_if_near && (std::abs(cy - fy) < 0.09f);
+
         for (int i = n; i > ins; --i) {
             px[i].store(px[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
             py[i].store(py[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            in_dx[i].store(in_dx[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            in_dy[i].store(in_dy[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            out_dx[i].store(out_dx[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            out_dy[i].store(out_dy[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            node_type[i].store(node_type[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
-        px[ins].store(cx, std::memory_order_relaxed);
-        py[ins].store(cy, std::memory_order_relaxed);
-        num_pts.store(n + 1, std::memory_order_relaxed);
-        return true;
+
+        if (do_subdiv) {
+            // Exact shape-preserving De Casteljau insertion!
+            out_dx[seg].store(ax - sx0, std::memory_order_relaxed);
+            out_dy[seg].store(ay - sy0, std::memory_order_relaxed);
+            px[ins].store(fx, std::memory_order_relaxed);
+            py[ins].store(fy, std::memory_order_relaxed);
+            in_dx[ins].store(dx - fx, std::memory_order_relaxed);
+            in_dy[ins].store(dy - fy, std::memory_order_relaxed);
+            out_dx[ins].store(ex - fx, std::memory_order_relaxed);
+            out_dy[ins].store(ey - fy, std::memory_order_relaxed);
+            node_type[ins].store(static_cast<int>(BezierNodeType::Smooth), std::memory_order_relaxed);
+            in_dx[ins + 1].store(ccx - sx3, std::memory_order_relaxed);
+            in_dy[ins + 1].store(ccy - sy3, std::memory_order_relaxed);
+            num_pts.store(n + 1, std::memory_order_release);
+        } else {
+            px[ins].store(cx, std::memory_order_relaxed);
+            py[ins].store(cy, std::memory_order_relaxed);
+            in_dx[ins].store(0.0f, std::memory_order_relaxed);
+            in_dy[ins].store(0.0f, std::memory_order_relaxed);
+            out_dx[ins].store(0.0f, std::memory_order_relaxed);
+            out_dy[ins].store(0.0f, std::memory_order_relaxed);
+            node_type[ins].store(static_cast<int>(BezierNodeType::Smooth), std::memory_order_relaxed);
+            num_pts.store(n + 1, std::memory_order_release);
+            auto_smooth_node(ins, BezierNodeType::Smooth);
+            clamp_node_handles(seg);
+            clamp_node_handles(ins + 1);
+        }
+        return ins;
     }
 
     bool remove_point(int idx) noexcept {
@@ -293,8 +613,15 @@ struct MsegData {
         for (int i = idx; i < n - 1; ++i) {
             px[i].store(px[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
             py[i].store(py[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            in_dx[i].store(in_dx[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            in_dy[i].store(in_dy[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            out_dx[i].store(out_dx[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            out_dy[i].store(out_dy[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            node_type[i].store(node_type[i + 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
-        num_pts.store(n - 1, std::memory_order_relaxed);
+        num_pts.store(n - 1, std::memory_order_release);
+        clamp_node_handles(idx - 1);
+        clamp_node_handles(idx);
         return true;
     }
 };

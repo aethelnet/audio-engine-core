@@ -26,7 +26,8 @@ namespace aethel_groove {
 enum class Perspective : int {
     FlRack = 0,
     RenoiseTracker = 1,
-    Modulation = 2
+    Modulation = 2,
+    Mixer = 3
 };
 
 enum class ChannelKind : int {
@@ -129,8 +130,9 @@ struct GrooveApp {
     int held_key_midi{-1};
     int rec_note_on_step{-1};
 
-    // Sample browser state
+    // Sample browser & Right Inspector state
     bool show_browser{false};
+    bool show_inspector{true};
     std::string browser_dir;
     std::vector<std::filesystem::path> browser_dirs;
     std::vector<std::filesystem::path> browser_wavs;
@@ -223,7 +225,7 @@ struct GrooveApp {
         //   - ENV B (4-Bar Looping Build-Up) -> ENV A Curve (-45%) & ODE Drive (+30%)  [Env-to-Env!]
         channels[4].ode_lpg->env_a().load_preset(0);
         channels[4].ode_lpg->env_a().length_ms.store(190.0f, std::memory_order_relaxed);
-        channels[4].ode_lpg->env_a().curve.store(0.35f, std::memory_order_relaxed);
+        channels[4].ode_lpg->env_a().curve.store(0.0f, std::memory_order_relaxed);
         channels[4].ode_lpg->env_b().load_preset(3);
         channels[4].ode_lpg->env_b().sync.store(true, std::memory_order_relaxed);
         channels[4].ode_lpg->env_b().sync_div_idx.store(8, std::memory_order_relaxed); // 4 Bars
@@ -466,7 +468,13 @@ struct GrooveApp {
                 << (m.loop.load(std::memory_order_relaxed) ? 1 : 0) << " "
                 << (m.bipolar.load(std::memory_order_relaxed) ? 1 : 0) << " " << n;
             for (int i = 0; i < n; ++i) {
-                out << " " << m.px[i].load(std::memory_order_relaxed) << " " << m.py[i].load(std::memory_order_relaxed);
+                out << " " << m.px[i].load(std::memory_order_relaxed)
+                    << " " << m.py[i].load(std::memory_order_relaxed)
+                    << " " << m.in_dx[i].load(std::memory_order_relaxed)
+                    << " " << m.in_dy[i].load(std::memory_order_relaxed)
+                    << " " << m.out_dx[i].load(std::memory_order_relaxed)
+                    << " " << m.out_dy[i].load(std::memory_order_relaxed)
+                    << " " << m.node_type[i].load(std::memory_order_relaxed);
             }
             out << "\n";
         };
@@ -480,11 +488,12 @@ struct GrooveApp {
                 << ch.ode_lpg->drive() << " "
                 << ch.ode_lpg->memory_depth() << " "
                 << ch.ode_lpg->purest_drive() << "\n";
+            out << "PAN " << c << " " << ch.track->pan() << "\n";
             out << "ENV1 " << c << " " << (ch.seq->is_amp_env_enabled() ? 1 : 0) << " "
                 << ch.seq->env_attack_ms() << " " << ch.seq->env_decay_ms() << " "
                 << ch.seq->env_sustain() << " " << ch.seq->env_release_ms() << "\n";
-            save_mseg("MSEGA", c, ch.ode_lpg->env_a());
-            save_mseg("MSEGB", c, ch.ode_lpg->env_b());
+            save_mseg("MSEGA2", c, ch.ode_lpg->env_a());
+            save_mseg("MSEGB2", c, ch.ode_lpg->env_b());
             out << "LFO1V2 " << c << " " << ch.ode_lpg->lfo_wave() << " "
                 << ch.ode_lpg->lfo_rate_hz() << " " << (ch.ode_lpg->lfo_sync() ? 1 : 0) << " "
                 << ch.ode_lpg->lfo_div_idx() << " " << ch.ode_lpg->lfo_morph() << " "
@@ -585,6 +594,12 @@ struct GrooveApp {
                         }
                     }
                 }
+            } else if (tag == "PAN") {
+                int c = 0;
+                float p = 0.0f;
+                if (iss >> c >> p && c >= 0 && c < kNumChannels) {
+                    channels[c].track->set_pan(p);
+                }
             } else if (tag == "ENV1") {
                 int c = 0, en = 0;
                 float a = 2.0f, d = 180.0f, s = 0.55f, r = 140.0f;
@@ -592,26 +607,41 @@ struct GrooveApp {
                     channels[c].seq->set_amp_env_enabled(en != 0);
                     channels[c].seq->set_amp_adsr(a, d, s, r);
                 }
-            } else if (tag == "MSEGA" || tag == "MSEGB") {
+            } else if (tag == "MSEGA" || tag == "MSEGB" || tag == "MSEGA2" || tag == "MSEGB2") {
+                const bool is_v2 = (tag == "MSEGA2" || tag == "MSEGB2");
+                const bool is_a  = (tag == "MSEGA"  || tag == "MSEGA2");
                 int c = 0, sync = 0, div = 3, loop = 0, bip = 0, n = 0;
-                float len = 240.0f, crv = 0.3f;
+                float len = 240.0f, crv = 0.0f;
                 if (iss >> c >> len >> sync >> div >> crv >> loop >> bip >> n && c >= 0 && c < kNumChannels) {
-                    MsegData& m = (tag == "MSEGA") ? channels[c].ode_lpg->env_a() : channels[c].ode_lpg->env_b();
+                    MsegData& m = is_a ? channels[c].ode_lpg->env_a() : channels[c].ode_lpg->env_b();
                     m.length_ms.store(len, std::memory_order_relaxed);
                     m.sync.store(sync != 0, std::memory_order_relaxed);
                     m.sync_div_idx.store(std::clamp(div, 0, kNumSyncDivs - 1), std::memory_order_relaxed);
                     m.curve.store(crv, std::memory_order_relaxed);
                     m.loop.store(loop != 0, std::memory_order_relaxed);
                     m.bipolar.store(bip != 0, std::memory_order_relaxed);
+                    m.clear_all_handles();
                     const int cn = std::clamp(n, 2, kMaxMsegPoints);
                     for (int i = 0; i < cn; ++i) {
                         float x = 0.0f, y = 0.0f;
-                        if (iss >> x >> y) {
+                        if (is_v2) {
+                            float idx = 0.0f, idy = 0.0f, odx = 0.0f, ody = 0.0f;
+                            int nt = 0;
+                            if (iss >> x >> y >> idx >> idy >> odx >> ody >> nt) {
+                                m.px[i].store(std::clamp(x, 0.0f, 1.0f), std::memory_order_relaxed);
+                                m.py[i].store(std::clamp(y, 0.0f, 1.0f), std::memory_order_relaxed);
+                                m.in_dx[i].store(std::min(0.0f, idx), std::memory_order_relaxed);
+                                m.in_dy[i].store(idy, std::memory_order_relaxed);
+                                m.out_dx[i].store(std::max(0.0f, odx), std::memory_order_relaxed);
+                                m.out_dy[i].store(ody, std::memory_order_relaxed);
+                                m.node_type[i].store(std::clamp(nt, 0, 2), std::memory_order_relaxed);
+                            }
+                        } else if (iss >> x >> y) {
                             m.px[i].store(std::clamp(x, 0.0f, 1.0f), std::memory_order_relaxed);
                             m.py[i].store(std::clamp(y, 0.0f, 1.0f), std::memory_order_relaxed);
                         }
                     }
-                    m.num_pts.store(cn, std::memory_order_relaxed);
+                    m.num_pts.store(cn, std::memory_order_release);
                 }
             } else if (tag == "LFO1V2") {
                 int c = 0, wf = 0, sync = 1, div = 6, bip = 1, rst = 0;
