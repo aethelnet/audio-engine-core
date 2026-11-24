@@ -82,6 +82,7 @@ inline void render_right_inspector(GrooveApp& app) {
         if (ImGui::Button("Sample (.WAV)", ImVec2(142.0f, 24.0f))) {
             ch.kind = ChannelKind::SampleSlot;
             app.show_browser = true;
+            app.show_matrix = false;
         }
         if (is_sample) ImGui::PopStyleColor(2);
 
@@ -97,7 +98,10 @@ inline void render_right_inspector(GrooveApp& app) {
 
         if (ch.kind == ChannelKind::SampleSlot) {
             ImGui::TextWrapped("%s", ch.wav_filename.empty() ? "(empty slot — drop .wav or Browse)" : ch.wav_filename.c_str());
-            if (ImGui::Button("Browse .WAV...", ImVec2(142.0f, 24.0f))) app.show_browser = true;
+            if (ImGui::Button("Browse .WAV...", ImVec2(142.0f, 24.0f))) {
+                app.show_browser = true;
+                app.show_matrix = false;
+            }
             if (ch.seq->clip()) {
                 ImGui::SameLine(0.0f, 4.0f);
                 if (ImGui::Button("Auto-Chop", ImVec2(-1.0f, 24.0f))) app.auto_chop_channel(app.selected_ch);

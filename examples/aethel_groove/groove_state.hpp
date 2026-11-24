@@ -68,6 +68,106 @@ inline std::string midi_to_note_name(int midi_note) {
     return std::string(kNames[n % 12]) + std::to_string(octave);
 }
 
+// ============================================================================
+// Scale Lock (Tonleiter) Utilities
+// ============================================================================
+inline constexpr int kNumScaleTypes = 10;
+inline constexpr const char* kRootNames[12] = {
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+};
+inline constexpr const char* kScaleNames[kNumScaleTypes] = {
+    "Off (Chrom)", "Minor", "Major", "Dorian", "Phrygian",
+    "Pent Min", "Pent Maj", "Harm Min", "Blues", "Whole Tone"
+};
+inline constexpr uint16_t kScaleMasks[kNumScaleTypes] = {
+    0b111111111111, // 0: Chromatic (Off)
+    0b010110101101, // 1: Natural Minor  (0,2,3,5,7,8,10)
+    0b101010110101, // 2: Major          (0,2,4,5,7,9,11)
+    0b011010101101, // 3: Dorian         (0,2,3,5,7,9,10)
+    0b010110101011, // 4: Phrygian       (0,1,3,5,7,8,10)
+    0b010010101001, // 5: Pent Minor     (0,3,5,7,10)
+    0b001010010101, // 6: Pent Major     (0,2,4,7,9)
+    0b100110101101, // 7: Harmonic Minor (0,2,3,5,7,8,11)
+    0b010011101001, // 8: Blues          (0,3,5,6,7,10)
+    0b010101010101  // 9: Whole Tone     (0,2,4,6,8,10)
+};
+
+inline bool is_note_in_scale(int midi, int root, int scale_type) noexcept {
+    if (scale_type <= 0 || scale_type >= kNumScaleTypes) return true;
+    const int pc = ((midi - root) % 12 + 12) % 12;
+    return ((kScaleMasks[scale_type] >> pc) & 1u) != 0;
+}
+
+inline int quantize_midi_to_scale(int midi, int root, int scale_type) noexcept {
+    const int m = std::clamp(midi, 12, 96);
+    if (scale_type <= 0 || scale_type >= kNumScaleTypes) return m;
+    if (is_note_in_scale(m, root, scale_type)) return m;
+    for (int d = 1; d <= 6; ++d) {
+        if (m - d >= 12 && is_note_in_scale(m - d, root, scale_type)) return m - d;
+        if (m + d <= 96 && is_note_in_scale(m + d, root, scale_type)) return m + d;
+    }
+    return m;
+}
+
+inline int step_midi_in_scale(int midi, int delta_degrees, int root, int scale_type) noexcept {
+    int cur = quantize_midi_to_scale(midi, root, scale_type);
+    if (delta_degrees == 0) return cur;
+    if (scale_type <= 0 || scale_type >= kNumScaleTypes) {
+        return std::clamp(cur + delta_degrees, 12, 96);
+    }
+    const int dir = (delta_degrees > 0) ? 1 : -1;
+    int rem = std::abs(delta_degrees);
+    while (rem > 0) {
+        int next = cur + dir;
+        while (next >= 12 && next <= 96 && !is_note_in_scale(next, root, scale_type)) {
+            next += dir;
+        }
+        if (next < 12 || next > 96) break;
+        cur = next;
+        --rem;
+    }
+    return cur;
+}
+
+// ============================================================================
+// Shared Tracker <-> FL Rack Rectangular Range Selection & Clipboard
+// ============================================================================
+struct PatternSelection {
+    bool active{false};
+    int ch_start{0}, ch_end{0};
+    int row_start{0}, row_end{0};
+    int anchor_ch{0}, anchor_row{0};
+
+    void clear() noexcept { active = false; }
+
+    void set_from_anchor(int ac, int ar, int cc, int cr) noexcept {
+        active = true;
+        anchor_ch = std::clamp(ac, 0, kNumChannels - 1);
+        anchor_row = std::clamp(ar, 0, 63);
+        const int c2 = std::clamp(cc, 0, kNumChannels - 1);
+        const int r2 = std::clamp(cr, 0, 63);
+        ch_start = std::min(anchor_ch, c2);
+        ch_end   = std::max(anchor_ch, c2);
+        row_start = std::min(anchor_row, r2);
+        row_end   = std::max(anchor_row, r2);
+    }
+
+    [[nodiscard]] bool contains(int c, int r) const noexcept {
+        return active && c >= ch_start && c <= ch_end && r >= row_start && r <= row_end;
+    }
+
+    [[nodiscard]] int width_ch() const noexcept { return active ? (ch_end - ch_start + 1) : 0; }
+    [[nodiscard]] int height_rows() const noexcept { return active ? (row_end - row_start + 1) : 0; }
+};
+
+struct PatternClipboard {
+    int width_ch{0};
+    int height_rows{0};
+    std::vector<audio_core::sequencer::StepTrigger> steps; // row-major: r * width_ch + c
+
+    [[nodiscard]] bool empty() const noexcept { return width_ch <= 0 || height_rows <= 0 || steps.empty(); }
+};
+
 inline const char* waveform_label(audio_core::dsp::Waveform wf) noexcept {
     switch (wf) {
         case audio_core::dsp::Waveform::Saw: return "SAW";
@@ -130,6 +230,24 @@ struct GrooveApp {
     int held_key_index{-1};
     int held_key_midi{-1};
     int rec_note_on_step{-1};
+
+    // Global Scale Lock (Tonleiter)
+    int scale_root{9}; // A (matches A-minor starter groove)
+    int scale_type{0}; // 0 = Off (Chromatic), 1 = Minor, 2 = Major, ...
+
+    // Shared Range Selection & Clipboard (Tracker <-> FL Rack)
+    PatternSelection selection{};
+    PatternClipboard clipboard{};
+    bool fl_select_mode{false};
+
+    // Renoise Pattern Matrix & Song Sequence Chain
+    bool show_matrix{true};
+    bool song_mode{false};
+    std::vector<int> song_chain{0};
+    int song_play_idx{0};
+    int song_last_seen_pat{-1};
+    std::array<audio_core::sequencer::StepTrigger, audio_core::sequencer::Pattern::kMaxSteps> matrix_block_clip{};
+    bool matrix_block_has_data{false};
 
     // Sample browser & Right Inspector state
     bool show_browser{false};
@@ -333,6 +451,202 @@ struct GrooveApp {
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Pattern Matrix & Song Chain Helpers
+    // ------------------------------------------------------------------------
+    bool pattern_has_any_notes(int pat_idx) const noexcept {
+        const int p = std::clamp(pat_idx, 0, kNumPatterns - 1);
+        for (int c = 0; c < kNumChannels; ++c) {
+            const auto& pat = channels[c].seq->pattern(p);
+            for (int s = 0; s < num_steps; ++s) {
+                if (pat.steps[s].active || pat.steps[s].note_off) return true;
+            }
+        }
+        return false;
+    }
+
+    void clone_pattern(int src_pat, int dst_pat) {
+        const int sp = std::clamp(src_pat, 0, kNumPatterns - 1);
+        const int dp = std::clamp(dst_pat, 0, kNumPatterns - 1);
+        if (sp == dp) return;
+        for (int c = 0; c < kNumChannels; ++c) {
+            channels[c].seq->pattern(dp) = channels[c].seq->pattern(sp);
+        }
+        status_banner = "Cloned P" + std::to_string(sp + 1) + " -> P" + std::to_string(dp + 1);
+    }
+
+    int clone_pattern_to_next_empty(int src_pat) {
+        int dst = (src_pat + 1) % kNumPatterns;
+        for (int p = 0; p < kNumPatterns; ++p) {
+            if (p != src_pat && !pattern_has_any_notes(p)) { dst = p; break; }
+        }
+        clone_pattern(src_pat, dst);
+        return dst;
+    }
+
+    void clear_pattern_all(int pat_idx) {
+        const int p = std::clamp(pat_idx, 0, kNumPatterns - 1);
+        for (int c = 0; c < kNumChannels; ++c) {
+            channels[c].seq->pattern(p).clear();
+            channels[c].seq->pattern(p).num_steps = static_cast<uint32_t>(num_steps);
+            channels[c].seq->pattern(p).swing = swing;
+        }
+        status_banner = "Cleared P" + std::to_string(p + 1);
+    }
+
+    void copy_channel_block(int pat_idx, int ch_idx) {
+        const int p = std::clamp(pat_idx, 0, kNumPatterns - 1);
+        const int c = std::clamp(ch_idx, 0, kNumChannels - 1);
+        matrix_block_clip = channels[c].seq->pattern(p).steps;
+        matrix_block_has_data = true;
+        status_banner = "Copied P" + std::to_string(p + 1) + ":CH" + std::to_string(c + 1);
+    }
+
+    void paste_channel_block(int pat_idx, int ch_idx) {
+        if (!matrix_block_has_data) return;
+        const int p = std::clamp(pat_idx, 0, kNumPatterns - 1);
+        const int c = std::clamp(ch_idx, 0, kNumChannels - 1);
+        channels[c].seq->pattern(p).steps = matrix_block_clip;
+        status_banner = "Pasted block -> P" + std::to_string(p + 1) + ":CH" + std::to_string(c + 1);
+    }
+
+    void clear_channel_block(int pat_idx, int ch_idx) {
+        const int p = std::clamp(pat_idx, 0, kNumPatterns - 1);
+        const int c = std::clamp(ch_idx, 0, kNumChannels - 1);
+        channels[c].seq->pattern(p).clear();
+        channels[c].seq->pattern(p).num_steps = static_cast<uint32_t>(num_steps);
+        channels[c].seq->pattern(p).swing = swing;
+    }
+
+    void tick_song_sequencer() {
+        if (!song_mode || !is_playing || song_chain.size() <= 1) {
+            song_last_seen_pat = static_cast<int>(channels[0].seq->current_pattern_index());
+            return;
+        }
+        const int cur_pat = static_cast<int>(channels[0].seq->current_pattern_index());
+        if (cur_pat != song_last_seen_pat) {
+            song_last_seen_pat = cur_pat;
+            const int next_idx = (song_play_idx + 1) % static_cast<int>(song_chain.size());
+            if (song_chain[next_idx] == cur_pat) {
+                song_play_idx = next_idx;
+            }
+            active_pattern = cur_pat;
+        }
+        if (!channels[0].seq->has_queued_pattern()) {
+            const int next_idx = (song_play_idx + 1) % static_cast<int>(song_chain.size());
+            const int next_pat = std::clamp(song_chain[next_idx], 0, kNumPatterns - 1);
+            if (next_pat != cur_pat) {
+                for (auto& ch : channels) {
+                    ch.seq->queue_pattern_switch(static_cast<uint32_t>(next_pat),
+                                                 audio_core::sequencer::PatternSwitchMode::BarQuantized);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Range Selection Operations (Shared across Tracker & FL Channel Rack!)
+    // ------------------------------------------------------------------------
+    void copy_selection() {
+        if (!selection.active) return;
+        const int w = selection.width_ch();
+        const int h = selection.height_rows();
+        clipboard.width_ch = w;
+        clipboard.height_rows = h;
+        clipboard.steps.resize(static_cast<size_t>(w * h));
+        for (int r = 0; r < h; ++r) {
+            const int row = selection.row_start + r;
+            for (int c = 0; c < w; ++c) {
+                const int ch = selection.ch_start + c;
+                if (row < num_steps && ch < kNumChannels) {
+                    clipboard.steps[static_cast<size_t>(r * w + c)] =
+                        channels[ch].seq->pattern(active_pattern).steps[row];
+                }
+            }
+        }
+        status_banner = "Copied " + std::to_string(w) + "x" + std::to_string(h) + " block";
+    }
+
+    void clear_selection() {
+        if (!selection.active) return;
+        for (int c = selection.ch_start; c <= selection.ch_end; ++c) {
+            auto& pat = channels[c].seq->pattern(active_pattern);
+            for (int r = selection.row_start; r <= selection.row_end && r < num_steps; ++r) {
+                pat.clear_step(static_cast<size_t>(r));
+            }
+        }
+        status_banner = "Cleared selection";
+    }
+
+    void cut_selection() {
+        if (!selection.active) return;
+        copy_selection();
+        clear_selection();
+    }
+
+    void paste_selection_at(int start_ch, int start_row) {
+        if (clipboard.empty()) return;
+        for (int r = 0; r < clipboard.height_rows; ++r) {
+            const int dst_r = start_row + r;
+            if (dst_r < 0 || dst_r >= num_steps) continue;
+            for (int c = 0; c < clipboard.width_ch; ++c) {
+                const int dst_c = start_ch + c;
+                if (dst_c < 0 || dst_c >= kNumChannels) continue;
+                channels[dst_c].seq->pattern(active_pattern).steps[dst_r] =
+                    clipboard.steps[static_cast<size_t>(r * clipboard.width_ch + c)];
+            }
+        }
+        selection.set_from_anchor(start_ch, start_row,
+            std::min(kNumChannels - 1, start_ch + clipboard.width_ch - 1),
+            std::min(num_steps - 1, start_row + clipboard.height_rows - 1));
+        status_banner = "Pasted " + std::to_string(clipboard.width_ch) + "x" +
+                        std::to_string(clipboard.height_rows) + " block";
+    }
+
+    void duplicate_selection() {
+        if (!selection.active) return;
+        copy_selection();
+        const int dst_row = selection.row_end + 1;
+        if (dst_row < num_steps) {
+            paste_selection_at(selection.ch_start, dst_row);
+            status_banner = "Duplicated block -> row " + std::to_string(dst_row + 1);
+        }
+    }
+
+    void transpose_selection(int delta_degrees, bool by_octave = false) {
+        if (!selection.active) return;
+        for (int c = selection.ch_start; c <= selection.ch_end; ++c) {
+            auto& pat = channels[c].seq->pattern(active_pattern);
+            for (int r = selection.row_start; r <= selection.row_end && r < num_steps; ++r) {
+                auto& st = pat.steps[r];
+                if (!st.active) continue;
+                const int cur_m = pitch_ratio_to_midi(st.pitch_ratio);
+                const int next_m = by_octave
+                    ? std::clamp(cur_m + delta_degrees * 12, 12, 96)
+                    : step_midi_in_scale(cur_m, delta_degrees, scale_root, scale_type);
+                st.pitch_ratio = midi_to_pitch_ratio(next_m);
+            }
+        }
+    }
+
+    void quantize_selection_to_scale() {
+        if (scale_type <= 0) return;
+        const int c0 = selection.active ? selection.ch_start : selected_ch;
+        const int c1 = selection.active ? selection.ch_end   : selected_ch;
+        const int r0 = selection.active ? selection.row_start : 0;
+        const int r1 = selection.active ? selection.row_end   : (num_steps - 1);
+        for (int c = c0; c <= c1; ++c) {
+            auto& pat = channels[c].seq->pattern(active_pattern);
+            for (int r = r0; r <= r1 && r < num_steps; ++r) {
+                auto& st = pat.steps[r];
+                if (!st.active) continue;
+                const int qm = quantize_midi_to_scale(pitch_ratio_to_midi(st.pitch_ratio), scale_root, scale_type);
+                st.pitch_ratio = midi_to_pitch_ratio(qm);
+            }
+        }
+        status_banner = std::string("Quantized notes -> ") + kRootNames[scale_root] + " " + kScaleNames[scale_type];
+    }
+
     void swap_clip_safely(GrooveChannel& ch, std::shared_ptr<audio_core::sampling::AudioClip> new_clip) {
         ch.track->enable_sequencer(false);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -465,6 +779,10 @@ struct GrooveApp {
         out << "STEPS " << num_steps << "\n";
         out << "COMP " << master_chain->comp_amount() << "\n";
         out << "LIMITER " << (master_chain->limiter_enabled() ? 1 : 0) << "\n";
+        out << "SCALE " << scale_root << " " << scale_type << "\n";
+        out << "SONG " << (song_mode ? 1 : 0) << " " << song_chain.size();
+        for (int sp : song_chain) out << " " << sp;
+        out << "\n";
 
         auto save_mseg = [&](const char* tag, int c, const MsegData& m) {
             const int n = std::clamp(m.num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
@@ -582,6 +900,24 @@ struct GrooveApp {
                 int en = 1;
                 iss >> en;
                 master_chain->set_limiter_enabled(en != 0);
+            } else if (tag == "SCALE") {
+                int r = 9, t = 0;
+                if (iss >> r >> t) {
+                    scale_root = std::clamp(r, 0, 11);
+                    scale_type = std::clamp(t, 0, kNumScaleTypes - 1);
+                }
+            } else if (tag == "SONG") {
+                int sm = 0;
+                size_t cnt = 0;
+                if (iss >> sm >> cnt) {
+                    song_mode = (sm != 0);
+                    song_chain.clear();
+                    for (size_t i = 0; i < cnt && i < 64; ++i) {
+                        int sp = 0;
+                        if (iss >> sp) song_chain.push_back(std::clamp(sp, 0, kNumPatterns - 1));
+                    }
+                    if (song_chain.empty()) song_chain.push_back(0);
+                }
             } else if (tag == "CH") {
                 int c = 0, kind = 0, wf = 0, ode_m = 0;
                 float gain = 0.85f, fc = 2400.0f, drv = 0.25f, mem = 0.45f, pdrv = 0.15f;

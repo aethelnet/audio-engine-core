@@ -1,6 +1,7 @@
 #pragma once
 
 #include "groove_state.hpp"
+#include "pattern_matrix_view.hpp"
 #include "imgui.h"
 
 #include <cmath>
@@ -9,51 +10,59 @@
 namespace aethel_groove {
 
 inline void handle_tracker_navigation(GrooveApp& app) {
-    if (ImGui::GetIO().WantTextInput) return;
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput) return;
+
+    handle_selection_shortcuts(app, app.tracker_ch, app.tracker_row);
+    if (io.KeyCtrl || io.KeyAlt) return;
 
     const int steps = app.num_steps;
     auto& ch = app.channels[app.tracker_ch];
     auto& pat = ch.seq->pattern(app.active_pattern);
     auto& st = pat.steps[app.tracker_row];
 
-    // Shift+Up/Down transposes note on current row semitone-by-semitone
-    if (ImGui::GetIO().KeyShift) {
-        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) && st.active) {
-            const int m = std::clamp(pitch_ratio_to_midi(st.pitch_ratio) + 1, 12, 96);
-            st.pitch_ratio = midi_to_pitch_ratio(m);
-            app.audition_channel(app.tracker_ch, m, st.velocity);
-            return;
+    auto move_cursor = [&](int next_ch, int next_row) {
+        if (io.KeyShift) {
+            if (!app.selection.active) {
+                app.selection.set_from_anchor(app.tracker_ch, app.tracker_row, next_ch, next_row);
+            } else {
+                app.selection.set_from_anchor(app.selection.anchor_ch, app.selection.anchor_row, next_ch, next_row);
+            }
+        } else {
+            app.selection.clear();
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) && st.active) {
-            const int m = std::clamp(pitch_ratio_to_midi(st.pitch_ratio) - 1, 12, 96);
-            st.pitch_ratio = midi_to_pitch_ratio(m);
-            app.audition_channel(app.tracker_ch, m, st.velocity);
-            return;
-        }
-    }
+        app.tracker_ch = next_ch;
+        app.tracker_row = next_row;
+        app.selected_ch = next_ch;
+        app.selected_step = next_row;
+    };
 
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-        app.tracker_row = (app.tracker_row - 1 + steps) % steps;
-        app.selected_step = app.tracker_row;
+        move_cursor(app.tracker_ch, (app.tracker_row - 1 + steps) % steps);
+        return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-        app.tracker_row = (app.tracker_row + 1) % steps;
-        app.selected_step = app.tracker_row;
+        move_cursor(app.tracker_ch, (app.tracker_row + 1) % steps);
+        return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-        app.tracker_ch = (app.tracker_ch - 1 + kNumChannels) % kNumChannels;
-        app.selected_ch = app.tracker_ch;
+        move_cursor((app.tracker_ch - 1 + kNumChannels) % kNumChannels, app.tracker_row);
+        return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-        app.tracker_ch = (app.tracker_ch + 1) % kNumChannels;
-        app.selected_ch = app.tracker_ch;
+        move_cursor((app.tracker_ch + 1) % kNumChannels, app.tracker_row);
+        return;
     }
 
-    // Clear row on Delete / Backspace
+    // Clear selection (if active) or current row on Delete / Backspace
     if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
-        pat.clear_step(static_cast<size_t>(app.tracker_row));
-        app.tracker_row = (app.tracker_row + app.tracker_edit_step) % steps;
-        app.selected_step = app.tracker_row;
+        if (app.selection.active) {
+            app.clear_selection();
+        } else {
+            pat.clear_step(static_cast<size_t>(app.tracker_row));
+            app.tracker_row = (app.tracker_row + app.tracker_edit_step) % steps;
+            app.selected_step = app.tracker_row;
+        }
         return;
     }
 
@@ -61,7 +70,7 @@ inline void handle_tracker_navigation(GrooveApp& app) {
     if (ImGui::IsKeyPressed(ImGuiKey_A) ||
         ImGui::IsKeyPressed(ImGuiKey_CapsLock) ||
         ImGui::IsKeyPressed(ImGuiKey_Backslash) ||
-        (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_O))) {
+        (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_O))) {
         pat.set_note_off(static_cast<size_t>(app.tracker_row));
         app.release_channel(app.tracker_ch);
         app.tracker_row = (app.tracker_row + app.tracker_edit_step) % steps;
@@ -81,7 +90,7 @@ inline void handle_tracker_navigation(GrooveApp& app) {
     }
 
     // Shift+1..8 sets Ratchet (R1..R8), Shift+R toggles Reverse (0B00)
-    if (ImGui::GetIO().KeyShift) {
+    if (io.KeyShift) {
         const ImGuiKey num_keys[8] = {
             ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4,
             ImGuiKey_5, ImGuiKey_6, ImGuiKey_7, ImGuiKey_8
@@ -123,7 +132,7 @@ inline void render_tracker_view(GrooveApp& app) {
     if (ImGui::SmallButton("+##es")) app.tracker_edit_step = std::clamp(app.tracker_edit_step + 1, 0, 4);
 
     ImGui::SameLine(0.0f, 12.0f);
-    if (ImGui::SmallButton("Insert OFF [A/Caps]")) {
+    if (ImGui::SmallButton("Insert OFF [A]")) {
         app.channels[app.tracker_ch].seq->pattern(app.active_pattern).set_note_off(static_cast<size_t>(app.tracker_row));
         app.tracker_row = (app.tracker_row + app.tracker_edit_step) % app.num_steps;
         app.selected_step = app.tracker_row;
@@ -131,19 +140,30 @@ inline void render_tracker_view(GrooveApp& app) {
 
     ImGui::SameLine(0.0f, 12.0f);
     ImGui::Checkbox("Auto-Scroll", &app.tracker_auto_scroll);
-    ImGui::SameLine(0.0f, 12.0f);
-    ImGui::TextDisabled("Z..M/Q..U Notes | Drag Cell Up/Dn: Pitch | Shift+1..8 R0x | Shift+R 0B00 | Del Clear");
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::TextDisabled("Shift+Click/Arrows or Ctrl+Drag: Select | Alt+Up/Dn: Transpose | Drag Cell: Pitch");
+
+    render_selection_toolbar(app, app.tracker_ch, app.tracker_row);
     ImGui::Separator();
 
     const uint32_t live_row = app.is_playing
         ? app.channels[0].seq->current_step_index() % static_cast<uint32_t>(app.num_steps)
         : 9999u;
 
-    // Tap-&-Vertical-Drag pitch editing on tracker cells (touch/mouse ready!)
+    // Tap-&-Vertical-Drag pitch editing + Ctrl/Shift rectangular drag selection
     static int s_tdrag_r = -1;
     static int s_tdrag_c = -1;
     static int s_tdrag_midi = kRootMidiNote;
     static float s_tdrag_y = 0.0f;
+    static bool s_tsel_dragging = false;
+    static int s_tsel_anchor_c = 0;
+    static int s_tsel_anchor_r = 0;
+
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        s_tsel_dragging = false;
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
 
     const ImGuiTableFlags flags =
         ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchSame;
@@ -215,40 +235,68 @@ inline void render_tracker_view(GrooveApp& app) {
                     std::snprintf(cell, sizeof(cell), "--- .. .. ....");
                 }
 
+                const bool in_sel = app.selection.contains(c, r);
                 if (is_cursor) {
                     ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(31, 97, 217, 230));
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                } else if (st.note_off) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.18f, 0.16f, 1.0f));
-                } else if (st.active) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(
-                        ch.accent_rgb[0] * 0.85f, ch.accent_rgb[1] * 0.85f, ch.accent_rgb[2] * 0.85f, 1.0f));
                 } else {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.59f, 0.65f, 0.75f));
+                    if (in_sel) {
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(31, 97, 217, 52));
+                    }
+                    if (st.note_off) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.18f, 0.16f, 1.0f));
+                    } else if (st.active) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(
+                            ch.accent_rgb[0] * 0.85f, ch.accent_rgb[1] * 0.85f, ch.accent_rgb[2] * 0.85f, 1.0f));
+                    } else {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.59f, 0.65f, 0.75f));
+                    }
                 }
 
                 ImGui::PushID(r * 16 + c);
                 if (ImGui::Selectable(cell, is_cursor, ImGuiSelectableFlags_None, ImVec2(0, 18.0f))) {
+                    if (io.KeyShift) {
+                        const int ac = app.selection.active ? app.selection.anchor_ch : app.tracker_ch;
+                        const int ar = app.selection.active ? app.selection.anchor_row : app.tracker_row;
+                        app.selection.set_from_anchor(ac, ar, c, r);
+                    } else if (!io.KeyCtrl) {
+                        app.selection.clear();
+                    }
                     app.tracker_row = r;
                     app.tracker_ch = c;
                     app.selected_ch = c;
                     app.selected_step = r;
                 }
 
-                // Touch-friendly Tap & Vertical Drag to dial pitch right on the tracker cell
-                if (ImGui::IsItemActivated()) {
+                // Ctrl+Drag rectangular selection across tracker cells!
+                if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyCtrl) {
+                    s_tsel_dragging = true;
+                    s_tsel_anchor_c = c;
+                    s_tsel_anchor_r = r;
+                    app.selection.set_from_anchor(c, r, c, r);
+                    app.tracker_ch = c; app.tracker_row = r;
+                    app.selected_ch = c; app.selected_step = r;
+                }
+                if (s_tsel_dragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+                    app.selection.set_from_anchor(s_tsel_anchor_c, s_tsel_anchor_r, c, r);
+                }
+
+                // Touch-friendly Tap & Vertical Drag to dial pitch right on the tracker cell (Scale-Locked!)
+                if (!io.KeyCtrl && !io.KeyShift && ImGui::IsItemActivated()) {
                     s_tdrag_r = r;
                     s_tdrag_c = c;
-                    s_tdrag_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio) : ((app.tracker_octave + 1) * 12);
+                    s_tdrag_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio)
+                                             : quantize_midi_to_scale((app.tracker_octave + 1) * 12, app.scale_root, app.scale_type);
                     s_tdrag_y = ImGui::GetMousePos().y;
                 }
-                if (ImGui::IsItemActive() && s_tdrag_r == r && s_tdrag_c == c) {
+                if (!s_tsel_dragging && ImGui::IsItemActive() && s_tdrag_r == r && s_tdrag_c == c) {
                     const float dy = s_tdrag_y - ImGui::GetMousePos().y;
                     if (std::abs(dy) > 10.0f) {
                         if (!st.active) {
                             pat.set_step(static_cast<size_t>(r), 0, 0.90f, midi_to_pitch_ratio(s_tdrag_midi));
                         }
-                        const int new_midi = std::clamp(s_tdrag_midi + static_cast<int>(dy / 9.0f), 12, 96);
+                        const int deg_delta = static_cast<int>(dy / 9.0f);
+                        const int new_midi = step_midi_in_scale(s_tdrag_midi, deg_delta, app.scale_root, app.scale_type);
                         if (new_midi != pitch_ratio_to_midi(st.pitch_ratio)) {
                             st.pitch_ratio = midi_to_pitch_ratio(new_midi);
                             app.audition_channel(c, new_midi, st.velocity);

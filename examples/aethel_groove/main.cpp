@@ -2,6 +2,7 @@
 #include "groove_state.hpp"
 #include "mixer_view.hpp"
 #include "mod_tab_view.hpp"
+#include "pattern_matrix_view.hpp"
 #include "sound_and_browser.hpp"
 #include "tracker_view.hpp"
 
@@ -71,10 +72,11 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
     auto& ch = app.channels[active_ch];
     auto& pat = ch.seq->pattern(app.active_pattern);
 
-    // 1. Key-Down -> Note-On
+    // 1. Key-Down -> Note-On (quantized to active Scale Lock if enabled!)
     for (int k = 0; k < kKeyCount; ++k) {
         if (ImGui::IsKeyPressed(kPianoKeys[k].key, false)) {
-            const int midi = std::clamp((app.tracker_octave + 1) * 12 + kPianoKeys[k].semitone_offset, 12, 96);
+            const int raw_midi = std::clamp((app.tracker_octave + 1) * 12 + kPianoKeys[k].semitone_offset, 12, 96);
+            const int midi = aethel_groove::quantize_midi_to_scale(raw_midi, app.scale_root, app.scale_type);
             app.held_key_index = k;
             app.held_key_midi = midi;
             app.audition_channel(active_ch, midi, 0.90f, true);
@@ -221,6 +223,9 @@ int main() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        // Advance bar-quantized Song Sequence Chain when Song Mode is ON
+        app.tick_song_sequencer();
+
         // Global shortcuts (SPACE = Play/Stop, TAB = FL <-> Tracker, F9 = Live REC, Z..M/Q..U = Piano)
         if (!io.WantTextInput) {
             if (ImGui::IsKeyPressed(ImGuiKey_Space)) app.set_playing(!app.is_playing);
@@ -295,24 +300,55 @@ int main() {
             app.sync_pattern_meta();
         }
 
-        // Pattern Bank P1..P8
-        ImGui::SameLine(0.0f, 10.0f);
-        for (int p = 0; p < aethel_groove::kNumPatterns; ++p) {
-            if (p > 0) ImGui::SameLine(0.0f, 2.0f);
-            const bool is_cur = (static_cast<int>(app.channels[0].seq->current_pattern_index()) == p);
-            const bool is_queued = (app.channels[0].seq->has_queued_pattern() &&
-                                    static_cast<int>(app.channels[0].seq->queued_pattern_index()) == p);
-            if (is_cur) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            } else if (is_queued) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.55f, 0.08f, 0.92f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        // Compact Scale Lock (Tonleiter) Selector Pill -> CAD Popup
+        ImGui::SameLine(0.0f, 8.0f);
+        const bool scale_on = (app.scale_type > 0);
+        if (scale_on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        char scl_lbl[32];
+        if (scale_on) {
+            std::snprintf(scl_lbl, sizeof(scl_lbl), "Scale: %s %s",
+                          aethel_groove::kRootNames[app.scale_root],
+                          aethel_groove::kScaleNames[app.scale_type]);
+        } else {
+            std::snprintf(scl_lbl, sizeof(scl_lbl), "Scale: Off");
+        }
+        if (ImGui::Button(scl_lbl, ImVec2(118.0f, 30.0f))) ImGui::OpenPopup("##ScalePopup");
+        if (scale_on) ImGui::PopStyleColor(2);
+        if (ImGui::BeginPopup("##ScalePopup")) {
+            ImGui::TextDisabled("TONLEITER / SCALE LOCK");
+            ImGui::Separator();
+            ImGui::TextDisabled("Root Note:");
+            for (int r = 0; r < 12; ++r) {
+                if (r % 6 != 0) ImGui::SameLine(0.0f, 3.0f);
+                const bool is_r = (app.scale_root == r);
+                if (is_r) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::Button(aethel_groove::kRootNames[r], ImVec2(32.0f, 22.0f))) {
+                    app.scale_root = r;
+                    if (app.scale_type == 0) app.scale_type = 1; // auto-activate Minor when clicking root!
+                }
+                if (is_r) ImGui::PopStyleColor(2);
             }
-            char plbl[8];
-            std::snprintf(plbl, sizeof(plbl), "P%d", p + 1);
-            if (ImGui::Button(plbl, ImVec2(26.0f, 30.0f))) app.select_pattern(p, io.KeyShift);
-            if (is_cur || is_queued) ImGui::PopStyleColor(2);
+            ImGui::Separator();
+            ImGui::TextDisabled("Scale:");
+            for (int t = 0; t < aethel_groove::kNumScaleTypes; ++t) {
+                if (ImGui::Selectable(aethel_groove::kScaleNames[t], app.scale_type == t)) {
+                    app.scale_type = t;
+                }
+            }
+            if (app.scale_type > 0) {
+                ImGui::Separator();
+                if (ImGui::Button("Fit Active Track / Selection to Scale", ImVec2(-1.0f, 24.0f))) {
+                    app.quantize_selection_to_scale();
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndPopup();
         }
 
         // HERO 4-TAB NAVIGATION: FL RACK | TRACKER [TAB] | MODULATOR | MIXER
@@ -357,13 +393,38 @@ int main() {
             if (was_graph) ImGui::PopStyleColor(2);
         }
 
-        ImGui::SameLine(0.0f, 8.0f);
+        // Left Dock Switcher (Single Slot: Matrix OR Samples -> zero clutter!)
+        ImGui::SameLine(0.0f, 10.0f);
+        const bool was_mx = app.show_matrix;
+        const int live_p = static_cast<int>(app.channels[0].seq->current_pattern_index());
+        const bool has_qp = app.channels[0].seq->has_queued_pattern();
+        char mx_lbl[28];
+        if (has_qp) {
+            std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix P%d>P%u",
+                          live_p + 1, app.channels[0].seq->queued_pattern_index() + 1);
+        } else {
+            std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix [P%d]", live_p + 1);
+        }
+        if (was_mx) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button(mx_lbl, ImVec2(92.0f, 30.0f))) {
+            app.show_matrix = !was_mx;
+            if (app.show_matrix) app.show_browser = false;
+        }
+        if (was_mx) ImGui::PopStyleColor(2);
+
+        ImGui::SameLine(0.0f, 3.0f);
         const bool was_browser = app.show_browser;
         if (was_browser) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("Samples", ImVec2(64.0f, 30.0f))) app.show_browser = !was_browser;
+        if (ImGui::Button("Samples", ImVec2(64.0f, 30.0f))) {
+            app.show_browser = !was_browser;
+            if (app.show_browser) app.show_matrix = false;
+        }
         if (was_browser) ImGui::PopStyleColor(2);
 
         ImGui::SameLine(0.0f, 3.0f);
@@ -391,12 +452,15 @@ int main() {
         ImGui::Separator();
 
         // ====================================================================
-        // MAIN FULL-HEIGHT WORKSPACE + RIGHT VERTICAL CAD INSPECTOR
+        // MAIN FULL-HEIGHT WORKSPACE + LEFT DOCK (MATRIX/SAMPLES) + RIGHT INSPECTOR
         // ====================================================================
         const float work_h = std::max(260.0f, ImGui::GetContentRegionAvail().y - 24.0f);
         ImGui::BeginChild("##MainWorkspaceRow", ImVec2(0.0f, work_h), false);
 
-        if (app.show_browser) {
+        if (app.show_matrix) {
+            aethel_groove::render_pattern_matrix(app);
+            ImGui::SameLine();
+        } else if (app.show_browser) {
             aethel_groove::render_sample_browser(app);
             ImGui::SameLine();
         }

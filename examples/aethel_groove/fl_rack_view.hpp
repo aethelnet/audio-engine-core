@@ -1,6 +1,7 @@
 #pragma once
 
 #include "groove_state.hpp"
+#include "pattern_matrix_view.hpp"
 #include "imgui.h"
 
 #include <cmath>
@@ -114,7 +115,8 @@ inline void render_fl_graph_editor(GrooveApp& app, float left_col_w, float avail
                             st.velocity = std::clamp(0.05f + norm_y * 0.95f, 0.05f, 1.0f);
                             break;
                         case GraphLane::Pitch: {
-                            const int midi = 24 + static_cast<int>(std::lround(norm_y * 48.0f)); // C-1 .. C-5
+                            const int raw_m = 24 + static_cast<int>(std::lround(norm_y * 48.0f)); // C-1 .. C-5
+                            const int midi = quantize_midi_to_scale(raw_m, app.scale_root, app.scale_type);
                             st.pitch_ratio = midi_to_pitch_ratio(midi);
                             break;
                         }
@@ -212,6 +214,13 @@ inline void render_fl_graph_editor(GrooveApp& app, float left_col_w, float avail
 }
 
 inline void render_fl_rack_view(GrooveApp& app) {
+    ImGuiIO& io = ImGui::GetIO();
+    handle_selection_shortcuts(app, app.selected_ch, app.selected_step);
+    if (!io.WantTextInput && app.selection.active &&
+        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+        app.clear_selection();
+    }
+
     ImGui::BeginChild("##FlRackContainer", ImVec2(0, 0), true);
 
     const uint32_t live_step = app.is_playing
@@ -219,8 +228,25 @@ inline void render_fl_rack_view(GrooveApp& app) {
         : 9999u;
 
     const float left_col_w = 278.0f;
-    ImGui::Dummy(ImVec2(left_col_w, 16.0f));
-    ImGui::SameLine();
+
+    // Compact FL Rack Header + Touch/Mouse [Select] Mode Toggle + Step Ruler Drag-Select
+    {
+        const bool was_sel_mode = app.fl_select_mode;
+        if (was_sel_mode) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::SmallButton(was_sel_mode ? "Select: ON" : "Select")) {
+            app.fl_select_mode = !was_sel_mode;
+        }
+        if (was_sel_mode) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Drag across steps to select a range (or hold Ctrl+Drag anytime, or drag the step numbers ->)");
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::TextDisabled("Ctrl+Drag / Ruler: Select");
+        ImGui::SameLine(left_col_w + 8.0f);
+    }
 
     const float avail_w = std::max(240.0f, ImGui::GetContentRegionAvail().x);
     const float spacing = 3.0f;
@@ -231,25 +257,71 @@ inline void render_fl_rack_view(GrooveApp& app) {
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 hdr_origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##FlStepRuler", ImVec2(avail_w, 18.0f));
+
+    static bool s_ruler_drag = false;
+    static int s_ruler_anchor = 0;
+    auto ruler_step_at_x = [&](float mx) -> int {
+        int best = 0;
+        float best_d = 1e9f;
+        for (int s = 0; s < steps; ++s) {
+            const float gx = static_cast<float>(s / 4) * group_gap;
+            const float cx = hdr_origin.x + static_cast<float>(s) * (step_w + spacing) + gx + step_w * 0.5f;
+            const float d = std::abs(mx - cx);
+            if (d < best_d) { best_d = d; best = s; }
+        }
+        return best;
+    };
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        s_ruler_drag = true;
+        s_ruler_anchor = ruler_step_at_x(ImGui::GetMousePos().x);
+        const int c0 = io.KeyShift ? 0 : app.selected_ch;
+        const int c1 = io.KeyShift ? (kNumChannels - 1) : app.selected_ch;
+        app.selection.set_from_anchor(c0, s_ruler_anchor, c1, s_ruler_anchor);
+    }
+    if (s_ruler_drag) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const int cur_s = ruler_step_at_x(ImGui::GetMousePos().x);
+            const int c0 = io.KeyShift ? 0 : app.selected_ch;
+            const int c1 = io.KeyShift ? (kNumChannels - 1) : app.selected_ch;
+            app.selection.set_from_anchor(c0, s_ruler_anchor, c1, cur_s);
+        } else {
+            s_ruler_drag = false;
+        }
+    }
+
     for (int s = 0; s < steps; ++s) {
         const float gx = static_cast<float>(s / 4) * group_gap;
         const float x = hdr_origin.x + static_cast<float>(s) * (step_w + spacing) + gx;
         const bool is_live = (static_cast<uint32_t>(s) == live_step);
+        const bool in_sel_col = app.selection.active && s >= app.selection.row_start && s <= app.selection.row_end;
+        if (in_sel_col) {
+            dl->AddRectFilled(ImVec2(x, hdr_origin.y), ImVec2(x + step_w, hdr_origin.y + 16.0f),
+                              IM_COL32(31, 97, 217, 45), 2.0f);
+        }
         char num[16];
         std::snprintf(num, sizeof(num), "%02d", s + 1);
         const ImU32 col = is_live ? IM_COL32(217, 119, 6, 255)
+                        : in_sel_col ? IM_COL32(31, 97, 217, 255)
                         : ((s % 4 == 0) ? IM_COL32(26, 30, 40, 255) : IM_COL32(120, 130, 145, 220));
         dl->AddText(ImVec2(x + 2.0f, hdr_origin.y), col, num);
     }
-    ImGui::Dummy(ImVec2(avail_w, 16.0f));
+
+    render_selection_toolbar(app, app.selected_ch, app.selected_step);
     ImGui::Separator();
 
-    // Tap-&-Vertical-Drag pitch editing state (Touch-ready interaction!)
+    // Tap-&-Vertical-Drag pitch editing + Ctrl/Select-Mode rectangular drag selection
     static int s_drag_ch = -1;
     static int s_drag_step = -1;
     static int s_drag_start_midi = kRootMidiNote;
     static float s_drag_start_y = 0.0f;
     static bool s_drag_moved = false;
+    static bool s_fl_sel_drag = false;
+    static int s_fl_sel_ac = 0;
+    static int s_fl_sel_as = 0;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        s_fl_sel_drag = false;
+    }
 
     for (int c = 0; c < kNumChannels; ++c) {
         auto& ch = app.channels[c];
@@ -307,6 +379,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
             app.tracker_ch = c;
             if (ch.kind == ChannelKind::SampleSlot && ch.wav_filename.empty()) {
                 app.show_browser = true;
+                app.show_matrix = false;
             }
         }
         if (is_sel_ch) ImGui::PopStyleColor(2);
@@ -380,49 +453,68 @@ inline void render_fl_rack_view(GrooveApp& app) {
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
             ImGui::Button(cell_lbl, ImVec2(step_w, 32.0f));
 
-            // Tap & Vertical Drag gesture (touch/mouse ready!)
-            if (ImGui::IsItemActivated()) {
-                s_drag_ch = c;
-                s_drag_step = s;
-                s_drag_start_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio) : kRootMidiNote;
-                s_drag_start_y = ImGui::GetMousePos().y;
-                s_drag_moved = false;
-            }
-            if (ImGui::IsItemActive() && s_drag_ch == c && s_drag_step == s) {
-                const float dy = s_drag_start_y - ImGui::GetMousePos().y;
-                if (std::abs(dy) > 10.0f) {
-                    s_drag_moved = true;
-                    if (!st.active) {
-                        pat.set_step(static_cast<size_t>(s), 0, 0.90f, midi_to_pitch_ratio(s_drag_start_midi));
-                    }
-                    const int new_midi = std::clamp(s_drag_start_midi + static_cast<int>(dy / 9.0f), 24, 84);
-                    if (new_midi != pitch_ratio_to_midi(st.pitch_ratio)) {
-                        st.pitch_ratio = midi_to_pitch_ratio(new_midi);
-                        app.selected_ch = c;
-                        app.selected_step = s;
-                        app.audition_channel(c, new_midi, st.velocity);
-                    }
+            const bool use_sel_drag = (app.fl_select_mode || io.KeyCtrl);
+            if (use_sel_drag) {
+                if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    s_fl_sel_drag = true;
+                    s_fl_sel_ac = c;
+                    s_fl_sel_as = s;
+                    app.selection.set_from_anchor(c, s, c, s);
+                    app.selected_ch = c; app.selected_step = s;
+                    app.tracker_ch = c;  app.tracker_row = s;
                 }
-            }
-            if (ImGui::IsItemDeactivated()) {
-                if (s_drag_ch == c && s_drag_step == s && !s_drag_moved && ImGui::IsItemHovered()) {
-                    app.selected_ch = c;
-                    app.selected_step = s;
-                    app.tracker_ch = c;
-                    app.tracker_row = s;
-                    if (ImGui::GetIO().KeyShift) {
-                        if (st.note_off) pat.clear_step(static_cast<size_t>(s));
-                        else pat.set_note_off(static_cast<size_t>(s));
-                    } else {
+                if (s_fl_sel_drag && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+                    app.selection.set_from_anchor(s_fl_sel_ac, s_fl_sel_as, c, s);
+                }
+            } else {
+                // Tap & Vertical Drag gesture (touch/mouse ready, Scale-Locked!)
+                if (ImGui::IsItemActivated()) {
+                    s_drag_ch = c;
+                    s_drag_step = s;
+                    s_drag_start_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio)
+                                                  : quantize_midi_to_scale(kRootMidiNote, app.scale_root, app.scale_type);
+                    s_drag_start_y = ImGui::GetMousePos().y;
+                    s_drag_moved = false;
+                }
+                if (ImGui::IsItemActive() && s_drag_ch == c && s_drag_step == s) {
+                    const float dy = s_drag_start_y - ImGui::GetMousePos().y;
+                    if (std::abs(dy) > 10.0f) {
+                        s_drag_moved = true;
                         if (!st.active) {
-                            pat.set_step(static_cast<size_t>(s), 0, 0.90f, 1.0f);
-                        } else {
-                            pat.clear_step(static_cast<size_t>(s));
+                            pat.set_step(static_cast<size_t>(s), 0, 0.90f, midi_to_pitch_ratio(s_drag_start_midi));
+                        }
+                        const int deg_delta = static_cast<int>(dy / 9.0f);
+                        const int new_midi = step_midi_in_scale(s_drag_start_midi, deg_delta, app.scale_root, app.scale_type);
+                        if (new_midi != pitch_ratio_to_midi(st.pitch_ratio)) {
+                            st.pitch_ratio = midi_to_pitch_ratio(new_midi);
+                            app.selected_ch = c;
+                            app.selected_step = s;
+                            app.audition_channel(c, new_midi, st.velocity);
                         }
                     }
                 }
-                s_drag_ch = -1;
-                s_drag_step = -1;
+                if (ImGui::IsItemDeactivated()) {
+                    if (s_drag_ch == c && s_drag_step == s && !s_drag_moved && ImGui::IsItemHovered()) {
+                        app.selected_ch = c;
+                        app.selected_step = s;
+                        app.tracker_ch = c;
+                        app.tracker_row = s;
+                        if (io.KeyShift) {
+                            if (st.note_off) pat.clear_step(static_cast<size_t>(s));
+                            else pat.set_note_off(static_cast<size_t>(s));
+                        } else {
+                            app.selection.clear();
+                            if (!st.active) {
+                                const int init_m = quantize_midi_to_scale(kRootMidiNote, app.scale_root, app.scale_type);
+                                pat.set_step(static_cast<size_t>(s), 0, 0.90f, midi_to_pitch_ratio(init_m));
+                            } else {
+                                pat.clear_step(static_cast<size_t>(s));
+                            }
+                        }
+                    }
+                    s_drag_ch = -1;
+                    s_drag_step = -1;
+                }
             }
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                 app.selected_ch = c;
@@ -430,6 +522,12 @@ inline void render_fl_rack_view(GrooveApp& app) {
                 app.tracker_ch = c;
                 app.tracker_row = s;
                 pat.clear_step(static_cast<size_t>(s));
+            }
+
+            // CAD Range Selection highlight border on FL Rack pads
+            if (app.selection.contains(c, s)) {
+                dl->AddRectFilled(p0, ImVec2(p0.x + step_w, p0.y + 32.0f), IM_COL32(31, 97, 217, 46), 2.0f);
+                dl->AddRect(p0, ImVec2(p0.x + step_w, p0.y + 32.0f), IM_COL32(31, 97, 217, 235), 2.0f, 0, 2.0f);
             }
 
             // Sustain bridge stripe (FL <-> Renoise OFF visualization!)
