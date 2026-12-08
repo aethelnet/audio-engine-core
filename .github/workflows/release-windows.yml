@@ -91,19 +91,20 @@ jobs:
           Copy-Item "plugins\wasm\*.wasm" "$stage\plugins\wasm\"
           Copy-Item "plugins\wasm_synths\*.wasm" "$stage\plugins\wasm_synths\"
 
-          # Copy DAW plugins (VST3, CLAP, LV2)
-          $vst3 = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -Directory -Filter "Aethel Liquid ODE.vst3" | Select-Object -First 1
-          if ($vst3) {
+          # Copy DAW plugins (VST3, CLAP, LV2) and fail if any format is missing
+          $vst3 = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -Filter "Aethel Liquid ODE.vst3" | Select-Object -First 1
+          if (-not $vst3) { throw "Missing built VST3 plugin!" }
+          if ($vst3.PSIsContainer) {
             Copy-Item -Recurse $vst3.FullName "$stage\DAW-Plugins\Aethel Liquid ODE.vst3"
+          } else {
+            Copy-Item $vst3.FullName "$stage\DAW-Plugins\Aethel Liquid ODE.vst3"
           }
           $clap = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -File -Filter "Aethel Liquid ODE.clap" | Select-Object -First 1
-          if ($clap) {
-            Copy-Item $clap.FullName "$stage\DAW-Plugins\Aethel Liquid ODE.clap"
-          }
+          if (-not $clap) { throw "Missing built CLAP plugin!" }
+          Copy-Item $clap.FullName "$stage\DAW-Plugins\Aethel Liquid ODE.clap"
           $lv2 = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -Directory -Filter "aethel_liquid_ode.lv2" | Select-Object -First 1
-          if ($lv2) {
-            Copy-Item -Recurse $lv2.FullName "$stage\DAW-Plugins\aethel_liquid_ode.lv2"
-          }
+          if (-not $lv2) { throw "Missing built LV2 bundle!" }
+          Copy-Item -Recurse $lv2.FullName "$stage\DAW-Plugins\aethel_liquid_ode.lv2"
 
           @"
           ========================================================
@@ -121,7 +122,7 @@ jobs:
              - Rechts im Inspector: Liquid ODE Filter, Buchla 292 Vactrol LPG, PurestDrive & WASM-Effekte.
              - WAV-Exports landen automatisch in deinem Windows-Ordner: Musik\AethelExports
 
-          OPTIONAL — DAW-PLUGINS (ordner "DAW-Plugins"):
+          OPTIONAL — DAW-PLUGINS (Ordner "DAW-Plugins"):
           - "Aethel Liquid ODE.vst3" -> nach C:\Program Files\Common Files\VST3\ kopieren
             (funktioniert in FL Studio, Ableton Live, Reaper, Cubase, Bitwig, Ardour)
           - "Aethel Liquid ODE.clap" -> nach C:\Program Files\Common Files\CLAP\ kopieren
