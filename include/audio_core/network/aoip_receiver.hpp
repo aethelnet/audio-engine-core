@@ -11,6 +11,7 @@
 #include <thread>
 #include <string>
 #include <cstring>
+#if !defined(_WIN32)
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -18,6 +19,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
+#endif
 
 namespace audio_core::network {
 
@@ -74,8 +76,20 @@ public:
     bool bind_port(uint16_t port, const std::string& bind_ip = "0.0.0.0", const std::string& iface = "") {
         close_socket();
         m_port = port;
-
+#if defined(_WIN32)
+        (void)bind_ip;
+        (void)iface;
+        return false;
+#else
+#if defined(SOCK_NONBLOCK)
         m_sockfd = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+#else
+        m_sockfd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (m_sockfd >= 0) {
+            int fl = ::fcntl(m_sockfd, F_GETFL, 0);
+            if (fl >= 0) ::fcntl(m_sockfd, F_SETFL, fl | O_NONBLOCK);
+        }
+#endif
         if (m_sockfd < 0) {
             return false;
         }
@@ -103,6 +117,7 @@ public:
         }
 
         return true;
+#endif
     }
 
     void map_channel_pair(uint32_t target_track_id, uint16_t stream_ch_l = 0, uint16_t stream_ch_r = 1) noexcept {
@@ -151,6 +166,9 @@ public:
 
     // Synchronous poll: reads all currently pending UDP datagrams without worker thread
     uint32_t poll_available_packets() {
+#if defined(_WIN32)
+        return 0;
+#else
         if (m_sockfd < 0) return 0;
         uint32_t count = 0;
         std::vector<uint8_t> buffer(kMaxUdpPayloadSize);
@@ -164,6 +182,7 @@ public:
             }
         }
         return count;
+#endif
     }
 
     // Process a raw packet buffer directly (useful for testing & in-memory feeds)
@@ -285,13 +304,18 @@ public:
 
 private:
     void close_socket() noexcept {
+#if !defined(_WIN32)
         if (m_sockfd >= 0) {
             ::close(m_sockfd);
             m_sockfd = -1;
         }
+#else
+        m_sockfd = -1;
+#endif
     }
 
     void worker_loop() {
+#if !defined(_WIN32)
         std::vector<uint8_t> buffer(kMaxUdpPayloadSize);
         pollfd pfd{};
         pfd.fd = m_sockfd;
@@ -308,6 +332,7 @@ private:
                 }
             }
         }
+#endif
     }
 
     uint16_t m_port{4848};

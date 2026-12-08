@@ -57,7 +57,7 @@ jobs:
 
       - name: Fetch CLAP, clap-wrapper, and VST3 SDK for DAW Plugins
         run: |
-          git clone --depth 1 --branch 1.2.10 https://github.com/free-audio/clap.git third_party/clap
+          git clone --depth 1 --branch 1.2.11 https://github.com/free-audio/clap.git third_party/clap
           git clone --depth 1 https://github.com/free-audio/clap-wrapper.git third_party/clap-wrapper
           git clone --depth 1 --branch v3.8.0_build_66 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git third_party/vst3sdk
 

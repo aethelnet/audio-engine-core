@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <string>
+#if defined(__linux__)
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
@@ -16,6 +17,12 @@
 #include <netinet/in.h>
 #include <time.h>
 #include <unistd.h>
+#elif !defined(_WIN32)
+#include <sys/types.h>
+#include <netinet/in.h>
+#else
+struct sockaddr_in;
+#endif
 
 namespace audio_core::network {
 
@@ -94,6 +101,14 @@ public:
 
     // Configure Linux socket for hardware/kernel timestamping (RX & TX)
     bool configure_socket(int sockfd, const std::string& iface_name = "", bool enable_tx_hw = true) noexcept {
+#if !defined(__linux__)
+        (void)sockfd;
+        (void)iface_name;
+        (void)enable_tx_hw;
+        m_hardware_capable = false;
+        m_so_timestamping_active = false;
+        return false;
+#else
         if (sockfd < 0) return false;
 
         m_hardware_capable = false;
@@ -147,10 +162,16 @@ public:
         }
 
         return m_so_timestamping_active;
+#endif
     }
 
     // Zero-allocation fetch of transmit timestamp from socket error queue (MSG_ERRQUEUE)
     uint64_t fetch_tx_timestamp(int sockfd, PtpTimestampSource& out_source) noexcept {
+#if !defined(__linux__)
+        (void)sockfd;
+        out_source = PtpTimestampSource::UserspaceMonotonic;
+        return 0;
+#else
         if (sockfd < 0) {
             out_source = PtpTimestampSource::UserspaceMonotonic;
             return 0;
@@ -195,14 +216,37 @@ public:
             }
         }
         return tx_ns;
+#endif
     }
 
     // Zero-allocation stack msghdr receive with hardware/kernel timestamp extraction
+#if defined(_WIN32)
+    intptr_t recvmsg_with_timestamp(int sockfd,
+                                    uint8_t* out_buf,
+                                    size_t capacity,
+                                    sockaddr_in* src_addr,
+                                    PtpTimestampInfo& out_ts) noexcept {
+        (void)sockfd;
+        (void)out_buf;
+        (void)capacity;
+        (void)src_addr;
+        (void)out_ts;
+        return -1;
+    }
+#else
     ssize_t recvmsg_with_timestamp(int sockfd,
                                    uint8_t* out_buf,
                                    size_t capacity,
                                    sockaddr_in* src_addr,
                                    PtpTimestampInfo& out_ts) noexcept {
+#if !defined(__linux__)
+        (void)sockfd;
+        (void)out_buf;
+        (void)capacity;
+        (void)src_addr;
+        (void)out_ts;
+        return -1;
+#else
         if (sockfd < 0 || !out_buf || capacity == 0) return -1;
 
         struct iovec iov{};
@@ -267,7 +311,9 @@ public:
         m_timestamp_count.fetch_add(1, std::memory_order_relaxed);
 
         return bytes;
+#endif
     }
+#endif
 
     // Update physical transit jitter when packet contains sender tx_timestamp_ns
     void record_packet_transit(uint64_t rx_ns, uint64_t tx_ns) noexcept {

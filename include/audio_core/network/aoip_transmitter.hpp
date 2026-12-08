@@ -7,11 +7,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#if !defined(_WIN32)
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#endif
 
 namespace audio_core::network {
 
@@ -29,7 +31,11 @@ public:
 
     bool open(const std::string& destination_ip, uint16_t destination_port) {
         close();
-
+#if defined(_WIN32)
+        (void)destination_ip;
+        (void)destination_port;
+        return false;
+#else
         m_sockfd = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (m_sockfd < 0) {
             return false;
@@ -56,13 +62,18 @@ public:
         m_destination_port = destination_port;
         m_packet_buffer.resize(65536);
         return true;
+#endif
     }
 
     void close() noexcept {
+#if !defined(_WIN32)
         if (m_sockfd >= 0) {
             ::close(m_sockfd);
             m_sockfd = -1;
         }
+#else
+        m_sockfd = -1;
+#endif
     }
 
     [[nodiscard]] bool is_open() const noexcept { return m_sockfd >= 0; }
@@ -73,6 +84,14 @@ public:
     }
 
     bool send_multichannel(const float* const* channel_ptrs, uint16_t channels, uint16_t frames, uint32_t sample_rate = 48000, bool planar = true) noexcept {
+#if defined(_WIN32)
+        (void)channel_ptrs;
+        (void)channels;
+        (void)frames;
+        (void)sample_rate;
+        (void)planar;
+        return false;
+#else
         if (m_sockfd < 0 || channels == 0 || frames == 0) return false;
 
         const size_t pcm_bytes = static_cast<size_t>(channels) * frames * sizeof(float);
@@ -127,6 +146,7 @@ public:
         }
 
         return false;
+#endif
     }
 
     [[nodiscard]] uint64_t packets_sent() const noexcept { return m_packets_sent.load(std::memory_order_relaxed); }
@@ -136,7 +156,9 @@ private:
     int m_sockfd{-1};
     std::string m_destination_ip{"127.0.0.1"};
     uint16_t m_destination_port{4848};
+#if !defined(_WIN32)
     sockaddr_in m_dest_addr{};
+#endif
 
     std::atomic<uint64_t> m_sequence{0};
     std::atomic<uint64_t> m_packets_sent{0};
