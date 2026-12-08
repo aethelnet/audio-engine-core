@@ -92,6 +92,8 @@
 #if defined(_MSC_VER)
     #define AETHEL_FORCE_INLINE __forceinline
     #define AETHEL_RESTRICT __restrict
+    #define AETHEL_HOT_PATH
+    #define AETHEL_COLD_PATH
 #elif defined(__GNUC__) || defined(__clang__)
     #define AETHEL_FORCE_INLINE inline __attribute__((always_inline))
     #define AETHEL_RESTRICT __restrict__

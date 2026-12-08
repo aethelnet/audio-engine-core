@@ -79,6 +79,14 @@ public:
         m_memory_depth = std::clamp(depth, 0.0f, 1.0f);
     }
 
+    void set_trap_charge_ms(float ms) noexcept {
+        m_trap_charge_ms = std::clamp(ms, 5.0f, 2000.0f);
+    }
+
+    void set_trap_discharge_ms(float ms) noexcept {
+        m_trap_discharge_ms = std::clamp(ms, 50.0f, 10000.0f);
+    }
+
     [[nodiscard]] float conductance() const noexcept { return m_conductance; }
     [[nodiscard]] float trap_charge() const noexcept { return m_trap_charge; }
     [[nodiscard]] float instant_tau_ms() const noexcept { return m_instant_tau_ms; }
@@ -264,6 +272,13 @@ public:
         m_cell_r.set_memory_depth(m_memory_depth);
     }
     [[nodiscard]] float memory_depth() const noexcept { return m_memory_depth; }
+
+    void set_trap_times_ms(float charge_ms, float discharge_ms) noexcept {
+        m_cell_l.set_trap_charge_ms(charge_ms);
+        m_cell_r.set_trap_charge_ms(charge_ms);
+        m_cell_l.set_trap_discharge_ms(discharge_ms);
+        m_cell_r.set_trap_discharge_ms(discharge_ms);
+    }
 
     void set_hf_emphasis(float val) noexcept {
         m_hf_emphasis = std::clamp(val, 0.0f, 1.0f);

@@ -28,14 +28,18 @@ inline constexpr ImU32 kSignal      = IM_COL32(217, 91, 22, 255);   // #D95B16 D
 inline constexpr ImU32 kGhost       = IM_COL32(158, 168, 184, 170); // Pencil ghost line
 } // namespace cad_col
 
-// Reusable Right-Click Cross-Mod Menu + Live Drafting Signal Bar on ANY slider
+// Reusable Right-Click Automation, Cross-Mod & Mixer-Pin Menu + Live Drafting Signal Bar on ANY slider
 inline void attach_cross_mod_overlay(GrooveApp& app, LiquidOdeLpgInsert& dsp, int dst_idx,
                                      float base_norm, float eff_norm, const char* popup_id) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetItemRectMin();
     const ImVec2 p1 = ImGui::GetItemRectMax();
 
-    if (dsp.has_mod_for_dest(dst_idx)) {
+    const int auto_ap = mod_dst_to_auto_param(dst_idx);
+    const bool has_auto = (auto_ap >= 0) && dsp.has_auto_in_pattern(app.active_pattern, auto_ap);
+    const bool has_mod = dsp.has_mod_for_dest(dst_idx);
+
+    if (has_mod || has_auto) {
         const float w = p1.x - p0.x;
         const float x_base = p0.x + std::clamp(base_norm, 0.0f, 1.0f) * w;
         const float x_eff = p0.x + std::clamp(eff_norm, 0.0f, 1.0f) * w;
@@ -47,8 +51,47 @@ inline void attach_cross_mod_overlay(GrooveApp& app, LiquidOdeLpgInsert& dsp, in
                           cad_col::kSignal, 0.0f);
     }
 
+    const bool pinnable = GrooveApp::is_pinnable_dst(dst_idx);
+    int pinned_slot = -1;
+    float right_cursor = p1.x - 2.0f;
+    if (pinnable && app.selected_ch >= 0 && app.selected_ch < app.num_channels) {
+        const auto& pins = app.channels[app.selected_ch].mixer_pins;
+        if (pins[0] == dst_idx) pinned_slot = 0;
+        else if (pins[1] == dst_idx) pinned_slot = 1;
+        if (pinned_slot >= 0) {
+            const ImVec2 b0(right_cursor - 22.0f, p0.y + 2.0f);
+            const ImVec2 b1(right_cursor,         p1.y - 2.0f);
+            dl->AddRectFilled(b0, b1, IM_COL32(31, 97, 217, 215), 2.0f);
+            dl->AddText(ImVec2(b0.x + 4.0f, b0.y + 1.0f), IM_COL32(255, 255, 255, 255),
+                        pinned_slot == 0 ? "M1" : "M2");
+            right_cursor -= 24.0f;
+        }
+    }
+    if (has_auto) {
+        const ImVec2 a0(right_cursor - 15.0f, p0.y + 2.0f);
+        const ImVec2 a1(right_cursor,         p1.y - 2.0f);
+        dl->AddRectFilled(a0, a1, cad_col::kSignal, 2.0f);
+        dl->AddText(ImVec2(a0.x + 4.0f, a0.y + 1.0f), IM_COL32(255, 255, 255, 255), "A");
+    }
+
     if (ImGui::BeginPopupContextItem(popup_id)) {
-        ImGui::TextDisabled("Map [%s] to Modulator:", mod_dst_name(dst_idx));
+        const std::string dst_lbl = app.channel_dst_label(app.selected_ch, dst_idx);
+        if (auto_ap >= 0) {
+            char albl[64];
+            std::snprintf(albl, sizeof(albl), "Automate [%s] in P%d ->", dst_lbl.c_str(), app.active_pattern + 1);
+            if (ImGui::MenuItem(albl)) {
+                app.jump_to_param_automation(app.selected_ch, auto_ap);
+            }
+            if (has_auto) {
+                char clbl[48];
+                std::snprintf(clbl, sizeof(clbl), "Clear P%d Automation", app.active_pattern + 1);
+                if (ImGui::MenuItem(clbl)) {
+                    dsp.auto_lane(app.active_pattern, auto_ap).clear(app.current_auto_param_norm(app.selected_ch, auto_ap));
+                }
+            }
+            ImGui::Separator();
+        }
+        ImGui::TextDisabled("Map [%s] to Modulator:", dst_lbl.c_str());
         ImGui::Separator();
         for (int s = 0; s < kNumModSources; ++s) {
             std::string lbl = std::string("Map -> ") + mod_src_name(s) + " (+55%)";
@@ -57,12 +100,28 @@ inline void attach_cross_mod_overlay(GrooveApp& app, LiquidOdeLpgInsert& dsp, in
                 if (app.view != Perspective::Modulation) app.last_seq_view = app.view;
                 app.selected_mod_src = s;
                 app.inspected_mod_dst = dst_idx;
+                app.mod_tab_submode = 0;
                 app.view = Perspective::Modulation;
             }
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Clear Modulations on Parameter")) {
             dsp.clear_routes_for_dest(dst_idx);
+        }
+        if (pinnable) {
+            ImGui::Separator();
+            ImGui::TextDisabled("Mixer Strip Pin (CH%d):", app.selected_ch + 1);
+            if (ImGui::MenuItem("Pin to Mixer Slot 1", nullptr, pinned_slot == 0)) {
+                app.pin_param_to_mixer(app.selected_ch, 0, dst_idx);
+            }
+            if (ImGui::MenuItem("Pin to Mixer Slot 2", nullptr, pinned_slot == 1)) {
+                app.pin_param_to_mixer(app.selected_ch, 1, dst_idx);
+            }
+            if (pinned_slot >= 0) {
+                if (ImGui::MenuItem("Unpin from Mixer")) {
+                    app.pin_param_to_mixer(app.selected_ch, pinned_slot, -1);
+                }
+            }
         }
         ImGui::EndPopup();
     }
@@ -165,8 +224,25 @@ inline void draw_bezier_node_glyph(ImDrawList* dl, ImVec2 sp, BezierNodeType typ
     }
 }
 
-inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 trace_col, ImU32 fill_col, float height) {
+struct MsegCanvasOverlay {
+    bool is_automation{false};
+    bool lane_enabled{true};
+    int pattern_idx{0};
+    int num_steps{16};
+    int auto_param{0};
+    bool is_bipolar_axis{false};
+    bool playhead_active{false};
+    float playhead_phase{0.0f};
+    bool has_parallel_mods{false};
+    const audio_core::sequencer::Pattern* step_ref{nullptr};
+    const char* param_name{nullptr};
+};
+
+inline bool draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 trace_col, ImU32 fill_col,
+                                         float height, const MsegCanvasOverlay* auto_ov = nullptr) {
     auto& ed = bezier_editor_state();
+    bool edited = false;
+    const bool is_auto = (auto_ov && auto_ov->is_automation);
     int n = std::clamp(mseg.num_pts.load(std::memory_order_acquire), 2, kMaxMsegPoints);
     if (ed.selected_node >= n) ed.selected_node = n - 1;
     if (ed.selected_node < 0) ed.selected_node = 0;
@@ -180,13 +256,14 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         ImGui::TextDisabled("Node %d/%d:", sn + 1, n);
 
         auto type_btn = [&](const char* lbl, BezierNodeType target) {
-            ImGui::SameLine(0.0f, 3.0f);
+            ImGui::SameLine(0.0f, 4.0f);
             const bool active = (s_type == target);
             if (active) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
-            if (ImGui::SmallButton(lbl)) {
+            if (ImGui::Button(lbl)) {
+                edited = true;
                 if (target == BezierNodeType::Corner) {
                     mseg.node_type[sn].store(static_cast<int>(BezierNodeType::Corner), std::memory_order_relaxed);
                 } else {
@@ -218,13 +295,14 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         type_btn("Sym <>",     BezierNodeType::Symmetric);
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::SmallButton("Linear")) mseg.retract_node_handles(sn);
-        ImGui::SameLine(0.0f, 3.0f);
-        if (ImGui::SmallButton("Auto"))   mseg.auto_smooth_node(sn, BezierNodeType::Smooth);
+        if (ImGui::Button("Linear")) { mseg.retract_node_handles(sn); edited = true; }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::Button("Auto"))   { mseg.auto_smooth_node(sn, BezierNodeType::Smooth); edited = true; }
         if (sn > 0 && sn < n - 1 && n > 2) {
-            ImGui::SameLine(0.0f, 3.0f);
-            if (ImGui::SmallButton("Del")) {
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("Del")) {
                 if (mseg.remove_point(sn)) {
+                    edited = true;
                     n = std::clamp(mseg.num_pts.load(std::memory_order_acquire), 2, kMaxMsegPoints);
                     ed.selected_node = std::clamp(sn - 1, 0, n - 1);
                 }
@@ -236,7 +314,7 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::SmallButton(was_snap ? "Snap: ON" : "Snap")) ed.grid_snap = !was_snap;
+        if (ImGui::Button(was_snap ? "Snap: ON" : "Snap")) ed.grid_snap = !was_snap;
         if (was_snap) ImGui::PopStyleColor(2);
     }
 
@@ -250,7 +328,8 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
     ImGui::InvisibleButton(id, ImVec2(w, height));
 
     const float pad = 18.0f;
-    const float iw = w - pad * 2.0f - 18.0f;
+    const float right_margin = is_auto ? 32.0f : 18.0f;
+    const float iw = w - pad * 2.0f - right_margin;
     const float ih = height - pad * 2.0f;
     auto to_scr = [&](float nx, float ny) -> ImVec2 {
         return ImVec2(p0.x + pad + nx * iw, p1.y - pad - ny * ih);
@@ -260,18 +339,80 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
                       std::clamp((p1.y - pad - sp.y) / ih, 0.0f, 1.0f));
     };
 
-    draw_cad_paper_grid(dl, p0, p1, pad, false);
+    if (is_auto) {
+        // Custom CAD millimeter paper for Pattern Automation (real parameter Y-axis + Step/Beat X-axis!)
+        dl->AddRectFilled(p0, p1, cad_col::kPaperBg, 2.0f);
+        dl->AddRect(p0, p1, cad_col::kPaperBorder, 2.0f);
 
-    // Extra 1/16 vertical hairlines when Grid Snap is active
-    if (ed.grid_snap || ImGui::GetIO().KeyShift) {
-        for (int gx = 1; gx < 16; ++gx) {
-            if (gx % 2 == 0) continue;
-            const float x = p0.x + pad + (iw * static_cast<float>(gx) / 16.0f);
-            dl->AddLine(ImVec2(x, p0.y + pad), ImVec2(x, p1.y - pad), IM_COL32(220, 226, 236, 150), 1.0f);
+        const int nsteps = std::max(4, auto_ov->num_steps);
+        const int nbeats = std::max(1, nsteps / 4);
+        for (int s = 1; s < nsteps; ++s) {
+            const float x = p0.x + pad + (iw * static_cast<float>(s) / static_cast<float>(nsteps));
+            const bool is_beat = (s % 4 == 0);
+            const bool is_bar  = (s % 16 == 0);
+            dl->AddLine(ImVec2(x, p0.y + pad), ImVec2(x, p1.y - pad),
+                        is_bar ? IM_COL32(150, 166, 194, 230)
+                               : (is_beat ? cad_col::kGridMajor : cad_col::kGridMinor), 1.0f);
+        }
+        for (int b = 0; b < nbeats; ++b) {
+            const float bx = p0.x + pad + (iw * static_cast<float>(b * 4) / static_cast<float>(nsteps));
+            char blbl[12];
+            std::snprintf(blbl, sizeof(blbl), "%d.%d", (b / 4) + 1, (b % 4) + 1);
+            dl->AddText(ImVec2(bx + 3.0f, p0.y + pad + 1.0f), cad_col::kAxisLabel, blbl);
+        }
+        // Horizontal lines + real parameter scale on right edge
+        for (int gy = 1; gy < 4; ++gy) {
+            const float y = p0.y + pad + (ih * static_cast<float>(gy) / 4.0f);
+            const bool is_center = (auto_ov->is_bipolar_axis && gy == 2);
+            dl->AddLine(ImVec2(p0.x + pad, y), ImVec2(p0.x + pad + iw, y),
+                        is_center ? IM_COL32(155, 168, 190, 235) : cad_col::kGridMinor, 1.0f);
+        }
+        const char* top_lbl = "100%";
+        const char* mid_lbl = " 50%";
+        const char* bot_lbl = "  0%";
+        switch (auto_ov->auto_param) {
+            case 0:  top_lbl = "16k";  mid_lbl = "800";  bot_lbl = "40Hz"; break;
+            case 9:  top_lbl = "R100"; mid_lbl = "  C";  bot_lbl = "L100"; break;
+            case 10:
+            case 12: top_lbl = "5.0s"; mid_lbl = "270";  bot_lbl = "15ms"; break;
+            case 11:
+            case 13:
+            case 15: top_lbl = "+1.0"; mid_lbl = "0.0";  bot_lbl = "-1.0"; break;
+            case 14: top_lbl = "25Hz"; mid_lbl = "1.1";  bot_lbl = ".05";  break;
+            case 16: top_lbl = "400";  mid_lbl = "200";  bot_lbl = "0ms";  break;
+            default: break;
+        }
+        dl->AddText(ImVec2(p1.x - 34.0f, p0.y + pad - 3.0f), cad_col::kAxisLabel, top_lbl);
+        dl->AddText(ImVec2(p1.x - 34.0f, p0.y + pad + ih * 0.5f - 6.0f), cad_col::kAxisLabel, mid_lbl);
+        dl->AddText(ImVec2(p1.x - 34.0f, p1.y - pad - 11.0f), cad_col::kAxisLabel, bot_lbl);
+
+        // Subtle Pattern Note-Hit Ticks along bottom axis so you can draw sweeps right onto your notes!
+        if (auto_ov->step_ref) {
+            for (int s = 0; s < nsteps && s < static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps); ++s) {
+                const auto& st = auto_ov->step_ref->steps[s];
+                const float sx = p0.x + pad + (iw * static_cast<float>(s) / static_cast<float>(nsteps));
+                if (st.active) {
+                    dl->AddRectFilled(ImVec2(sx, p1.y - pad - 7.0f), ImVec2(sx + 3.0f, p1.y - pad),
+                                      IM_COL32(31, 97, 217, 170), 1.0f);
+                } else if (st.note_off) {
+                    dl->AddRectFilled(ImVec2(sx, p1.y - pad - 4.0f), ImVec2(sx + 3.0f, p1.y - pad),
+                                      IM_COL32(140, 148, 162, 160), 1.0f);
+                }
+            }
+        }
+    } else {
+        draw_cad_paper_grid(dl, p0, p1, pad, false);
+        // Extra 1/16 vertical hairlines when Grid Snap is active
+        if (ed.grid_snap || ImGui::GetIO().KeyShift) {
+            for (int gx = 1; gx < 16; ++gx) {
+                if (gx % 2 == 0) continue;
+                const float x = p0.x + pad + (iw * static_cast<float>(gx) / 16.0f);
+                dl->AddLine(ImVec2(x, p0.y + pad), ImVec2(x, p1.y - pad), IM_COL32(220, 226, 236, 150), 1.0f);
+            }
         }
     }
 
-    const float eff_crv = mseg.tel_eff_curve.load(std::memory_order_relaxed);
+    const float eff_crv = is_auto ? 0.0f : mseg.tel_eff_curve.load(std::memory_order_relaxed);
     const ImVec2 mp = ImGui::GetMousePos();
     const bool hovered = ImGui::IsItemHovered();
     const ImGuiIO& io = ImGui::GetIO();
@@ -311,7 +452,7 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         if (i > 0) {
             const ImVec2 hin = to_scr(get_in_handle_norm(i).x, get_in_handle_norm(i).y);
             if (std::hypot(hin.x - anc.x, hin.y - anc.y) >= 6.0f &&
-                std::hypot(mp.x - hin.x, mp.y - hin.y) < 9.5f) {
+                std::hypot(mp.x - hin.x, mp.y - hin.y) < 13.0f) {
                 hover_handle_node = i;
                 hover_handle_is_out = false;
                 return;
@@ -320,7 +461,7 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         if (i < n - 1) {
             const ImVec2 hout = to_scr(get_out_handle_norm(i).x, get_out_handle_norm(i).y);
             if (std::hypot(hout.x - anc.x, hout.y - anc.y) >= 6.0f &&
-                std::hypot(mp.x - hout.x, mp.y - hout.y) < 9.5f) {
+                std::hypot(mp.x - hout.x, mp.y - hout.y) < 13.0f) {
                 hover_handle_node = i;
                 hover_handle_is_out = true;
                 return;
@@ -338,7 +479,7 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         for (int i = 0; i < n; ++i) {
             const ImVec2 sp = to_scr(mseg.px[i].load(std::memory_order_relaxed),
                                      mseg.py[i].load(std::memory_order_relaxed));
-            if (std::hypot(mp.x - sp.x, mp.y - sp.y) < 10.5f) {
+            if (std::hypot(mp.x - sp.x, mp.y - sp.y) < 14.0f) {
                 hover_anchor = i;
                 break;
             }
@@ -349,8 +490,8 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         const ImVec2 mnorm = to_norm(mp);
         const float cy_raw = mseg.eval_bezier_raw(mnorm.x);
         const float cy_eff = mseg.eval_at(mnorm.x, eff_crv);
-        if (std::abs(mp.y - to_scr(mnorm.x, cy_raw).y) < 12.0f ||
-            std::abs(mp.y - to_scr(mnorm.x, cy_eff).y) < 12.0f) {
+        if (std::abs(mp.y - to_scr(mnorm.x, cy_raw).y) < 15.0f ||
+            std::abs(mp.y - to_scr(mnorm.x, cy_eff).y) < 15.0f) {
             for (int i = 0; i < n - 1; ++i) {
                 const float x0 = mseg.px[i].load(std::memory_order_relaxed);
                 const float x3 = mseg.px[i + 1].load(std::memory_order_relaxed);
@@ -381,6 +522,7 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
     // MOUSE INTERACTIONS (FontLab / Illustrator Semantics)
     // ------------------------------------------------------------------------
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        edited = true;
         if (hover_handle_node >= 0) {
             // Double-click handle tip -> retract that handle to 0 (straight tangent)
             if (hover_handle_is_out) {
@@ -517,6 +659,7 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
 
     if (ed.active_id == id && ed.drag_mode != BezierEditorState::DragMode::None) {
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            edited = true;
             const ImVec2 np = to_norm(mp);
             const int cur_n = std::clamp(mseg.num_pts.load(std::memory_order_acquire), 2, kMaxMsegPoints);
 
@@ -651,13 +794,17 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
     }
 
     // Live CAD playhead hairline + small vermilion marker
-    const float live_ph = std::clamp(mseg.tel_phase.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    const float live_ph = is_auto
+        ? std::clamp(auto_ov->playhead_phase, 0.0f, 1.0f)
+        : std::clamp(mseg.tel_phase.load(std::memory_order_relaxed), 0.0f, 1.0f);
     const float live_y = mseg.eval_at(live_ph, eff_crv);
-    const ImVec2 beam_top(p0.x + pad + live_ph * iw, p0.y + 3.0f);
-    const ImVec2 beam_bot(beam_top.x, p1.y - 3.0f);
-    dl->AddLine(beam_top, beam_bot, IM_COL32(217, 91, 22, 130), 1.2f);
-    const ImVec2 dot = to_scr(live_ph, live_y);
-    dl->AddRectFilled(ImVec2(dot.x - 3.0f, dot.y - 3.0f), ImVec2(dot.x + 3.0f, dot.y + 3.0f), cad_col::kSignal);
+    if (!is_auto || auto_ov->playhead_active) {
+        const ImVec2 beam_top(p0.x + pad + live_ph * iw, p0.y + 3.0f);
+        const ImVec2 beam_bot(beam_top.x, p1.y - 3.0f);
+        dl->AddLine(beam_top, beam_bot, IM_COL32(217, 91, 22, 130), 1.2f);
+        const ImVec2 dot = to_scr(live_ph, live_y);
+        dl->AddRectFilled(ImVec2(dot.x - 3.0f, dot.y - 3.0f), ImVec2(dot.x + 3.0f, dot.y + 3.0f), cad_col::kSignal);
+    }
 
     // ------------------------------------------------------------------------
     // RENDER FONTLAB BEZIER HANDLES (TANGENT ARMS + CONTROL KNOBS)
@@ -726,19 +873,39 @@ inline void draw_interactive_mseg_canvas(const char* id, MsegData& mseg, ImU32 t
         draw_bezier_node_glyph(dl, sp, nt, r, fill, stroke, is_sel);
 
         if (is_drag) {
-            char coord[40];
-            std::snprintf(coord, sizeof(coord), "(%.2f, %.2f)%s", nx, ny, (ed.grid_snap || io.KeyShift) ? " SNAP" : "");
+            char coord[64];
+            if (is_auto) {
+                const float st_pos = 1.0f + nx * static_cast<float>(auto_ov->num_steps);
+                const std::string val_str = GrooveApp::format_auto_param_value(auto_ov->auto_param, ny);
+                std::snprintf(coord, sizeof(coord), "(St %.1f, %s)%s",
+                              st_pos, val_str.c_str(), (ed.grid_snap || io.KeyShift) ? " SNAP" : "");
+            } else {
+                std::snprintf(coord, sizeof(coord), "(%.2f, %.2f)%s", nx, ny, (ed.grid_snap || io.KeyShift) ? " SNAP" : "");
+            }
             dl->AddText(ImVec2(sp.x + 9.0f, sp.y - 15.0f), cad_col::kInkDark, coord);
         }
     }
 
-    char hud[96];
-    std::snprintf(hud, sizeof(hud), "LEN %.0f ms  |  TENSION %+.2f  |  NODES %d%s",
-                  mseg.tel_eff_len_ms.load(std::memory_order_relaxed), eff_crv, cur_n,
-                  mseg.loop.load(std::memory_order_relaxed) ? "  |  LOOP" : "");
-    dl->AddText(ImVec2(p0.x + 10.0f, p0.y + 4.0f), cad_col::kInkDark, hud);
+    char hud[144];
+    if (is_auto) {
+        const std::string live_val = GrooveApp::format_auto_param_value(auto_ov->auto_param, live_y);
+        std::snprintf(hud, sizeof(hud), "P%d AUTO [%s]  |  %s  |  VAL %s  |  NODES %d%s",
+                      auto_ov->pattern_idx + 1,
+                      auto_ov->lane_enabled ? "ON" : "OFF - Drag to enable",
+                      auto_ov->param_name ? auto_ov->param_name : "Param",
+                      live_val.c_str(), cur_n,
+                      auto_ov->has_parallel_mods ? "  |  + MODS ON TOP" : "");
+        dl->AddText(ImVec2(p0.x + 10.0f, p0.y + 4.0f),
+                    auto_ov->lane_enabled ? cad_col::kSignal : cad_col::kAxisLabel, hud);
+    } else {
+        std::snprintf(hud, sizeof(hud), "NOTE ENV  |  LEN %.0f ms  |  TENSION %+.2f  |  NODES %d%s",
+                      mseg.tel_eff_len_ms.load(std::memory_order_relaxed), eff_crv, cur_n,
+                      mseg.loop.load(std::memory_order_relaxed) ? "  |  LOOP" : "");
+        dl->AddText(ImVec2(p0.x + 10.0f, p0.y + 4.0f), cad_col::kInkDark, hud);
+    }
     dl->AddText(ImVec2(p0.x + 10.0f, p1.y - 15.0f), cad_col::kAxisLabel,
                 "Drag nodes/handles/curves  |  Alt: pull/break handle  |  Shift: snap  |  Dbl-click: add/cycle  |  R-click: menu");
+    return edited;
 }
 
 inline void draw_big_adsr_canvas(const char* id, float a_ms, float d_ms, float s_lvl, float r_ms,
@@ -922,7 +1089,250 @@ inline void draw_cad_overlapping_mod_scope(const char* id, const LiquidOdeLpgIns
 }
 
 // ============================================================================
-// MAIN 3-COLUMN CAD-LIGHT MODULATION WORKBENCH (Cohesive White-Obsidian Look)
+// RENOISE-STYLE PER-PATTERN AUTOMATION SUBVIEW (Runs in Parallel with Envelopes!)
+// ============================================================================
+inline void render_automation_subview(GrooveApp& app, GrooveChannel& ch, LiquidOdeLpgInsert& dsp) {
+    const int pat_idx = std::clamp(app.active_pattern, 0, kNumAutoPatterns - 1);
+    const int sel_ap  = std::clamp(app.selected_auto_param, 0, kNumAutoParams - 1);
+    auto& lane = dsp.auto_lane(pat_idx, sel_ap);
+    const bool lane_on = lane.enabled.load(std::memory_order_relaxed);
+    const std::string ap_name = app.auto_param_display_name(app.selected_ch, sel_ap);
+
+    // ========================================================================
+    // COLUMN 1 (LEFT): PARAMETER LIST FOR ACTIVE PATTERN (Responsive Scaled!)
+    // ========================================================================
+    const float sh = app.sm_btn_h();
+    const float bh = app.btn_h();
+    const float stage_w = ImGui::GetContentRegionAvail().x;
+    const float left_auto_w = std::clamp(app.sc(230.0f), 190.0f, stage_w * 0.26f);
+    ImGui::BeginChild("##ColAutoParamList", ImVec2(left_auto_w, 0.0f), true);
+
+    ImGui::TextDisabled("%s (%s)",
+                        app.pattern_display_name(pat_idx, true, 12).c_str(),
+                        app.channel_display_name(app.selected_ch, true, false, 12).c_str());
+    if (!app.show_matrix) {
+        ImGui::SameLine();
+        if (ImGui::Button("Matrix", ImVec2(0.0f, sh))) { app.show_matrix = true; app.show_browser = false; }
+    }
+    ImGui::Separator();
+
+    auto draw_param_row = [&](int ap) {
+        const bool is_sel = (sel_ap == ap);
+        const bool is_on = dsp.has_auto_in_pattern(pat_idx, ap);
+        const bool wasm_missing = (ap >= 4 && ap <= 7) && (!ch.wasm_fx || (ap - 4) >= ch.wasm_fx->num_params());
+        const float cur_norm = is_on
+            ? (dsp.is_auto_param_live(ap) ? dsp.live_auto_param_val(ap) : dsp.auto_lane(pat_idx, ap).mseg.eval_bezier_raw(0.0f))
+            : app.current_auto_param_norm(app.selected_ch, ap);
+        const std::string val_txt = GrooveApp::format_auto_param_value(ap, cur_norm);
+        const std::string nm = app.auto_param_display_name(app.selected_ch, ap);
+
+        ImGui::PushID(400 + ap);
+        const ImVec2 bp0 = ImGui::GetCursorScreenPos();
+        if (is_sel) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else if (wasm_missing) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.58f, 0.64f, 0.85f));
+        }
+
+        char row_lbl[64];
+        std::snprintf(row_lbl, sizeof(row_lbl), "%-13.13s %7s", nm.c_str(), val_txt.c_str());
+        if (ImGui::Button(row_lbl, ImVec2(-1.0f, bh))) {
+            app.selected_auto_param = ap;
+        }
+        if (is_sel) ImGui::PopStyleColor(2);
+        else if (wasm_missing) ImGui::PopStyleColor();
+
+        if (is_on) {
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(bp0.x + 1.0f, bp0.y + 2.0f),
+                ImVec2(bp0.x + 5.0f, bp0.y + bh - 2.0f),
+                is_sel ? IM_COL32(255, 255, 255, 235) : cad_col::kSignal, 1.0f);
+        }
+        ImGui::PopID();
+    };
+
+    ImGui::BeginChild("##AutoParamScroll", ImVec2(0.0f, 0.0f), false);
+    ImGui::TextDisabled("ODE & DRIVE");
+    for (int ap = 0; ap < 4; ++ap) draw_param_row(ap);
+    ImGui::Spacing();
+    ImGui::TextDisabled("SYNTH ENGINE%s", (ch.kind == ChannelKind::SynthVoice) ? "" : " (Sample Ch)");
+    for (int ap = 17; ap < kNumAutoParams; ++ap) draw_param_row(ap);
+    ImGui::Spacing();
+    ImGui::TextDisabled("WASM FX%s", ch.wasm_fx ? "" : " (Empty)");
+    for (int ap = 4; ap < 8; ++ap) draw_param_row(ap);
+    ImGui::Spacing();
+    ImGui::TextDisabled("TRACK STRIP");
+    draw_param_row(8);
+    draw_param_row(9);
+    ImGui::Spacing();
+    ImGui::TextDisabled("MODULATORS (CROSS-AUTO)");
+    for (int ap = 10; ap < 17; ++ap) draw_param_row(ap);
+    ImGui::EndChild();
+
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    // ========================================================================
+    // COLUMN 2 (CENTER): GIANT FONTLAB BEZIER PATTERN AUTOMATION CANVAS
+    // ========================================================================
+    const float right_w = std::clamp(app.sc(246.0f), 200.0f, stage_w * 0.27f);
+    const float center_w = std::max(app.sc(290.0f), ImGui::GetContentRegionAvail().x - right_w - app.sc(8.0f));
+    ImGui::BeginChild("##ColAutoCanvas", ImVec2(center_w, 0.0f), true);
+
+    ImGui::Text("%s · %s · %s",
+                app.channel_display_name(app.selected_ch, true, false, 16).c_str(),
+                app.pattern_display_name(pat_idx, false, 16).c_str(),
+                ap_name.c_str());
+    ImGui::SameLine(0.0f, app.sc(8.0f));
+    if (lane_on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.36f, 0.09f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    if (ImGui::Button(lane_on ? "AUTO: ON" : "AUTO: OFF", ImVec2(0.0f, sh))) {
+        if (lane_on) {
+            lane.enabled.store(false, std::memory_order_release);
+        } else {
+            app.enable_auto_lane_seeded(app.selected_ch, pat_idx, sel_ap);
+        }
+    }
+    if (lane_on) ImGui::PopStyleColor(2);
+
+    ImGui::SameLine(0.0f, app.sc(6.0f));
+    if (ImGui::Button("Copy", ImVec2(0.0f, sh))) {
+        app.auto_clipboard.copy_from(lane);
+        app.auto_clipboard.enabled.store(true, std::memory_order_relaxed);
+        app.auto_clipboard_has_data = true;
+        app.status_banner = "Copied automation curve (" + ap_name + " P" + std::to_string(pat_idx + 1) + ")";
+    }
+    if (app.auto_clipboard_has_data) {
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("Paste", ImVec2(0.0f, sh))) {
+            lane.copy_from(app.auto_clipboard);
+            lane.enabled.store(true, std::memory_order_release);
+            app.status_banner = "Pasted automation curve -> P" + std::to_string(pat_idx + 1);
+        }
+    }
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    if (ImGui::Button("-> All Pats", ImVec2(0.0f, sh))) {
+        for (int p = 0; p < app.num_patterns; ++p) {
+            if (p != pat_idx) dsp.auto_lane(p, sel_ap).copy_from(lane);
+        }
+        app.status_banner = "Copied [" + ap_name + "] automation to all " + std::to_string(app.num_patterns) + " patterns";
+    }
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    if (ImGui::Button("Clear", ImVec2(0.0f, sh))) {
+        lane.clear(app.current_auto_param_norm(app.selected_ch, sel_ap));
+    }
+    ImGui::Separator();
+
+    ImGui::TextDisabled("Shapes:");
+    const char* a_presets[6] = {"Flat (Cur)", "Ramp Up", "Ramp Dn", "Arch", "4-Step", "Drop"};
+    const float cur_base_n = app.current_auto_param_norm(app.selected_ch, sel_ap);
+    for (int pr = 0; pr < 6; ++pr) {
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button(a_presets[pr], ImVec2(0.0f, sh))) {
+            lane.mseg.load_auto_preset(pr, cur_base_n);
+            lane.enabled.store(true, std::memory_order_release);
+        }
+    }
+
+    const int mod_dst = auto_param_to_mod_dst(sel_ap);
+    const bool has_par_mods = (mod_dst >= 0) && dsp.has_mod_for_dest(mod_dst);
+    MsegCanvasOverlay ov{};
+    ov.is_automation = true;
+    ov.lane_enabled = lane.enabled.load(std::memory_order_relaxed);
+    ov.pattern_idx = pat_idx;
+    ov.num_steps = app.num_steps;
+    ov.auto_param = sel_ap;
+    ov.is_bipolar_axis = auto_param_is_bipolar(sel_ap);
+    ov.playhead_active = app.is_playing && (dsp.auto_active_pattern() == pat_idx);
+    ov.playhead_phase = dsp.auto_playhead_phase();
+    ov.has_parallel_mods = has_par_mods;
+    ov.step_ref = &ch.seq->pattern(pat_idx);
+    ov.param_name = ap_name.c_str();
+
+    const ImU32 trace_col = ov.lane_enabled ? cad_col::kSignal : IM_COL32(148, 158, 174, 210);
+    const ImU32 fill_col  = ov.lane_enabled ? IM_COL32(217, 91, 22, 24) : IM_COL32(148, 158, 174, 16);
+    const float auto_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 54.0f);
+    if (draw_interactive_mseg_canvas("##PatternAutoBezierCanvas", lane.mseg, trace_col, fill_col, auto_h, &ov)) {
+        if (!lane.enabled.load(std::memory_order_relaxed)) {
+            lane.enabled.store(true, std::memory_order_release);
+        }
+    }
+
+    ImGui::Spacing();
+    const std::string base_val = GrooveApp::format_auto_param_value(sel_ap, cur_base_n);
+    ImGui::TextDisabled("Pattern P%d (%d/%d · %d Steps)  |  Static Knob: %s  |  Envelopes & LFOs run in parallel on top",
+                        pat_idx + 1, app.time_sig_num, app.time_sig_den, app.num_steps, base_val.c_str());
+
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    // ========================================================================
+    // COLUMN 3 (RIGHT): ACTIVE LANES IN P1 + PARALLEL MODULATORS ON THIS KNOB
+    // ========================================================================
+    ImGui::BeginChild("##ColAutoRight", ImVec2(0.0f, 0.0f), true);
+
+    ImGui::Text("ACTIVE IN P%d (CH%d)", pat_idx + 1, app.selected_ch + 1);
+    ImGui::Separator();
+
+    ImGui::BeginChild("##AutoActiveScroll", ImVec2(0.0f, -155.0f), false);
+    int active_cnt = 0;
+    for (int ap = 0; ap < kNumAutoParams; ++ap) {
+        if (!dsp.has_auto_in_pattern(pat_idx, ap)) continue;
+        ++active_cnt;
+        ImGui::PushID(700 + ap);
+        const bool is_sel = (sel_ap == ap);
+        const std::string nm = app.auto_param_display_name(app.selected_ch, ap);
+        if (ImGui::Selectable(nm.c_str(), is_sel, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x - 28.0f, 20.0f))) {
+            app.selected_auto_param = ap;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("X")) {
+            dsp.auto_lane(pat_idx, ap).clear(app.current_auto_param_norm(app.selected_ch, ap));
+        }
+        ImGui::PopID();
+    }
+    if (active_cnt == 0) {
+        ImGui::TextDisabled("No automation in P%d yet.\nPick a parameter on the left and drag on the canvas!", pat_idx + 1);
+    }
+    ImGui::EndChild();
+
+    ImGui::Separator();
+    ImGui::TextDisabled("PARALLEL MODULATORS");
+    ImGui::TextDisabled("on %s:", ap_name.c_str());
+    int par_cnt = 0;
+    if (mod_dst >= 0) {
+        for (size_t i = 0; i < kMaxModRoutes; ++i) {
+            const auto& rt = dsp.route(i);
+            if (!rt.active.load(std::memory_order_relaxed)) continue;
+            if (rt.dest.load(std::memory_order_relaxed) != mod_dst) continue;
+            ++par_cnt;
+            const int s = rt.source.load(std::memory_order_relaxed);
+            const float dep = rt.depth.load(std::memory_order_relaxed);
+            char mlbl[64];
+            std::snprintf(mlbl, sizeof(mlbl), "%s (%+.0f%%) ->##pm%zu", mod_src_short(s), dep * 100.0f, i);
+            if (ImGui::SmallButton(mlbl)) {
+                app.selected_mod_src = s;
+                app.inspected_mod_dst = mod_dst;
+                app.mod_tab_submode = 0;
+            }
+        }
+    }
+    if (par_cnt == 0) {
+        ImGui::TextDisabled("(none mapped)");
+        if (mod_dst >= 0 && ImGui::SmallButton("+ Add Env/LFO Mod ->")) {
+            app.inspected_mod_dst = mod_dst;
+            app.mod_tab_submode = 0;
+        }
+    }
+
+    ImGui::EndChild();
+}
+
+// ============================================================================
+// MAIN 3-COLUMN CAD-LIGHT MODULATION & AUTOMATION WORKBENCH
 // ============================================================================
 inline void render_modulation_tab(GrooveApp& app) {
     auto& ch = app.channels[app.selected_ch];
@@ -930,33 +1340,87 @@ inline void render_modulation_tab(GrooveApp& app) {
 
     ImGui::BeginChild("##CadModTab", ImVec2(0, 0), true);
 
-    // Subtle Channel Switcher Header
-    ImGui::Text("MODULATOR  //");
-    for (int c = 0; c < kNumChannels; ++c) {
-        ImGui::SameLine(0.0f, 4.0f);
+    // Unified Workbench Header: [ MODULATORS ] | [ AUTOMATION (P1) ] + CH1..CHN
+    const float bh = app.btn_h();
+    const float sh = app.sm_btn_h();
+    const bool is_auto_tab = (app.mod_tab_submode == 1);
+    if (!is_auto_tab) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    if (ImGui::Button("MODULATORS", ImVec2(0.0f, bh))) app.mod_tab_submode = 0;
+    if (!is_auto_tab) ImGui::PopStyleColor(2);
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    const int cur_pat_auto_cnt = dsp.count_auto_in_pattern(app.active_pattern);
+    const std::string pat_lbl = app.pattern_display_name(app.active_pattern, true, 14);
+    char auto_btn_lbl[56];
+    if (cur_pat_auto_cnt > 0) {
+        std::snprintf(auto_btn_lbl, sizeof(auto_btn_lbl), "AUTOMATION %s (%d)", pat_lbl.c_str(), cur_pat_auto_cnt);
+    } else {
+        std::snprintf(auto_btn_lbl, sizeof(auto_btn_lbl), "AUTOMATION %s", pat_lbl.c_str());
+    }
+    if (is_auto_tab) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.36f, 0.09f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    if (ImGui::Button(auto_btn_lbl, ImVec2(0.0f, bh))) app.mod_tab_submode = 1;
+    if (is_auto_tab) ImGui::PopStyleColor(2);
+
+    ImGui::SameLine(0.0f, app.sc(10.0f));
+    ImGui::TextDisabled("//");
+    for (int c = 0; c < app.num_channels; ++c) {
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        const auto& pch = app.channels[c];
         const bool sel = (app.selected_ch == c);
+        const ImVec2 cp0 = ImGui::GetCursorScreenPos();
         if (sel) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(pch.accent_rgb[0], pch.accent_rgb[1], pch.accent_rgb[2], 0.92f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        char clbl[16];
-        std::snprintf(clbl, sizeof(clbl), "CH%d", c + 1);
-        if (ImGui::SmallButton(clbl)) { app.selected_ch = c; app.tracker_ch = c; }
+        const std::string clbl = app.channel_short_pill(c);
+        ImGui::PushID(600 + c);
+        if (ImGui::Button(clbl.c_str(), ImVec2(0.0f, sh))) { app.selected_ch = c; app.tracker_ch = c; }
+        ImGui::PopID();
         if (sel) ImGui::PopStyleColor(2);
+        const ImVec2 csz = ImGui::GetItemRectSize();
+        if (!sel) {
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(cp0.x + 2.0f, cp0.y + csz.y - 3.0f),
+                ImVec2(cp0.x + csz.x - 2.0f, cp0.y + csz.y),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(pch.accent_rgb[0], pch.accent_rgb[1], pch.accent_rgb[2], 0.85f)), 1.0f);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", app.channel_display_name(c, true, true).c_str());
+        if (app.channels[c].ode_lpg->count_auto_in_pattern(app.active_pattern) > 0) {
+            ImGui::GetWindowDrawList()->AddCircleFilled(
+                ImVec2(cp0.x + csz.x - 3.5f, cp0.y + 3.5f), 2.5f,
+                sel ? IM_COL32(255, 255, 255, 235) : cad_col::kSignal);
+        }
     }
-    ImGui::SameLine(0.0f, 14.0f);
-    ImGui::TextDisabled("Select Modulator  |  Edit Plot  |  Right-Click any parameter to cross-wire");
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::TextDisabled(is_auto_tab
+        ? "Per-Pattern Bezier Curves (P1..P32) — runs in parallel with ENV A/B & LFO"
+        : "Voice Envelopes, LFO, Chaos & Vactrol — Right-Click any knob to cross-wire");
     ImGui::Separator();
+
+    if (is_auto_tab) {
+        render_automation_subview(app, ch, dsp);
+        ImGui::EndChild();
+        return;
+    }
 
     const int sel_src = std::clamp(app.selected_mod_src, 0, kNumModSources - 1);
 
     // ========================================================================
-    // COLUMN 1 (LEFT): CALM MONOCHROME MODULATOR LIST
+    // COLUMN 1 (LEFT): CALM MONOCHROME MODULATOR LIST (Responsive Scaled!)
     // ========================================================================
-    ImGui::BeginChild("##ColModList", ImVec2(198.0f, 0.0f), true);
+    const float mod_stage_w = ImGui::GetContentRegionAvail().x;
+    const float mod_left_w = std::clamp(app.sc(212.0f), 175.0f, mod_stage_w * 0.25f);
+    ImGui::BeginChild("##ColModList", ImVec2(mod_left_w, 0.0f), true);
     ImGui::TextDisabled("MODULATORS");
     ImGui::Separator();
 
+    const float mod_card_h = app.sc(38.0f);
     for (int s = 0; s < kNumModSources; ++s) {
         const bool is_sel = (sel_src == s);
         const int n_mapped = dsp.count_routes_for_src(s);
@@ -976,7 +1440,7 @@ inline void render_modulation_tab(GrooveApp& app) {
         } else {
             std::snprintf(lbl, sizeof(lbl), "%s", mod_src_name(s));
         }
-        if (ImGui::Button(lbl, ImVec2(-1.0f, 34.0f))) {
+        if (ImGui::Button(lbl, ImVec2(-1.0f, mod_card_h))) {
             app.selected_mod_src = s;
             for (size_t ri = 0; ri < kMaxModRoutes; ++ri) {
                 if (dsp.route(ri).active.load(std::memory_order_relaxed) &&
@@ -992,31 +1456,46 @@ inline void render_modulation_tab(GrooveApp& app) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float bw = ImGui::GetItemRectSize().x;
         const ImU32 bar_col = is_sel ? IM_COL32(255, 255, 255, 210) : cad_col::kSignal;
-        dl->AddRectFilled(ImVec2(bp0.x + 2.0f, bp0.y + 31.0f),
-                          ImVec2(bp0.x + 2.0f + (bw - 4.0f) * live_v, bp0.y + 33.0f), bar_col, 0.0f);
+        dl->AddRectFilled(ImVec2(bp0.x + 2.0f, bp0.y + mod_card_h - 3.0f),
+                          ImVec2(bp0.x + 2.0f + (bw - 4.0f) * live_v, bp0.y + mod_card_h - 1.0f), bar_col, 0.0f);
         ImGui::PopID();
         ImGui::Spacing();
     }
 
     ImGui::Separator();
-    ImGui::TextWrapped("Right-click any knob in the Inspector or below the plot to cross-wire.");
+    ImGui::TextWrapped("Right-click any knob in the Inspector or Synth tab to cross-wire.");
     ImGui::EndChild();
     ImGui::SameLine();
 
     // ========================================================================
     // COLUMN 2 (CENTER): COMBINED RESULT PLOT + GIANT CAD ENVELOPE / LFO PLOT
     // ========================================================================
-    const float right_w = 250.0f;
-    const float center_w = std::max(300.0f, ImGui::GetContentRegionAvail().x - right_w - 8.0f);
+    const float right_w = std::clamp(app.sc(256.0f), 210.0f, mod_stage_w * 0.28f);
+    const float center_w = std::max(app.sc(290.0f), ImGui::GetContentRegionAvail().x - right_w - app.sc(8.0f));
     ImGui::BeginChild("##ColBigCanvas", ImVec2(center_w, 0.0f), true);
 
     // Compact CAD Combined Result Strip
     const int insp_dst = std::clamp(app.inspected_mod_dst, 0, kNumModDests - 1);
     dsp.set_inspected_dest(insp_dst);
 
+    const std::string insp_lbl = app.channel_dst_label(app.selected_ch, insp_dst);
     ImGui::TextDisabled("COMBINED ->");
     ImGui::SameLine(0.0f, 6.0f);
-    ImGui::Text("%s:", mod_dst_name(insp_dst));
+    ImGui::Text("%s:", insp_lbl.c_str());
+
+    const int insp_ap = mod_dst_to_auto_param(insp_dst);
+    if (insp_ap >= 0 && dsp.has_auto_in_pattern(app.active_pattern, insp_ap)) {
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.36f, 0.09f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        char auto_chip[32];
+        std::snprintf(auto_chip, sizeof(auto_chip), "P%d AUTO +", app.active_pattern + 1);
+        if (ImGui::SmallButton(auto_chip)) {
+            app.selected_auto_param = insp_ap;
+            app.mod_tab_submode = 1;
+        }
+        ImGui::PopStyleColor(2);
+    }
 
     int chain_n = 0;
     for (size_t i = 0; i < kMaxModRoutes; ++i) {
@@ -1047,12 +1526,28 @@ inline void render_modulation_tab(GrooveApp& app) {
         ++chain_n;
     }
 
-    char res_hud[96];
+    char res_hud[112];
     if (insp_dst == 0) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  OUT %.0f Hz (base %.0f Hz)", dsp.eff_cutoff_hz(), dsp.cutoff_hz());
     else if (insp_dst == 5) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV A Len: %.0f ms", dsp.env_a().tel_eff_len_ms.load(std::memory_order_relaxed));
     else if (insp_dst == 6) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV A Curve: %+.2f", dsp.env_a().tel_eff_curve.load(std::memory_order_relaxed));
     else if (insp_dst == 7) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV B Len: %.0f ms", dsp.env_b().tel_eff_len_ms.load(std::memory_order_relaxed));
-    else std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  ->  %s", mod_dst_name(insp_dst));
+    else if (insp_dst == 8) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  ENV B Curve: %+.2f", dsp.env_b().tel_eff_curve.load(std::memory_order_relaxed));
+    else if (insp_dst == 9) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  LFO Rate: %.2f Hz", dsp.eff_lfo_hz());
+    else if (insp_dst == 10) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  LFO Morph: %+.2f", dsp.eff_lfo_morph());
+    else if (insp_dst == 11) std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  Chaos Slew: %.0f ms", dsp.eff_chaos_slew_ms());
+    else if (insp_dst >= 12 && insp_dst <= 15 && ch.wasm_fx && (insp_dst - 12) < ch.wasm_fx->num_params()) {
+        const int wp = insp_dst - 12;
+        std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  %s: %.0f%% (base %.0f%%)",
+                      ch.wasm_fx->param_label(wp).c_str(),
+                      ch.wasm_fx->eff_parameter(wp) * 100.0f,
+                      ch.wasm_fx->get_parameter(static_cast<uint32_t>(wp)) * 100.0f);
+    } else if (insp_dst >= 16 && insp_dst <= 19 && ch.synth) {
+        const int sp = insp_dst - 16;
+        std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  %s: %.0f%% (base %.0f%%)",
+                      ch.synth->synth_mod_param_label(sp).c_str(),
+                      ch.synth->eff_param(sp) * 100.0f,
+                      ch.synth->synth_mod_param_base(sp) * 100.0f);
+    } else std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  ->  %s", insp_lbl.c_str());
     draw_cad_overlapping_mod_scope("##CombinedResScope", dsp, insp_dst, sel_src, res_hud, 84.0f);
 
     ImGui::Spacing();
@@ -1089,8 +1584,8 @@ inline void render_modulation_tab(GrooveApp& app) {
         const int dst_crv = static_cast<int>(is_a ? ModDst::EnvACurve  : ModDst::EnvBCurve);
 
         ImGui::TextDisabled("Presets:");
-        const char* pnames[5] = {"Pluck", "2-Peak", "Steps", "Build-Up", "Wobble"};
-        for (int p = 0; p < 5; ++p) {
+        const char* pnames[6] = {"Pluck", "2-Peak", "Steps", "Build-Up", "Wobble", "Ramp"};
+        for (int p = 0; p < 6; ++p) {
             ImGui::SameLine(0.0f, 4.0f);
             if (ImGui::SmallButton(pnames[p])) mseg.load_preset(p);
         }
@@ -1107,9 +1602,11 @@ inline void render_modulation_tab(GrooveApp& app) {
         if (ImGui::Checkbox("Bipolar", &bip)) mseg.bipolar.store(bip, std::memory_order_relaxed);
 
         if (sync) {
-            int div = mseg.sync_div_idx.load(std::memory_order_relaxed);
+            int div = std::clamp(mseg.sync_div_idx.load(std::memory_order_relaxed), 0, kNumSyncDivs - 1);
             ImGui::SetNextItemWidth(center_w * 0.40f);
-            if (ImGui::Combo("Length", &div, kSyncDivLabels, kNumSyncDivs)) mseg.sync_div_idx.store(div, std::memory_order_relaxed);
+            if (ImGui::Combo("Length", &div, kSyncDivLabels, kNumSyncDivs)) {
+                mseg.sync_div_idx.store(div, std::memory_order_relaxed);
+            }
             const float bn = static_cast<float>(div) / static_cast<float>(kNumSyncDivs - 1);
             const float en = std::clamp(std::log(std::max(10.0f, mseg.tel_eff_len_ms.load(std::memory_order_relaxed)) / 10.0f) / std::log(1600.0f), 0.0f, 1.0f);
             attach_cross_mod_overlay(app, dsp, dst_len, bn, en, "##cm_mseg_len");
@@ -1149,8 +1646,8 @@ inline void render_modulation_tab(GrooveApp& app) {
             ImGui::SetNextItemWidth(center_w * 0.40f);
             chg |= ImGui::Combo("Div", &div, kSyncDivLabels, kNumSyncDivs);
             attach_cross_mod_overlay(app, dsp, static_cast<int>(ModDst::LfoRate),
-                                     static_cast<float>(div) / 8.0f,
-                                     std::clamp(std::log(std::max(0.05f, dsp.eff_lfo_hz()) / 0.05f) / std::log(600.0f), 0.0f, 1.0f),
+                                     static_cast<float>(div) / static_cast<float>(kNumSyncDivs - 1),
+                                     std::clamp(std::log(std::max(0.05f, dsp.eff_lfo_hz()) / 0.05f) / std::log(500.0f), 0.0f, 1.0f),
                                      "##cm_lfo_rate");
         } else {
             ImGui::SetNextItemWidth(center_w * 0.40f);
@@ -1199,7 +1696,7 @@ inline void render_modulation_tab(GrooveApp& app) {
         ImGui::SetNextItemWidth(100.0f);
         if (ImGui::SliderFloat("Lock", &lk_pct, 0.0f, 100.0f, "%.0f%%")) { lk = lk_pct * 0.01f; chg = true; }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(105.0f); chg |= ImGui::SliderFloat("Slew", &sl, 0.0f, 400.0f, "%.0f ms", ImGuiSliderFlags_Logarithmic);
+        ImGui::SetNextItemWidth(105.0f); chg |= ImGui::SliderFloat("Slew", &sl, 0.0f, 400.0f, "%.0f ms");
         attach_cross_mod_overlay(app, dsp, static_cast<int>(ModDst::ChaosSlew),
                                  sl / 400.0f, std::clamp(dsp.eff_chaos_slew_ms() / 400.0f, 0.0f, 1.0f), "##cm_chaos_slew");
         ImGui::SameLine(); chg |= ImGui::Checkbox("Bip", &bip);
@@ -1230,9 +1727,19 @@ inline void render_modulation_tab(GrooveApp& app) {
     // ========================================================================
     ImGui::BeginChild("##ColMappedParams", ImVec2(0.0f, 0.0f), true);
 
+    auto dst_display_name = [&](int d) -> std::string {
+        if (d >= 12 && d <= 15 && ch.wasm_fx && (d - 12) < ch.wasm_fx->num_params()) {
+            return "WASM: " + ch.wasm_fx->param_label(d - 12);
+        }
+        if (d >= 16 && d <= 19 && ch.synth) {
+            return "Synth: " + ch.synth->synth_mod_param_label(d - 16);
+        }
+        return mod_dst_name(d);
+    };
+
     ImGui::Text("MAPPED (%s)", mod_src_short(sel_src));
     ImGui::SameLine();
-    if (ImGui::SmallButton("+ Map")) ImGui::OpenPopup("##AddMapPopup");
+    if (ImGui::Button("+ Map", ImVec2(0.0f, sh))) ImGui::OpenPopup("##AddMapPopup");
     if (ImGui::BeginPopup("##AddMapPopup")) {
         ImGui::TextDisabled("FX Targets:");
         for (int d = 0; d < 5; ++d) {
@@ -1242,8 +1749,26 @@ inline void render_modulation_tab(GrooveApp& app) {
             }
         }
         ImGui::Separator();
+        ImGui::TextDisabled("Synth Engine:");
+        for (int d = 16; d < 20; ++d) {
+            const std::string lbl = dst_display_name(d);
+            if (ImGui::MenuItem(lbl.c_str())) {
+                dsp.bind_quick_route(sel_src, d, 0.45f);
+                app.inspected_mod_dst = d;
+            }
+        }
+        ImGui::Separator();
+        ImGui::TextDisabled("WASM FX Plugin Slot:");
+        for (int d = 12; d < 16; ++d) {
+            const std::string lbl = dst_display_name(d);
+            if (ImGui::MenuItem(lbl.c_str())) {
+                dsp.bind_quick_route(sel_src, d, 0.45f);
+                app.inspected_mod_dst = d;
+            }
+        }
+        ImGui::Separator();
         ImGui::TextDisabled("Cross-Mod (Env / LFO / Chaos):");
-        for (int d = 5; d < kNumModDests; ++d) {
+        for (int d = 5; d < 12; ++d) {
             if (ImGui::MenuItem(mod_dst_name(d))) {
                 dsp.bind_quick_route(sel_src, d, 0.55f);
                 app.inspected_mod_dst = d;
@@ -1253,7 +1778,7 @@ inline void render_modulation_tab(GrooveApp& app) {
     }
     ImGui::Separator();
 
-    ImGui::BeginChild("##MappedListScroll", ImVec2(0.0f, -66.0f), false);
+    ImGui::BeginChild("##MappedListScroll", ImVec2(0.0f, -86.0f), false);
     int mapped_count = 0;
     for (size_t i = 0; i < kMaxModRoutes; ++i) {
         auto& rt = dsp.route(i);
@@ -1268,17 +1793,18 @@ inline void render_modulation_tab(GrooveApp& app) {
 
         ImGui::PushID(static_cast<int>(i));
         if (is_insp) ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.12f, 0.38f, 0.85f, 0.95f));
-        ImGui::BeginChild("##MapCard", ImVec2(0.0f, 54.0f), true);
-        if (ImGui::Selectable(mod_dst_name(d), is_insp, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x - 62.0f, 18.0f))) {
+        ImGui::BeginChild("##MapCard", ImVec2(0.0f, app.sc(64.0f)), true);
+        const std::string d_lbl = dst_display_name(d);
+        if (ImGui::Selectable(d_lbl.c_str(), is_insp, ImGuiSelectableFlags_None, ImVec2(ImGui::GetContentRegionAvail().x - app.sc(76.0f), sh))) {
             app.inspected_mod_dst = d;
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton(op == 0 ? "ADD" : "MUL*")) {
+        if (ImGui::Button(op == 0 ? "ADD" : "MUL*", ImVec2(0.0f, sh))) {
             rt.op.store(op == 0 ? 1 : 0, std::memory_order_relaxed);
             app.inspected_mod_dst = d;
         }
-        ImGui::SameLine(0.0f, 3.0f);
-        if (ImGui::SmallButton("X")) rt.active.store(false, std::memory_order_relaxed);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("X", ImVec2(app.sc(24.0f), sh))) rt.active.store(false, std::memory_order_relaxed);
 
         float dep_pct = dep * 100.0f;
         ImGui::SetNextItemWidth(-1.0f);
@@ -1311,11 +1837,34 @@ inline void render_modulation_tab(GrooveApp& app) {
         ++inc_count;
         const int src = rt.source.load(std::memory_order_relaxed);
         char inc_lbl[72];
-        std::snprintf(inc_lbl, sizeof(inc_lbl), "<- %s (%+.0f%%)", mod_src_short(src), rt.depth.load(std::memory_order_relaxed) * 100.0f);
+        std::snprintf(inc_lbl, sizeof(inc_lbl), "<- %s (%+.0f%%)##im%zu", mod_src_short(src), rt.depth.load(std::memory_order_relaxed) * 100.0f, i);
         if (ImGui::SmallButton(inc_lbl)) {
             app.selected_mod_src = src;
             app.inspected_mod_dst = d;
         }
+    }
+    // Mirror Pattern Automation curves driving this Modulator's own parameters!
+    const int auto_checks[2] = {
+        (sel_src == static_cast<int>(ModSrc::EnvA)) ? 10 :
+        (sel_src == static_cast<int>(ModSrc::EnvB)) ? 12 :
+        (sel_src == static_cast<int>(ModSrc::ClockLfo)) ? 14 :
+        (sel_src == static_cast<int>(ModSrc::Turing)) ? 16 : -1,
+        (sel_src == static_cast<int>(ModSrc::EnvA)) ? 11 :
+        (sel_src == static_cast<int>(ModSrc::EnvB)) ? 13 :
+        (sel_src == static_cast<int>(ModSrc::ClockLfo)) ? 15 : -1
+    };
+    for (int ap : auto_checks) {
+        if (ap < 0 || !dsp.has_auto_in_pattern(app.active_pattern, ap)) continue;
+        ++inc_count;
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.36f, 0.09f, 0.88f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        char albl[64];
+        std::snprintf(albl, sizeof(albl), "<- P%d AUTO (%s)##ia%d", app.active_pattern + 1, auto_param_name(ap), ap);
+        if (ImGui::SmallButton(albl)) {
+            app.selected_auto_param = ap;
+            app.mod_tab_submode = 1;
+        }
+        ImGui::PopStyleColor(2);
     }
     if (inc_count == 0) ImGui::TextDisabled("(none)");
 

@@ -11,6 +11,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Compiler warnings and optimizations
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter -O3)
+elseif (MSVC)
+    add_compile_options(/utf-8 /bigobj /O2)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
 
 option(AUDIO_CORE_ENABLE_ASAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
@@ -51,7 +54,11 @@ set(WASM3_SOURCES
 add_library(wasm3_core STATIC ${WASM3_SOURCES})
 target_include_directories(wasm3_core PUBLIC third_party/wasm3/source)
 target_compile_definitions(wasm3_core PUBLIC d_m3HasGasMetering=1)
-target_compile_options(wasm3_core PRIVATE -w) # Suppress warnings in vendored C library
+if (MSVC)
+    target_compile_options(wasm3_core PRIVATE /w) # Suppress warnings in vendored C library
+else()
+    target_compile_options(wasm3_core PRIVATE -w) # Suppress warnings in vendored C library
+endif()
 
 # PipeWire Integration (prefer system pkg-config on Ubuntu/Debian/ARM64, fallback to vendored third_party/pipewire)
 find_package(PkgConfig QUIET)
@@ -158,6 +165,8 @@ target_link_libraries(audio_core PUBLIC
 )
 if (NOT WIN32)
     target_link_libraries(audio_core PUBLIC m)
+else()
+    target_link_libraries(audio_core PUBLIC winmm ole32 uuid)
 endif()
 if (UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(audio_core PUBLIC atomic)
@@ -305,12 +314,34 @@ if (UNIX AND NOT APPLE AND NOT ANDROID)
         examples/alsa_hardware_stress_bench.cpp
     )
     target_link_libraries(alsa_hardware_stress_bench PRIVATE audio_core)
+endif()
 
-    # ============================================================================
-    # Dear ImGui & Desktop UI Workstation (aethel_desk)
-    # ============================================================================
+# ============================================================================
+# Dear ImGui & Desktop UI Workstations (Cross-Platform: Linux, macOS, Windows)
+# ============================================================================
+option(AUDIO_CORE_BUILD_GUI "Build Dear ImGui desktop UI apps (aethel_groove / aethel_desk)" ON)
+option(AUDIO_CORE_FETCH_GLFW "Fetch GLFW 3.4 automatically when not found on system (used for Windows releases)" OFF)
+
+if (AUDIO_CORE_BUILD_GUI AND NOT ANDROID)
     find_package(OpenGL QUIET)
     find_package(glfw3 QUIET)
+
+    if (NOT glfw3_FOUND AND AUDIO_CORE_FETCH_GLFW)
+        include(FetchContent)
+        set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+        set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            glfw
+            GIT_REPOSITORY https://github.com/glfw/glfw.git
+            GIT_TAG 3.4
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(glfw)
+        set(glfw3_FOUND TRUE)
+    endif()
 
     if (OpenGL_FOUND AND glfw3_FOUND)
         set(IMGUI_SOURCES
@@ -331,22 +362,7 @@ if (UNIX AND NOT APPLE AND NOT ANDROID)
             OpenGL::GL
         )
 
-        # Desktop Workstation Executable
-        add_executable(aethel_desk
-            examples/aethel_desk.cpp
-        )
-        target_include_directories(aethel_desk PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
-            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends
-        )
-        target_link_libraries(aethel_desk PRIVATE
-            audio_core
-            imgui_core
-            glfw
-            OpenGL::GL
-        )
-
-        # Focused Dual-Perspective Groovebox (FL Channel Rack <-> Renoise Tracker)
+        # Focused Dual-Perspective Groovebox (FL Channel Rack <-> Renoise Tracker) — Cross-Platform!
         add_executable(aethel_groove
             examples/aethel_groove/main.cpp
         )
@@ -361,8 +377,34 @@ if (UNIX AND NOT APPLE AND NOT ANDROID)
             glfw
             OpenGL::GL
         )
+        if (WIN32)
+            set_target_properties(aethel_groove PROPERTIES
+                OUTPUT_NAME "AethelGroove"
+                WIN32_EXECUTABLE TRUE
+            )
+            if (MSVC)
+                target_link_options(aethel_groove PRIVATE "/ENTRY:mainCRTStartup")
+            endif()
+        endif()
+
+        # Full Linux Desk Workstation Executable
+        if (UNIX AND NOT APPLE)
+            add_executable(aethel_desk
+                examples/aethel_desk.cpp
+            )
+            target_include_directories(aethel_desk PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
+                ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends
+            )
+            target_link_libraries(aethel_desk PRIVATE
+                audio_core
+                imgui_core
+                glfw
+                OpenGL::GL
+            )
+        endif()
     else()
-        message(STATUS "OpenGL or GLFW3 not found: skipping desktop GUI target (aethel_desk); headless/WebMixer targets enabled.")
+        message(STATUS "OpenGL or GLFW3 not found: skipping desktop GUI targets (aethel_groove / aethel_desk); headless/WebMixer targets enabled.")
     endif()
 endif()
 

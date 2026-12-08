@@ -1,0 +1,166 @@
+name: Windows Release Build (Aethel Groove + Plugins)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (e.g. v0.2.0)"
+        required: false
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64-release:
+    name: Windows x64 Release (AethelGroove.exe + VST3/CLAP/LV2)
+    runs-on: windows-latest
+    shell: pwsh
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure Aethel Groove (Windows x64, Static MSVC /MT, GLFW 3.4)
+        run: |
+          cmake -S . -B build-win-app `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DAUDIO_CORE_BUILD_GUI=ON `
+            -DAUDIO_CORE_FETCH_GLFW=ON `
+            -DAUDIO_CORE_BUILD_CLAP_PLUGIN=OFF `
+            -DBUILD_STANDALONE_PLUGINS=OFF
+
+      - name: Build AethelGroove.exe and Windows Core Tests
+        run: |
+          cmake --build build-win-app --config Release --target aethel_groove golden_master_tool test_dsp_core rt_safety_tests --parallel
+
+      - name: Run Windows DSP & Golden Master Verification
+        run: |
+          .\build-win-app\Release\golden_master_tool.exe --verify
+          .\build-win-app\Release\test_dsp_core.exe
+
+      - name: Fetch CLAP, clap-wrapper, and VST3 SDK for DAW Plugins
+        run: |
+          git clone --depth 1 --branch 1.2.10 https://github.com/free-audio/clap.git third_party/clap
+          git clone --depth 1 https://github.com/free-audio/clap-wrapper.git third_party/clap-wrapper
+          git clone --depth 1 --branch v3.8.0_build_66 --recursive --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git third_party/vst3sdk
+
+      - name: Configure & Build Aethel Liquid ODE (CLAP + VST3 + LV2)
+        run: |
+          cmake -S . -B build-win-plugins `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DAUDIO_CORE_BUILD_GUI=OFF `
+            -DAUDIO_CORE_BUILD_CLAP_PLUGIN=ON `
+            -DBUILD_STANDALONE_PLUGINS=ON
+          cmake --build build-win-plugins --config Release --target aethel_liquid_ode_all aethel_liquid_ode_lv2 --parallel
+
+      - name: Stage Portable Windows Bundle
+        run: |
+          $stage = "dist\Aethel-Groove-Windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage, "$stage\fonts", "$stage\plugins\wasm", "$stage\plugins\wasm_synths", "$stage\DAW-Plugins" | Out-Null
+
+          Copy-Item "build-win-app\Release\AethelGroove.exe" "$stage\AethelGroove.exe"
+          Copy-Item "third_party\imgui\misc\fonts\Roboto-Medium.ttf" "$stage\fonts\"
+          Copy-Item "third_party\imgui\misc\fonts\Cousine-Regular.ttf" "$stage\fonts\"
+          Copy-Item "plugins\wasm\*.wasm" "$stage\plugins\wasm\"
+          Copy-Item "plugins\wasm_synths\*.wasm" "$stage\plugins\wasm_synths\"
+
+          # Copy DAW plugins (VST3, CLAP, LV2)
+          $vst3 = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -Directory -Filter "Aethel Liquid ODE.vst3" | Select-Object -First 1
+          if ($vst3) {
+            Copy-Item -Recurse $vst3.FullName "$stage\DAW-Plugins\Aethel Liquid ODE.vst3"
+          }
+          $clap = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -File -Filter "Aethel Liquid ODE.clap" | Select-Object -First 1
+          if ($clap) {
+            Copy-Item $clap.FullName "$stage\DAW-Plugins\Aethel Liquid ODE.clap"
+          }
+          $lv2 = Get-ChildItem -Path "build-win-plugins\plugins\assets" -Recurse -Directory -Filter "aethel_liquid_ode.lv2" | Select-Object -First 1
+          if ($lv2) {
+            Copy-Item -Recurse $lv2.FullName "$stage\DAW-Plugins\aethel_liquid_ode.lv2"
+          }
+
+          @"
+          ========================================================
+           AETHEL GROOVE // Windows 64-Bit Portable Edition
+          ========================================================
+
+          SCHNELLSTART (DEUTSCH):
+          1. Ganze ZIP-Datei erst komplett entpacken (Rechtsklick -> "Alle extrahieren...").
+          2. Doppelklick auf "AethelGroove.exe".
+             (Falls Windows SmartScreen warnt: "Weitere Informationen" -> "Trotzdem ausführen".)
+          3. Bedienung:
+             - LEERTASTE: Play / Stop
+             - Tastatur (Y/Z..M und Q..U): Direkt live Synth/Samples spielen!
+             - Eigene .wav-Samples einfach per Drag & Drop ins Fenster ziehen.
+             - Rechts im Inspector: Liquid ODE Filter, Buchla 292 Vactrol LPG, PurestDrive & WASM-Effekte.
+             - WAV-Exports landen automatisch in deinem Windows-Ordner: Musik\AethelExports
+
+          OPTIONAL — DAW-PLUGINS (ordner "DAW-Plugins"):
+          - "Aethel Liquid ODE.vst3" -> nach C:\Program Files\Common Files\VST3\ kopieren
+            (funktioniert in FL Studio, Ableton Live, Reaper, Cubase, Bitwig, Ardour)
+          - "Aethel Liquid ODE.clap" -> nach C:\Program Files\Common Files\CLAP\ kopieren
+
+          QUICK START (ENGLISH):
+          1. Extract the full ZIP archive first.
+          2. Double-click "AethelGroove.exe" (uses native Windows WASAPI audio, zero install required).
+          3. Press SPACE to play/stop, drag & drop .wav files onto tracks, or jam with your keyboard!
+          "@ | Set-Content -Encoding UTF8 "$stage\LIESMICH.txt"
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length
+
+      - name: Smoke-Test Portable Windows EXE (--verify-wasm)
+        run: |
+          $p = Start-Process -FilePath ".\dist\Aethel-Groove-Windows-x64\AethelGroove.exe" `
+            -ArgumentList "--verify-wasm" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) {
+            throw "AethelGroove.exe --verify-wasm failed with exit code $($p.ExitCode)"
+          }
+          Write-Host "AethelGroove.exe --verify-wasm passed (exit code 0)!"
+
+      - name: Create Portable Release ZIP
+        run: |
+          Compress-Archive -Path "dist\Aethel-Groove-Windows-x64" -DestinationPath "dist\Aethel-Groove-Windows-x64.zip" -Force
+          Get-Item "dist\Aethel-Groove-Windows-x64.zip" | Format-List Name, Length
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aethel-Groove-Windows-x64
+          path: dist/Aethel-Groove-Windows-x64.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "${{ inputs.tag_name }}" }
+          if (-not $tag) { $tag = "v0.2.0" }
+
+          $notes = @"
+          ## Aethel Groove + Aethel Liquid ODE — Windows 64-Bit Portable Release
+
+          Kein Installer nötig — einfach **`Aethel-Groove-Windows-x64.zip`** herunterladen, komplett entpacken und **`AethelGroove.exe`** doppelklicken!
+
+          ### Enthalten:
+          - **`AethelGroove.exe`** — Stand-alone Groovebox (FL Channel Rack + Renoise Tracker + Synth/Sample Editor + Mod Lab + Liquid ODE / Buchla 292 Vactrol LPG) mit nativem **Windows WASAPI** Audio (statisch gelinkt, keine extra DLLs nötig)
+          - **Alle 7 eingebauten Sovereign WASM3 Plugins & Synths** (`dub_delay`, `plate_reverb`, `stereo_chorus`, `wavefolder`, `acid_303`, `fm_dx_bell`, `karplus_pluck`)
+          - **DAW-Plugins (`DAW-Plugins/`)**: `Aethel Liquid ODE.vst3`, `Aethel Liquid ODE.clap` und `aethel_liquid_ode.lv2` (mit gefixter, in allen Modi hörbarer Vactrol-Trap-Memory-Steuerung)
+          - **`LIESMICH.txt`** mit Schnellstart-Anleitung
+          "@
+
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "dist\Aethel-Groove-Windows-x64.zip" --clobber
+          } else {
+            gh release create $tag "dist\Aethel-Groove-Windows-x64.zip" `
+              --title "Aethel Groove $tag (Windows x64 Portable)" `
+              --notes $notes
+          }

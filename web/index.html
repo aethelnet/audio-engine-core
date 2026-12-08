@@ -11,10 +11,6 @@
   <meta property="og:title" content="AUDIO CORE // C++20 Real-Time DSP WebAssembly Studio" />
   <meta property="og:description" content="Real-time C++20 audio DSP compiled to WebAssembly. PolyBLEP oscillator, Liquid ODE multimode filter, Buchla 292 LPG, and Airwindows emulations with zero heap allocations." />
   <link rel="canonical" href="https://audio.aethelburg.network/" />
-  
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -1183,5 +1179,18 @@
     }
     requestAnimationFrame(drawScope);
   </script>
+  <div id="audio-legal-widget" style="position:fixed;bottom:8px;right:12px;z-index:9990;font-family:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;font-size:10px;">
+    <button onclick="document.getElementById('audio-legal-modal').style.display='flex'" style="background:#ffffff;color:#111827;border:1px solid #111827;padding:3px 8px;cursor:pointer;font-family:inherit;font-size:10px;">IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG)</button>
+  </div>
+  <div id="audio-legal-modal" onclick="if(event.target===this)this.style.display='none'" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;align-items:center;justify-content:center;padding:16px;font-family:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;font-size:12px;line-height:1.55;color:#111827;">
+    <div style="background:#ffffff;border:2px solid #111827;box-shadow:6px 6px 0 #111827;max-width:580px;width:100%;padding:20px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #111827;padding-bottom:10px;margin-bottom:12px;">
+        <strong>IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG / DSGVO)</strong>
+        <button onclick="document.getElementById('audio-legal-modal').style.display='none'" style="background:#ffffff;color:#111827;border:1px solid #111827;padding:2px 8px;cursor:pointer;font-family:inherit;">[X]</button>
+      </div>
+      <p style="margin:0 0 12px 0;"><strong>1. Angaben gemäß § 5 DDG:</strong><br/>Niklas Herlyn — Audio Engine Core / Auratic Systems<br/>Taunusblick 10, 61191 Rosbach v. d. Höhe, Deutschland<br/>E-Mail: nika.hrlyn@gmail.com<br/>Verantwortlich i.S.d. § 18 Abs. 2 MStV: Niklas Herlyn (Anschrift wie oben)</p>
+      <p style="margin:0;"><strong>2. Datenschutzerklärung (DSGVO):</strong><br/>Die C++20/WebAssembly-Audiosynthese läuft vollständig lokal in Ihrem Browser ohne Cookies, Google Fonts oder Tracking. Das statische Hosting erfolgt über GitHub Pages (GitHub, Inc.); für das Layout wird das Tailwind-Skript (cdn.tailwindcss.com) geladen. Dabei fallen technisch notwendige Verbindungsdaten gemäß Art. 6 Abs. 1 lit. f DSGVO an.</p>
+    </div>
+  </div>
 </body>
 </html>

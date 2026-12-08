@@ -26,6 +26,7 @@
 #include <chrono>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <sstream>
 #include <optional>
 #include <algorithm>
@@ -37,6 +38,8 @@ struct PipeWireBackend::Impl {
     std::string node_name;
     uint32_t sample_rate{48000};
     std::atomic<bool> running{false};
+    std::atomic<bool> render_paused{false};
+    std::atomic<bool> in_process_cb{false};
     std::atomic<network::AoipReceiver*> aoip_receiver{nullptr};
 
     struct pw_thread_loop* loop{nullptr};
@@ -86,9 +89,18 @@ struct PipeWireBackend::Impl {
         std::string alias;
     };
 
+    struct PwLinkInfo {
+        uint32_t id{0};
+        uint32_t out_node{0};
+        uint32_t out_port{0};
+        uint32_t in_node{0};
+        uint32_t in_port{0};
+    };
+
     mutable std::mutex registry_mutex;
     std::unordered_map<uint32_t, PwNodeInfo> nodes;
     std::unordered_map<uint32_t, PwPortInfo> ports;
+    std::unordered_map<uint32_t, PwLinkInfo> links;
 
     // Active native link proxies
     std::unordered_map<uint32_t, std::vector<struct pw_proxy*>> track_links;
@@ -138,6 +150,22 @@ struct PipeWireBackend::Impl {
         float* dst_r = self->port_out_r
             ? static_cast<float*>(pw_filter_get_dsp_buffer(self->port_out_r, n_samples))
             : nullptr;
+
+        if (self->render_paused.load(std::memory_order_acquire)) {
+            if (dst_l) std::memset(dst_l, 0, n_samples * sizeof(float));
+            if (dst_r) std::memset(dst_r, 0, n_samples * sizeof(float));
+            return;
+        }
+        self->in_process_cb.store(true, std::memory_order_release);
+        struct CbGuard {
+            std::atomic<bool>& flag;
+            ~CbGuard() { flag.store(false, std::memory_order_release); }
+        } cb_guard{self->in_process_cb};
+        if (self->render_paused.load(std::memory_order_acquire)) {
+            if (dst_l) std::memset(dst_l, 0, n_samples * sizeof(float));
+            if (dst_r) std::memset(dst_r, 0, n_samples * sizeof(float));
+            return;
+        }
 
         // Fetch external virtual-input DSP buffers once for the full PipeWire quantum
         std::array<const float*, MixerGraph::kMaxTracks> in_ptrs_l{};
@@ -305,6 +333,18 @@ struct PipeWireBackend::Impl {
             }
 
             self->ports[id] = std::move(port);
+        } else if (std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
+            PwLinkInfo link{};
+            link.id = id;
+            const char* on = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE);
+            const char* op = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_PORT);
+            const char* in = spa_dict_lookup(props, PW_KEY_LINK_INPUT_NODE);
+            const char* ip = spa_dict_lookup(props, PW_KEY_LINK_INPUT_PORT);
+            if (on) link.out_node = static_cast<uint32_t>(std::strtoul(on, nullptr, 10));
+            if (op) link.out_port = static_cast<uint32_t>(std::strtoul(op, nullptr, 10));
+            if (in) link.in_node = static_cast<uint32_t>(std::strtoul(in, nullptr, 10));
+            if (ip) link.in_port = static_cast<uint32_t>(std::strtoul(ip, nullptr, 10));
+            self->links[id] = link;
         }
     }
 
@@ -315,6 +355,7 @@ struct PipeWireBackend::Impl {
         std::lock_guard<std::mutex> lock(self->registry_mutex);
         self->nodes.erase(id);
         self->ports.erase(id);
+        self->links.erase(id);
     }
 
     static void on_state_changed(void* userdata, enum pw_filter_state /*old_state*/,
@@ -354,12 +395,15 @@ struct PipeWireBackend::Impl {
                                          uint32_t in_node, uint32_t in_port) {
         if (!core) return nullptr;
 
+        // NOTE: Do NOT set PW_KEY_OBJECT_LINGER="true" — lingering links survive
+        // pw_proxy_destroy() and cause dual-output audio (e.g. Bluetooth + Analog)
+        // whenever the user switches the Master output sink!
         struct pw_properties* props = pw_properties_new(
             PW_KEY_LINK_OUTPUT_NODE, std::to_string(out_node).c_str(),
             PW_KEY_LINK_OUTPUT_PORT, std::to_string(out_port).c_str(),
             PW_KEY_LINK_INPUT_NODE, std::to_string(in_node).c_str(),
             PW_KEY_LINK_INPUT_PORT, std::to_string(in_port).c_str(),
-            PW_KEY_OBJECT_LINGER, "true",
+            PW_KEY_OBJECT_LINGER, "false",
             nullptr);
         if (!props) return nullptr;
 
@@ -382,13 +426,43 @@ struct PipeWireBackend::Impl {
             return false;
         }
 
+        // Snapshot ANY existing graph links coming out of our Master Out L/R ports
+        // (including any external/WirePlumber links) BEFORE acquiring pw_thread_loop_lock
+        // to preserve strict lock ordering (never hold registry_mutex across loop lock).
+        std::vector<uint32_t> external_master_link_ids;
+        {
+            std::lock_guard<std::mutex> lock(registry_mutex);
+            for (const auto& [lid, linfo] : links) {
+                if (linfo.out_node == our_node_id &&
+                    (linfo.out_port == our_master_out_l_id || linfo.out_port == our_master_out_r_id)) {
+                    external_master_link_ids.push_back(lid);
+                }
+            }
+            active_master_sink_node.clear();
+            active_master_sink_display.clear();
+        }
+
         if (loop) pw_thread_loop_lock(loop);
+        std::unordered_set<uint32_t> destroyed_own_ids;
         for (auto* proxy : master_links) {
-            if (proxy) pw_proxy_destroy(proxy);
+            if (proxy) {
+                const uint32_t bound_id = pw_proxy_get_bound_id(proxy);
+                if (bound_id != SPA_ID_INVALID) destroyed_own_ids.insert(bound_id);
+                pw_proxy_destroy(proxy);
+            }
         }
         master_links.clear();
-        active_master_sink_node.clear();
-        active_master_sink_display.clear();
+
+        // Explicitly destroy any remaining outgoing Master links in PipeWire
+        // (e.g., created externally by WirePlumber or a patchbay) so audio ONLY
+        // plays through the newly selected sink.
+        if (registry) {
+            for (uint32_t lid : external_master_link_ids) {
+                if (destroyed_own_ids.find(lid) == destroyed_own_ids.end()) {
+                    pw_registry_destroy(registry, lid);
+                }
+            }
+        }
         if (loop) pw_thread_loop_unlock(loop);
 
         if (sink_name_or_id.empty()) return true;
@@ -458,8 +532,11 @@ struct PipeWireBackend::Impl {
             if (link_r) master_links.push_back(link_r);
         }
 
-        active_master_sink_node = sink_name_or_id;
-        active_master_sink_display = display_name;
+        {
+            std::lock_guard<std::mutex> lock(registry_mutex);
+            active_master_sink_node = sink_name_or_id;
+            active_master_sink_display = display_name;
+        }
         return !master_links.empty();
     }
 
@@ -468,8 +545,13 @@ struct PipeWireBackend::Impl {
             return;
         }
 
-        if (!active_master_sink_node.empty()) {
-            connect_sink_internal(active_master_sink_node);
+        std::string existing_sink;
+        {
+            std::lock_guard<std::mutex> lock(registry_mutex);
+            existing_sink = active_master_sink_node;
+        }
+        if (!existing_sink.empty()) {
+            connect_sink_internal(existing_sink);
             return;
         }
 
@@ -561,7 +643,11 @@ bool PipeWireBackend::init(const std::string& node_name, uint32_t sample_rate) {
         PW_KEY_APP_NAME, node_name.c_str(),
         PW_KEY_NODE_NAME, "aethel_mixer_graph",
         PW_KEY_NODE_DESCRIPTION, "Aethel Engine Multitrack Virtual Sinks & Console Desk",
-        PW_KEY_NODE_AUTOCONNECT, "true",
+        // Manage master output links explicitly via auto_connect_master_output() and
+        // connect_master_to_sink() so WirePlumber does not create duplicate links to
+        // the system default sink (e.g. Bluetooth) alongside a user-selected sink.
+        PW_KEY_NODE_AUTOCONNECT, "false",
+        "node.dont-reconnect", "true",
         nullptr);
 
     static const struct pw_filter_events events = {
@@ -652,10 +738,14 @@ bool PipeWireBackend::start() {
 
     // Native Master Sink Auto-Connection & Live Discovery in background thread
     m_impl->discovery_thread = std::thread([this]() {
-        // Wait briefly for initial PipeWire registry globals to populate
-        for (int i = 0; i < 20; ++i) {
+        // Wait for PipeWire registry globals & our Master Out ports to populate (min 200ms, max 1s)
+        for (int i = 0; i < 50; ++i) {
             if (!m_impl->running.load(std::memory_order_relaxed)) return;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (i >= 10 && m_impl->our_node_id != 0 &&
+                m_impl->our_master_out_l_id != 0 && m_impl->our_master_out_r_id != 0) {
+                break;
+            }
         }
         if (!m_impl->running.load(std::memory_order_relaxed)) return;
 
@@ -726,6 +816,16 @@ bool PipeWireBackend::is_running() const noexcept {
 
 uint32_t PipeWireBackend::sample_rate() const noexcept {
     return m_impl ? m_impl->sample_rate : 48000;
+}
+
+void PipeWireBackend::set_render_paused(bool paused) noexcept {
+    if (!m_impl) return;
+    m_impl->render_paused.store(paused, std::memory_order_release);
+    if (paused) {
+        while (m_impl->in_process_cb.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -993,11 +1093,15 @@ bool PipeWireBackend::disconnect_master_output() {
 }
 
 std::string PipeWireBackend::active_master_sink_node_name() const {
-    return m_impl ? m_impl->active_master_sink_node : "";
+    if (!m_impl) return "";
+    std::lock_guard<std::mutex> lock(m_impl->registry_mutex);
+    return m_impl->active_master_sink_node;
 }
 
 std::string PipeWireBackend::active_master_sink_display_name() const {
-    return m_impl ? m_impl->active_master_sink_display : "";
+    if (!m_impl) return "";
+    std::lock_guard<std::mutex> lock(m_impl->registry_mutex);
+    return m_impl->active_master_sink_display;
 }
 
 void PipeWireBackend::set_aoip_receiver(network::AoipReceiver* receiver) noexcept {

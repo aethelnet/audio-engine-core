@@ -12,6 +12,7 @@
 #include "audio_core/sampling/audio_clip.hpp"
 #include "audio_core/sampling/wav_reader.hpp"
 #include "audio_core/sequencer/step_sequencer.hpp"
+#include "audio_core/wasm_host.hpp"
 
 #include <algorithm>
 #include <array>
@@ -52,11 +53,21 @@ enum class ModDst : int {
     EnvBCurve   = 8, // Modulate ENV B Curve tension
     LfoRate     = 9, // FM on Clock LFO
     LfoMorph    = 10,// Tilt/PWM on Clock LFO
-    ChaosSlew   = 11 // Slew modulation on Turing Chaos
+    ChaosSlew   = 11,// Slew modulation on Turing Chaos
+    // Sovereign WASM FX Plugin Slot Targets (12..15)
+    WasmP0      = 12,
+    WasmP1      = 13,
+    WasmP2      = 14,
+    WasmP3      = 15,
+    // Synth Engine Source Targets (16..19: Native Shape/FM/Osc2Mix/Noise OR WASM Synth P1..P4)
+    SynthP0     = 16,
+    SynthP1     = 17,
+    SynthP2     = 18,
+    SynthP3     = 19
 };
 
 inline constexpr int kNumModSources = 6;
-inline constexpr int kNumModDests = 12;
+inline constexpr int kNumModDests = 20;
 inline constexpr int kMaxModRoutes = 16;
 inline constexpr int kMaxMsegPoints = 12;
 
@@ -98,18 +109,101 @@ inline const char* mod_dst_name(int d) noexcept {
         case 9: return "CLOCK LFO Rate";
         case 10: return "CLOCK LFO Morph";
         case 11: return "TURING Slew";
+        case 12: return "WASM FX Param 1";
+        case 13: return "WASM FX Param 2";
+        case 14: return "WASM FX Param 3";
+        case 15: return "WASM FX Param 4";
+        case 16: return "Synth Param 1";
+        case 17: return "Synth Param 2";
+        case 18: return "Synth Param 3";
+        case 19: return "Synth Param 4";
         default: return "None";
     }
 }
 
-inline bool mod_dst_is_meta(int d) noexcept { return d >= 5; }
+inline constexpr int kNumAutoPatterns = 32;
+enum class AutoParam : int {
+    OdeCutoff   = 0,
+    OdeDrive    = 1,
+    DarkMemory  = 2,
+    PurestDrive = 3,
+    WasmP0      = 4,
+    WasmP1      = 5,
+    WasmP2      = 6,
+    WasmP3      = 7,
+    TrackVol    = 8,
+    TrackPan    = 9,
+    EnvALength  = 10,
+    EnvACurve   = 11,
+    EnvBLength  = 12,
+    EnvBCurve   = 13,
+    LfoRate     = 14,
+    LfoMorph    = 15,
+    ChaosSlew   = 16,
+    SynthP0     = 17,
+    SynthP1     = 18,
+    SynthP2     = 19,
+    SynthP3     = 20
+};
+inline constexpr int kNumAutoParams = 21;
 
-inline constexpr int kNumSyncDivs = 9;
+inline const char* auto_param_name(int p) noexcept {
+    switch (p) {
+        case 0:  return "ODE Cutoff";
+        case 1:  return "ODE Drive / Q";
+        case 2:  return "Dark Memory";
+        case 3:  return "PurestDrive";
+        case 4:  return "WASM Param 1";
+        case 5:  return "WASM Param 2";
+        case 6:  return "WASM Param 3";
+        case 7:  return "WASM Param 4";
+        case 8:  return "Track Volume";
+        case 9:  return "Track Pan";
+        case 10: return "ENV A Length";
+        case 11: return "ENV A Curve";
+        case 12: return "ENV B Length";
+        case 13: return "ENV B Curve";
+        case 14: return "CLOCK LFO Rate";
+        case 15: return "CLOCK LFO Morph";
+        case 16: return "TURING Slew";
+        case 17: return "Synth Param 1";
+        case 18: return "Synth Param 2";
+        case 19: return "Synth Param 3";
+        case 20: return "Synth Param 4";
+        default: return "Param";
+    }
+}
+
+inline bool auto_param_is_bipolar(int ap) noexcept {
+    return ap == 9 || ap == 11 || ap == 13 || ap == 15;
+}
+
+inline int auto_param_to_mod_dst(int ap) noexcept {
+    if (ap >= 0 && ap <= 3) return ap;
+    if (ap >= 4 && ap <= 7) return 12 + (ap - 4);
+    if (ap >= 10 && ap <= 16) return 5 + (ap - 10);
+    if (ap >= 17 && ap <= 20) return 16 + (ap - 17);
+    return -1;
+}
+
+inline int mod_dst_to_auto_param(int dst) noexcept {
+    if (dst >= 0 && dst <= 3) return dst;
+    if (dst >= 5 && dst <= 11) return 10 + (dst - 5);
+    if (dst >= 12 && dst <= 15) return 4 + (dst - 12);
+    if (dst >= 16 && dst <= 19) return 17 + (dst - 16);
+    return -1;
+}
+
+inline bool mod_dst_is_meta(int d) noexcept { return d >= 5 && d <= 11; }
+inline bool mod_dst_is_wasm(int d) noexcept { return d >= 12 && d <= 15; }
+inline bool mod_dst_is_synth(int d) noexcept { return d >= 16 && d <= 19; }
+
+inline constexpr int kNumSyncDivs = 10;
 inline constexpr float kSyncDivBeats[kNumSyncDivs] = {
-    0.25f, 0.3333333f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f, 8.0f, 16.0f
+    0.25f, 0.3333333f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f, 8.0f, 16.0f, 32.0f
 };
 inline constexpr const char* kSyncDivLabels[kNumSyncDivs] = {
-    "1/16", "1/8T", "1/8", "1/4", "3/8", "1/2", "1 Bar", "2 Bars", "4 Bars"
+    "1/16", "1/8T", "1/8", "1/4", "3/8", "1/2", "1 Bar", "2 Bars", "4 Bars", "8 Bars"
 };
 
 struct AtomicModRoute {
@@ -220,6 +314,83 @@ struct MsegData {
         }
     }
 
+    void copy_from(const MsegData& src) noexcept {
+        const int n = std::clamp(src.num_pts.load(std::memory_order_acquire), 2, kMaxMsegPoints);
+        for (int i = 0; i < n; ++i) {
+            px[i].store(src.px[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            py[i].store(src.py[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            in_dx[i].store(src.in_dx[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            in_dy[i].store(src.in_dy[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            out_dx[i].store(src.out_dx[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            out_dy[i].store(src.out_dy[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            node_type[i].store(src.node_type[i].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+        curve.store(src.curve.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        num_pts.store(n, std::memory_order_release);
+    }
+
+    void load_flat(float y) noexcept {
+        const float cy = std::clamp(y, 0.0f, 1.0f);
+        curve.store(0.0f, std::memory_order_relaxed);
+        set_nodes({
+            {0.00f, cy, 0.0f, 0.0f, 0.0f, 0.0f, BezierNodeType::Corner},
+            {1.00f, cy, 0.0f, 0.0f, 0.0f, 0.0f, BezierNodeType::Corner}
+        });
+    }
+
+    void load_auto_preset(int preset_id, float cur_y = 0.5f) noexcept {
+        curve.store(0.0f, std::memory_order_relaxed);
+        switch (preset_id) {
+            case 0: // Flat at current knob value
+                load_flat(cur_y);
+                break;
+            case 1: // Smooth Ramp Up (0.08 -> 0.95)
+                set_nodes({
+                    {0.00f, 0.08f,  0.00f,  0.00f,  0.28f,  0.00f, BezierNodeType::Corner},
+                    {0.55f, 0.45f, -0.18f, -0.16f,  0.18f,  0.16f, BezierNodeType::Symmetric},
+                    {1.00f, 0.95f, -0.22f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
+                break;
+            case 2: // Smooth Ramp Down (0.95 -> 0.08)
+                set_nodes({
+                    {0.00f, 0.95f,  0.00f,  0.00f,  0.24f,  0.00f, BezierNodeType::Corner},
+                    {0.48f, 0.48f, -0.18f,  0.18f,  0.18f, -0.18f, BezierNodeType::Symmetric},
+                    {1.00f, 0.08f, -0.24f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
+                break;
+            case 3: // Symmetrical Arch (swell & return)
+                set_nodes({
+                    {0.00f, 0.15f,  0.00f,  0.00f,  0.18f,  0.00f, BezierNodeType::Corner},
+                    {0.50f, 0.94f, -0.18f,  0.00f,  0.18f,  0.00f, BezierNodeType::Symmetric},
+                    {1.00f, 0.15f, -0.18f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
+                break;
+            case 4: // 4-Beat Stepped Escalation
+                set_nodes({
+                    {0.00f, 0.22f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.24f, 0.22f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.26f, 0.48f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.49f, 0.48f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.51f, 0.72f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.74f, 0.72f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {0.76f, 0.96f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner},
+                    {1.00f, 0.96f,  0.00f, 0.00f,  0.00f, 0.00f, BezierNodeType::Corner}
+                });
+                break;
+            case 5: // Bar-End Dub Throw / Drop (quiet -> spike on beat 4!)
+                set_nodes({
+                    {0.00f, 0.12f,  0.00f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner},
+                    {0.70f, 0.14f, -0.10f,  0.00f,  0.05f,  0.00f, BezierNodeType::Corner},
+                    {0.78f, 0.95f, -0.04f,  0.00f,  0.08f,  0.00f, BezierNodeType::Smooth},
+                    {1.00f, 0.18f, -0.10f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
+                break;
+            default:
+                load_flat(cur_y);
+                break;
+        }
+    }
+
     void load_preset(int preset_id) noexcept {
         curve.store(0.0f, std::memory_order_relaxed);
         switch (preset_id) {
@@ -268,6 +439,13 @@ struct MsegData {
                     {0.58f, 0.84f, -0.07f,  0.00f,  0.07f,  0.00f, BezierNodeType::Symmetric},
                     {0.78f, 0.16f, -0.07f,  0.00f,  0.07f,  0.00f, BezierNodeType::Symmetric},
                     {1.00f, 0.00f, -0.10f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
+                });
+                break;
+            case 5: // Clean Track Automation Sweep (0 -> 1 linear ramp with smooth knee)
+                set_nodes({
+                    {0.00f, 0.05f,  0.00f,  0.00f,  0.22f,  0.05f, BezierNodeType::Corner},
+                    {0.50f, 0.50f, -0.18f, -0.18f,  0.18f,  0.18f, BezierNodeType::Symmetric},
+                    {1.00f, 0.98f, -0.22f,  0.00f,  0.00f,  0.00f, BezierNodeType::Corner}
                 });
                 break;
             default: // Classic AD
@@ -366,15 +544,22 @@ struct MsegData {
         return apply_curve(y_bez, eff_curve);
     }
 
-    float step_rt(float block_sec, double bpm, bool triggered, float meta_len, float meta_curve) noexcept {
+    float step_rt(float block_sec, double bpm, bool triggered, float meta_len, float meta_curve,
+                  float auto_len_ms = -1.0f, float auto_curve_override = 2.0f) noexcept {
         const bool is_loop = loop.load(std::memory_order_relaxed);
         const bool is_sync = sync.load(std::memory_order_relaxed);
-        const float base_ms = is_sync
-            ? static_cast<float>((60000.0 / std::max(20.0, bpm)) * static_cast<double>(kSyncDivBeats[std::clamp(sync_div_idx.load(std::memory_order_relaxed), 0, kNumSyncDivs - 1)]))
-            : length_ms.load(std::memory_order_relaxed);
+        const int div_idx = std::clamp(sync_div_idx.load(std::memory_order_relaxed), 0, kNumSyncDivs - 1);
+        const float base_ms = (auto_len_ms > 0.0f)
+            ? auto_len_ms
+            : (is_sync
+                ? static_cast<float>((60000.0 / std::max(20.0, bpm)) * static_cast<double>(kSyncDivBeats[div_idx]))
+                : length_ms.load(std::memory_order_relaxed));
 
-        const float eff_ms = std::clamp(base_ms * std::pow(6.0f, meta_len), 8.0f, 16000.0f);
-        const float eff_crv = std::clamp(curve.load(std::memory_order_relaxed) + meta_curve, -1.0f, 1.0f);
+        const float base_crv = (auto_curve_override <= 1.5f)
+            ? auto_curve_override
+            : curve.load(std::memory_order_relaxed);
+        const float eff_ms = std::clamp(base_ms * std::pow(6.0f, meta_len), 8.0f, 32000.0f);
+        const float eff_crv = std::clamp(base_crv + meta_curve, -1.0f, 1.0f);
         tel_eff_len_ms.store(eff_ms, std::memory_order_relaxed);
         tel_eff_curve.store(eff_crv, std::memory_order_relaxed);
 
@@ -627,6 +812,29 @@ struct MsegData {
 };
 
 // ============================================================================
+// AutoLane: Independent Renoise-Style Per-Pattern Cubic Bezier Automation Lane
+// Runs completely in parallel with Note Envelopes (ENV A / ENV B) and LFOs!
+// ============================================================================
+struct AutoLane {
+    std::atomic<bool> enabled{false};
+    MsegData mseg;
+
+    AutoLane() noexcept {
+        mseg.load_flat(0.5f);
+    }
+
+    void copy_from(const AutoLane& other) noexcept {
+        mseg.copy_from(other.mseg);
+        enabled.store(other.enabled.load(std::memory_order_relaxed), std::memory_order_release);
+    }
+
+    void clear(float flat_y = 0.5f) noexcept {
+        enabled.store(false, std::memory_order_release);
+        mseg.load_flat(flat_y);
+    }
+};
+
+// ============================================================================
 // LiquidOdeLpgInsert: Real-Time Channel FX + Cross-Wired Multi-Point Mod Engine
 // ============================================================================
 class LiquidOdeLpgInsert : public audio_core::IProcessor {
@@ -654,7 +862,7 @@ public:
         m_vactrol.set_sample_rate(m_sample_rate);
         m_vactrol.reset();
         m_vactrol.set_mode(audio_core::dsp::VactrolMode::BuchlaLPG);
-        m_vactrol.set_makeup_gain_db(3.0f);
+        m_vactrol.set_makeup_gain_db(6.5f);
 
         m_purest_drive.init(m_sample_rate);
         m_purest_drive.set_parameter(0, m_purest_drive_amt.load(std::memory_order_relaxed));
@@ -663,10 +871,15 @@ public:
         m_smooth_drive = m_drive.load(std::memory_order_relaxed);
         m_smooth_pdrv = m_purest_drive_amt.load(std::memory_order_relaxed);
         m_smooth_out_gain = 1.0f;
+        m_lpg_strike_env = 0.0f;
+        m_lpg_strike_decay = std::exp(-1.0f / (0.0085f * sr)); // Crisp 8.5 ms West-Coast Buchla strike impulse!
         m_lpg_sc_env_l = 0.0f;
         m_lpg_sc_env_r = 0.0f;
-        m_lpg_sc_att_coeff = 1.0f - std::exp(-1.0f / (0.002f * sr));
-        m_lpg_sc_rel_coeff = 1.0f - std::exp(-1.0f / (0.024f * sr));
+        m_lpg_sc_slow_l = 0.0f;
+        m_lpg_sc_slow_r = 0.0f;
+        m_lpg_sc_att_coeff = 1.0f - std::exp(-1.0f / (0.0015f * sr));
+        m_lpg_sc_rel_coeff = 1.0f - std::exp(-1.0f / (0.018f * sr));
+        m_lpg_sc_slow_coeff = 1.0f - std::exp(-1.0f / (0.090f * sr));
 
         m_env_a.load_preset(0); // Acid Pluck
         m_env_b.load_preset(3); // Rising Build-Up
@@ -689,8 +902,11 @@ public:
         m_chaos_phase = 0.0;
         m_smooth_pdrv = m_purest_drive_amt.load(std::memory_order_relaxed);
         m_smooth_out_gain = 1.0f;
+        m_lpg_strike_env = 0.0f;
         m_lpg_sc_env_l = 0.0f;
         m_lpg_sc_env_r = 0.0f;
+        m_lpg_sc_slow_l = 0.0f;
+        m_lpg_sc_slow_r = 0.0f;
     }
 
     // Core FX Parameters
@@ -714,6 +930,81 @@ public:
     const MsegData& env_a() const noexcept { return m_env_a; }
     MsegData& env_b() noexcept { return m_env_b; }
     const MsegData& env_b() const noexcept { return m_env_b; }
+
+    // Renoise-Style Independent Per-Pattern Parameter Automation (P1..P8 x 10 Params)
+    AutoLane& auto_lane(int pat_idx, int auto_param) noexcept {
+        const int p = std::clamp(pat_idx, 0, kNumAutoPatterns - 1);
+        const int a = std::clamp(auto_param, 0, kNumAutoParams - 1);
+        return m_auto_lanes[p][a];
+    }
+    const AutoLane& auto_lane(int pat_idx, int auto_param) const noexcept {
+        const int p = std::clamp(pat_idx, 0, kNumAutoPatterns - 1);
+        const int a = std::clamp(auto_param, 0, kNumAutoParams - 1);
+        return m_auto_lanes[p][a];
+    }
+    [[nodiscard]] bool has_auto_in_pattern(int pat_idx, int auto_param) const noexcept {
+        const int p = std::clamp(pat_idx, 0, kNumAutoPatterns - 1);
+        const int a = std::clamp(auto_param, 0, kNumAutoParams - 1);
+        return m_auto_lanes[p][a].enabled.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] int count_auto_in_pattern(int pat_idx) const noexcept {
+        const int p = std::clamp(pat_idx, 0, kNumAutoPatterns - 1);
+        int cnt = 0;
+        for (int a = 0; a < kNumAutoParams; ++a) {
+            if (m_auto_lanes[p][a].enabled.load(std::memory_order_relaxed)) ++cnt;
+        }
+        return cnt;
+    }
+    void clone_auto_pattern(int src_pat, int dst_pat) noexcept {
+        const int sp = std::clamp(src_pat, 0, kNumAutoPatterns - 1);
+        const int dp = std::clamp(dst_pat, 0, kNumAutoPatterns - 1);
+        if (sp == dp) return;
+        for (int a = 0; a < kNumAutoParams; ++a) {
+            m_auto_lanes[dp][a].copy_from(m_auto_lanes[sp][a]);
+        }
+    }
+    void clear_auto_pattern(int pat_idx) noexcept {
+        const int p = std::clamp(pat_idx, 0, kNumAutoPatterns - 1);
+        for (int a = 0; a < kNumAutoParams; ++a) {
+            m_auto_lanes[p][a].clear(a == static_cast<int>(AutoParam::TrackVol) ? 1.0f : 0.5f);
+        }
+    }
+    void clear_all_automation() noexcept {
+        for (int p = 0; p < kNumAutoPatterns; ++p) clear_auto_pattern(p);
+    }
+    void shift_auto_patterns_after_delete(int del_pat, int old_count) noexcept {
+        const int dp = std::clamp(del_pat, 0, kNumAutoPatterns - 1);
+        const int lim = std::clamp(old_count, 1, kNumAutoPatterns);
+        for (int p = dp; p < lim - 1; ++p) {
+            clone_auto_pattern(p + 1, p);
+        }
+        if (lim - 1 >= dp) clear_auto_pattern(lim - 1);
+    }
+
+    [[nodiscard]] float auto_playhead_phase() const noexcept { return m_tel_auto_phase.load(std::memory_order_relaxed); }
+    [[nodiscard]] int auto_active_pattern() const noexcept { return m_tel_auto_pat.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool is_auto_param_live(int ap) const noexcept {
+        return (ap >= 0 && ap < kNumAutoParams) ? m_tel_auto_live[ap].load(std::memory_order_relaxed) : false;
+    }
+    [[nodiscard]] float live_auto_param_val(int ap) const noexcept {
+        return (ap >= 0 && ap < kNumAutoParams) ? m_tel_auto_val[ap].load(std::memory_order_relaxed) : 0.5f;
+    }
+    [[nodiscard]] bool is_auto_wasm_active(int wp) const noexcept {
+        return (wp >= 0 && wp < 4) ? m_tel_auto_live[4 + wp].load(std::memory_order_relaxed) : false;
+    }
+    [[nodiscard]] float auto_wasm_val(int wp) const noexcept {
+        return (wp >= 0 && wp < 4) ? m_tel_auto_val[4 + wp].load(std::memory_order_relaxed) : 0.0f;
+    }
+    [[nodiscard]] bool is_auto_synth_active(int sp) const noexcept {
+        return (sp >= 0 && sp < 4) ? m_tel_auto_live[17 + sp].load(std::memory_order_relaxed) : false;
+    }
+    [[nodiscard]] float auto_synth_val(int sp) const noexcept {
+        return (sp >= 0 && sp < 4) ? m_tel_auto_val[17 + sp].load(std::memory_order_relaxed) : 0.0f;
+    }
+    [[nodiscard]] bool is_auto_vol_active() const noexcept { return m_tel_auto_live[8].load(std::memory_order_relaxed); }
+    [[nodiscard]] float auto_vol_val() const noexcept { return m_tel_auto_val[8].load(std::memory_order_relaxed); }
+    [[nodiscard]] bool is_auto_pan_active() const noexcept { return m_tel_auto_live[9].load(std::memory_order_relaxed); }
+    [[nodiscard]] float auto_pan_val() const noexcept { return m_tel_auto_val[9].load(std::memory_order_relaxed); }
 
     // Clock LFO
     void set_lfo1(int wave, float rate_hz, bool sync, int sync_div_idx, float morph, bool bipolar, bool key_reset) noexcept {
@@ -857,6 +1148,12 @@ public:
     [[nodiscard]] float mod_src_telemetry(int src) const noexcept {
         return (src >= 0 && src < kNumModSources) ? m_tel_src[src].load(std::memory_order_relaxed) : 0.0f;
     }
+    [[nodiscard]] float wasm_mod_offset(int param_idx) const noexcept {
+        return (param_idx >= 0 && param_idx < 4) ? m_tel_wasm_mod[param_idx].load(std::memory_order_relaxed) : 0.0f;
+    }
+    [[nodiscard]] float synth_mod_offset(int param_idx) const noexcept {
+        return (param_idx >= 0 && param_idx < 4) ? m_tel_synth_mod[param_idx].load(std::memory_order_relaxed) : 0.0f;
+    }
 
     void set_parameter(uint32_t index, float value) noexcept override {
         switch (index) {
@@ -898,6 +1195,17 @@ public:
 
         const float sr = static_cast<float>(m_sample_rate);
         const double bpm = m_clock ? m_clock->bpm() : 120.0;
+        const double spb = m_clock ? std::max(1.0, m_clock->samples_per_beat())
+                                   : (static_cast<double>(m_sample_rate) * 60.0 / std::max(20.0, bpm));
+        const bool clk_playing = m_clock ? m_clock->is_playing() : false;
+        const uint64_t end_pos = m_clock ? m_clock->sample_position() : 0;
+        const uint64_t blk_start_samples = (end_pos >= frames) ? (end_pos - frames) : 0;
+        const uint32_t cur_pat = m_seq
+            ? std::min<uint32_t>(m_seq->current_pattern_index(), static_cast<uint32_t>(kNumAutoPatterns - 1))
+            : 0u;
+        const uint32_t pat_steps = m_seq ? std::max<uint32_t>(1u, m_seq->pattern(cur_pat).num_steps) : 16u;
+        const double pat_beats = static_cast<double>(pat_steps) / 4.0;
+        m_tel_auto_pat.store(static_cast<int>(cur_pat), std::memory_order_relaxed);
 
         float amp_val = 0.0f;
         bool block_triggered = false;
@@ -960,7 +1268,55 @@ public:
                 amp_val, m_env_a.rt_out, m_env_b.rt_out, m_last_lfo_val, m_last_chaos_out, m_last_vactrol_cond
             };
 
-            // Pass 1: Cross-Modulation / Meta-Modulation
+            // Pass 0: Evaluate Independent Per-Pattern Parameter Automation (sample-locked to Pattern P1..P8!)
+            // Runs BEFORE modulators so Automation can drive FX, WASM, Track Vol/Pan AND Modulator Meta-Params!
+            double pat_phase_d = 0.0;
+            if (clk_playing && pat_beats > 0.0) {
+                const double sub_beats = static_cast<double>(blk_start_samples + offset) / spb;
+                pat_phase_d = std::fmod(sub_beats, pat_beats) / pat_beats;
+                if (pat_phase_d < 0.0) pat_phase_d += 1.0;
+            }
+            const float pat_phase = static_cast<float>(std::clamp(pat_phase_d, 0.0, 1.0));
+            m_tel_auto_phase.store(pat_phase, std::memory_order_relaxed);
+
+            float sub_base_fc = base_fc;
+            float sub_base_drv = base_drv;
+            float sub_base_mem = base_mem;
+            float sub_base_pdrv = base_pdrv;
+            float auto_ea_len_ms = -1.0f, auto_ea_crv = 2.0f;
+            float auto_eb_len_ms = -1.0f, auto_eb_crv = 2.0f;
+            double auto_lfo_hz = -1.0;
+            float auto_lfo_mrph = 2.0f;
+            float auto_chaos_slew_ms = -1.0f;
+
+            for (int ap = 0; ap < kNumAutoParams; ++ap) {
+                auto& lane = m_auto_lanes[cur_pat][ap];
+                if (lane.enabled.load(std::memory_order_acquire)) {
+                    const float av = lane.mseg.eval_bezier_raw(pat_phase);
+                    lane.mseg.tel_phase.store(pat_phase, std::memory_order_relaxed);
+                    lane.mseg.tel_out.store(av, std::memory_order_relaxed);
+                    m_tel_auto_live[ap].store(true, std::memory_order_relaxed);
+                    m_tel_auto_val[ap].store(av, std::memory_order_relaxed);
+                    switch (ap) {
+                        case 0:  sub_base_fc = 40.0f * std::pow(16000.0f / 40.0f, av); break;
+                        case 1:  sub_base_drv = av; break;
+                        case 2:  sub_base_mem = av; break;
+                        case 3:  sub_base_pdrv = av; break;
+                        case 10: auto_ea_len_ms = 15.0f * std::pow(5000.0f / 15.0f, av); break;
+                        case 11: auto_ea_crv = av * 2.0f - 1.0f; break;
+                        case 12: auto_eb_len_ms = 15.0f * std::pow(5000.0f / 15.0f, av); break;
+                        case 13: auto_eb_crv = av * 2.0f - 1.0f; break;
+                        case 14: auto_lfo_hz = 0.05 * std::pow(25.0 / 0.05, static_cast<double>(av)); break;
+                        case 15: auto_lfo_mrph = av * 2.0f - 1.0f; break;
+                        case 16: auto_chaos_slew_ms = av * 400.0f; break;
+                        default: break;
+                    }
+                } else {
+                    m_tel_auto_live[ap].store(false, std::memory_order_relaxed);
+                }
+            }
+
+            // Pass 1: Cross-Modulation / Meta-Modulation (stacks seamlessly ON TOP of Pattern Automation!)
             const float meta_ea_len = eval_dest(static_cast<int>(ModDst::EnvALength), prev_src);
             const float meta_ea_crv = eval_dest(static_cast<int>(ModDst::EnvACurve), prev_src);
             const float meta_eb_len = eval_dest(static_cast<int>(ModDst::EnvBLength), prev_src);
@@ -969,22 +1325,26 @@ public:
             const float meta_l_mrph = eval_dest(static_cast<int>(ModDst::LfoMorph), prev_src);
             const float meta_c_slew = eval_dest(static_cast<int>(ModDst::ChaosSlew), prev_src);
 
-            // Step ENV A & ENV B (Cubic Bezier MSEG at 1500 Hz control rate)
-            const float out_ea = m_env_a.step_rt(sub_sec, bpm, sub_triggered, meta_ea_len, meta_ea_crv);
-            const float out_eb = m_env_b.step_rt(sub_sec, bpm, sub_triggered, meta_eb_len, meta_eb_crv);
+            // Step ENV A & ENV B (Pure Note-Triggered / Cycling Cubic Bezier Envelopes at 1500 Hz)
+            const float out_ea = m_env_a.step_rt(sub_sec, bpm, sub_triggered, meta_ea_len, meta_ea_crv, auto_ea_len_ms, auto_ea_crv);
+            const float out_eb = m_env_b.step_rt(sub_sec, bpm, sub_triggered, meta_eb_len, meta_eb_crv, auto_eb_len_ms, auto_eb_crv);
 
             // Step Clock LFO
             const bool l_sync = m_lfo_sync.load(std::memory_order_relaxed);
             const int l_div = m_lfo_div_idx.load(std::memory_order_relaxed);
-            const double base_hz = l_sync
-                ? ((bpm / 60.0) / static_cast<double>(kSyncDivBeats[l_div]))
-                : static_cast<double>(m_lfo_rate_hz.load(std::memory_order_relaxed));
+            const double base_hz = (auto_lfo_hz > 0.0)
+                ? auto_lfo_hz
+                : (l_sync
+                    ? ((bpm / 60.0) / static_cast<double>(kSyncDivBeats[l_div]))
+                    : static_cast<double>(m_lfo_rate_hz.load(std::memory_order_relaxed)));
             const double eff_lfo_hz = std::clamp(base_hz * std::pow(4.0, static_cast<double>(meta_l_rate)), 0.02, 40.0);
             m_tel_eff_lfo_hz.store(static_cast<float>(eff_lfo_hz), std::memory_order_relaxed);
             m_lfo_phase += eff_lfo_hz * static_cast<double>(sub_sec);
             m_lfo_phase -= std::floor(m_lfo_phase);
 
-            const float eff_morph = std::clamp(m_lfo_morph.load(std::memory_order_relaxed) + meta_l_mrph, -1.0f, 1.0f);
+            const float base_lfo_mrph = (auto_lfo_mrph <= 1.5f)
+                ? auto_lfo_mrph : m_lfo_morph.load(std::memory_order_relaxed);
+            const float eff_morph = std::clamp(base_lfo_mrph + meta_l_mrph, -1.0f, 1.0f);
             m_tel_eff_lfo_morph.store(eff_morph, std::memory_order_relaxed);
             m_tel_lfo_phase.store(static_cast<float>(m_lfo_phase), std::memory_order_relaxed);
 
@@ -1010,7 +1370,9 @@ public:
                 }
                 m_chaos_target = m_turing_reg[m_turing_idx].load(std::memory_order_relaxed);
             }
-            const float eff_slew_ms = std::clamp(m_chaos_slew_ms.load(std::memory_order_relaxed) * std::pow(4.0f, meta_c_slew), 0.0f, 800.0f);
+            const float base_slew_ms = (auto_chaos_slew_ms >= 0.0f)
+                ? auto_chaos_slew_ms : m_chaos_slew_ms.load(std::memory_order_relaxed);
+            const float eff_slew_ms = std::clamp(base_slew_ms * std::pow(4.0f, meta_c_slew), 0.0f, 800.0f);
             m_tel_eff_chaos_slew.store(eff_slew_ms, std::memory_order_relaxed);
             if (eff_slew_ms <= 0.5f) {
                 m_chaos_slewed = m_chaos_target;
@@ -1035,11 +1397,27 @@ public:
             const float mod_mem  = eval_dest(2, cur_src);
             const float mod_pdrv = eval_dest(3, cur_src);
             const float mod_gain = eval_dest(4, cur_src);
+            const float mod_wp0  = eval_dest(12, cur_src);
+            const float mod_wp1  = eval_dest(13, cur_src);
+            const float mod_wp2  = eval_dest(14, cur_src);
+            const float mod_wp3  = eval_dest(15, cur_src);
+            const float mod_sp0  = eval_dest(16, cur_src);
+            const float mod_sp1  = eval_dest(17, cur_src);
+            const float mod_sp2  = eval_dest(18, cur_src);
+            const float mod_sp3  = eval_dest(19, cur_src);
+            m_tel_wasm_mod[0].store(mod_wp0, std::memory_order_relaxed);
+            m_tel_wasm_mod[1].store(mod_wp1, std::memory_order_relaxed);
+            m_tel_wasm_mod[2].store(mod_wp2, std::memory_order_relaxed);
+            m_tel_wasm_mod[3].store(mod_wp3, std::memory_order_relaxed);
+            m_tel_synth_mod[0].store(mod_sp0, std::memory_order_relaxed);
+            m_tel_synth_mod[1].store(mod_sp1, std::memory_order_relaxed);
+            m_tel_synth_mod[2].store(mod_sp2, std::memory_order_relaxed);
+            m_tel_synth_mod[3].store(mod_sp3, std::memory_order_relaxed);
 
-            const float target_fc = std::clamp(base_fc * std::pow(2.0f, mod_cut * 4.0f), 40.0f, sr * 0.44f);
-            const float target_drv = std::clamp(base_drv + mod_drv, 0.0f, 1.0f);
-            const float target_mem = std::clamp(base_mem + mod_mem, 0.0f, 1.0f);
-            const float target_pdrv = std::clamp(base_pdrv + mod_pdrv, 0.0f, 1.0f);
+            const float target_fc = std::clamp(sub_base_fc * std::pow(2.0f, mod_cut * 4.0f), 40.0f, sr * 0.44f);
+            const float target_drv = std::clamp(sub_base_drv + mod_drv, 0.0f, 1.0f);
+            const float target_mem = std::clamp(sub_base_mem + mod_mem, 0.0f, 1.0f);
+            const float target_pdrv = std::clamp(sub_base_pdrv + mod_pdrv, 0.0f, 1.0f);
             const float target_gain = std::clamp(1.0f + mod_gain, 0.0f, 2.0f);
 
             m_tel_eff_cutoff.store(target_fc, std::memory_order_relaxed);
@@ -1082,22 +1460,36 @@ public:
                 m_smooth_drive += sub_alpha * (target_drv - m_smooth_drive);
                 const float fc_norm = std::clamp(std::log(m_smooth_cutoff / 40.0f) / std::log(18000.0f / 40.0f), 0.0f, 1.0f);
                 m_vactrol.set_mode(audio_core::dsp::VactrolMode::BuchlaLPG);
-                m_vactrol.set_peak_reduction(std::clamp(0.30f + 0.70f * fc_norm, 0.1f, 1.0f));
-                m_vactrol.set_lpg_resonance(std::clamp(m_smooth_drive * 0.75f, 0.0f, 0.9f));
+                // Calibrate Peak Reduction at 0.50 -> drive*1.6 = sc * 4.32, so sc in [0.03 .. 0.25]
+                // drives CdS conductance smoothly through [0.10 .. 0.96] WITHOUT clipping flat at 20 kHz!
+                m_vactrol.set_peak_reduction(0.50f);
+                m_vactrol.set_lpg_resonance(std::clamp(0.18f + m_smooth_drive * 0.75f, 0.0f, 0.93f));
                 m_vactrol.set_memory_depth(target_mem);
 
-                // Smooth peak-held optical LED sidechain envelope: bridges waveform zero-crossings
-                // so the CdS cell rings organically without 2x-audio-rate rectification crackle!
+                // Authentic West-Coast Buchla 292 Strike ("Ping") LED Excitation:
+                // Every note hit pings the Vactrol LED with a crisp 8.5 ms impulse scaled by Cutoff/Strike
+                // + velocity, plus a subtle transient-flux follower so drum loops ping it organically too!
+                const float strike_peak_lum = 0.14f + 0.88f * (fc_norm * fc_norm * 0.65f + fc_norm * 0.35f);
+                if (sub_triggered) {
+                    const float vel = m_seq ? std::clamp(m_seq->last_velocity(), 0.25f, 1.0f) : 0.9f;
+                    m_lpg_strike_env = std::max(m_lpg_strike_env, (strike_peak_lum * vel) / 4.32f);
+                }
+
                 for (uint32_t i = 0; i < sub_n; ++i) {
                     const float al = std::abs(sub_l[i]);
                     const float ar = std::abs(sub_r[i]);
                     m_lpg_sc_env_l += ((al > m_lpg_sc_env_l) ? m_lpg_sc_att_coeff : m_lpg_sc_rel_coeff) * (al - m_lpg_sc_env_l);
                     m_lpg_sc_env_r += ((ar > m_lpg_sc_env_r) ? m_lpg_sc_att_coeff : m_lpg_sc_rel_coeff) * (ar - m_lpg_sc_env_r);
-                    sc_l[i] = m_lpg_sc_env_l * 1.45f;
-                    sc_r[i] = m_lpg_sc_env_r * 1.45f;
+                    m_lpg_sc_slow_l += m_lpg_sc_slow_coeff * (al - m_lpg_sc_slow_l);
+                    m_lpg_sc_slow_r += m_lpg_sc_slow_coeff * (ar - m_lpg_sc_slow_r);
+                    const float trans_l = std::max(0.0f, m_lpg_sc_env_l - m_lpg_sc_slow_l * 0.85f) * (strike_peak_lum / 4.32f) * 1.4f;
+                    const float trans_r = std::max(0.0f, m_lpg_sc_env_r - m_lpg_sc_slow_r * 0.85f) * (strike_peak_lum / 4.32f) * 1.4f;
+                    sc_l[i] = std::min(0.28f, std::max(m_lpg_strike_env, trans_l));
+                    sc_r[i] = std::min(0.28f, std::max(m_lpg_strike_env, trans_r));
+                    m_lpg_strike_env *= m_lpg_strike_decay;
                 }
                 m_vactrol.process_stereo(sub_l, sub_r, sub_n, sc_l.data(), sc_r.data());
-                m_last_vactrol_cond = m_vactrol.conductance_l();
+                m_last_vactrol_cond = std::clamp(m_vactrol.conductance_l(), 0.0f, 1.0f);
                 m_tel_conductance.store(m_last_vactrol_cond, std::memory_order_relaxed);
                 m_tel_trap.store(m_vactrol.trap_charge_l(), std::memory_order_relaxed);
             } else {
@@ -1144,6 +1536,14 @@ public:
             last_all_dst_mods[9] = meta_l_rate;
             last_all_dst_mods[10] = meta_l_mrph;
             last_all_dst_mods[11] = meta_c_slew;
+            last_all_dst_mods[12] = mod_wp0;
+            last_all_dst_mods[13] = mod_wp1;
+            last_all_dst_mods[14] = mod_wp2;
+            last_all_dst_mods[15] = mod_wp3;
+            last_all_dst_mods[16] = mod_sp0;
+            last_all_dst_mods[17] = mod_sp1;
+            last_all_dst_mods[18] = mod_sp2;
+            last_all_dst_mods[19] = mod_sp3;
 
             offset += sub_n;
         }
@@ -1172,10 +1572,15 @@ private:
     float m_smooth_drive{0.25f};
     float m_smooth_pdrv{0.15f};
     float m_smooth_out_gain{1.0f};
+    float m_lpg_strike_env{0.0f};
+    float m_lpg_strike_decay{0.997f};
     float m_lpg_sc_env_l{0.0f};
     float m_lpg_sc_env_r{0.0f};
+    float m_lpg_sc_slow_l{0.0f};
+    float m_lpg_sc_slow_r{0.0f};
     float m_lpg_sc_att_coeff{0.01f};
     float m_lpg_sc_rel_coeff{0.001f};
+    float m_lpg_sc_slow_coeff{0.0002f};
 
     std::atomic<int> m_mode{1};
     std::atomic<float> m_cutoff_hz{2400.0f};
@@ -1185,6 +1590,11 @@ private:
 
     MsegData m_env_a;
     MsegData m_env_b;
+    std::array<std::array<AutoLane, kNumAutoParams>, kNumAutoPatterns> m_auto_lanes{};
+    std::atomic<float> m_tel_auto_phase{0.0f};
+    std::atomic<int> m_tel_auto_pat{0};
+    std::array<std::atomic<bool>, kNumAutoParams> m_tel_auto_live{};
+    std::array<std::atomic<float>, kNumAutoParams> m_tel_auto_val{};
     uint64_t m_seen_trig_counter{0};
 
     // Clock LFO
@@ -1235,11 +1645,204 @@ private:
     std::atomic<float> m_tel_eff_chaos_slew{35.0f};
     std::atomic<int> m_tel_turing_step{0};
     std::array<std::atomic<float>, kNumModSources> m_tel_src{};
+    std::array<std::atomic<float>, 4> m_tel_wasm_mod{};
+    std::array<std::atomic<float>, 4> m_tel_synth_mod{};
 
     audio_core::dsp::LiquidMultimodeFilter m_filter_l;
     audio_core::dsp::LiquidMultimodeFilter m_filter_r;
     audio_core::dsp::LiquidVactrol m_vactrol;
     audio_core::dsp::PurestDrive m_purest_drive;
+};
+
+// ============================================================================
+// WasmFxBridge: Lock-Free, Single-Writer RT Sovereign WASM3 FX Insert Adapter
+// - UI writes base params to atomics (never touches IM3Runtime on UI thread!)
+// - Audio thread combines base + channel Modulator offsets (ENV A/B/LFO/Chaos/Vactrol)
+//   and runs sandboxed .wasm DSP with Gas Limit Watchdog & NaN/Inf protection!
+// ============================================================================
+class WasmFxBridge : public audio_core::IProcessor {
+public:
+    static constexpr int kMaxParams = 8;
+
+    bool load_plugin(const std::string& filepath, uint32_t sample_rate) {
+        auto plug = std::make_unique<audio_core::WasmDspPlugin>();
+        if (!plug->load_from_file(filepath)) return false;
+        plug->set_gas_limit_per_frame(2000.0);
+        if (!plug->init(sample_rate)) return false;
+
+        const uint32_t n = std::min<uint32_t>(plug->get_num_parameters(), static_cast<uint32_t>(kMaxParams));
+        m_num_params = static_cast<int>(n);
+        for (int i = 0; i < m_num_params; ++i) {
+            std::string pname = plug->get_parameter_name(static_cast<uint32_t>(i));
+            m_param_names[i] = pname.empty() ? ("Param " + std::to_string(i + 1)) : std::move(pname);
+            const float def_v = std::clamp(plug->get_parameter(static_cast<uint32_t>(i)), 0.0f, 1.0f);
+            m_base_params[i].store(def_v, std::memory_order_relaxed);
+            m_eff_params[i].store(def_v, std::memory_order_relaxed);
+        }
+        m_filepath = filepath;
+        m_plugin_name = std::filesystem::path(filepath).stem().string();
+        m_plugin = std::move(plug);
+        m_sample_rate = sample_rate;
+        return true;
+    }
+
+    void bind_mod_source(const LiquidOdeLpgInsert* mod_src) noexcept {
+        m_mod_source = mod_src;
+    }
+
+    void init(uint32_t sample_rate) noexcept override {
+        m_sample_rate = (sample_rate > 0) ? sample_rate : 48000;
+        if (m_plugin && m_plugin->is_loaded()) {
+            m_plugin->init(m_sample_rate);
+        }
+    }
+
+    void reset() noexcept override {
+        if (m_plugin) m_plugin->clear_fault();
+    }
+
+    [[nodiscard]] const char* name() const noexcept override { return m_plugin_name.c_str(); }
+    [[nodiscard]] const std::string& plugin_name() const noexcept { return m_plugin_name; }
+    [[nodiscard]] const std::string& filepath() const noexcept { return m_filepath; }
+    [[nodiscard]] int num_params() const noexcept { return m_num_params; }
+    [[nodiscard]] const std::string& param_label(int idx) const noexcept {
+        static const std::string kEmpty;
+        return (idx >= 0 && idx < m_num_params) ? m_param_names[idx] : kEmpty;
+    }
+
+    void set_bypassed(bool byp) noexcept { m_bypassed.store(byp, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_bypassed() const noexcept { return m_bypassed.load(std::memory_order_relaxed); }
+
+    void set_parameter(uint32_t index, float value) noexcept override {
+        if (index < static_cast<uint32_t>(kMaxParams)) {
+            m_base_params[index].store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
+        }
+    }
+
+    [[nodiscard]] float get_parameter(uint32_t index) const noexcept override {
+        return (index < static_cast<uint32_t>(kMaxParams))
+            ? m_base_params[index].load(std::memory_order_relaxed) : 0.0f;
+    }
+
+    [[nodiscard]] float eff_parameter(int index) const noexcept {
+        return (index >= 0 && index < kMaxParams)
+            ? m_eff_params[index].load(std::memory_order_relaxed) : 0.0f;
+    }
+
+    [[nodiscard]] uint32_t parameter_count() const noexcept override {
+        return static_cast<uint32_t>(m_num_params);
+    }
+
+    [[nodiscard]] const char* parameter_name(uint32_t index) const noexcept override {
+        return (index < static_cast<uint32_t>(m_num_params)) ? m_param_names[index].c_str() : "";
+    }
+
+    [[nodiscard]] bool has_fault() const noexcept override {
+        return m_has_fault.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] uint64_t trap_count() const noexcept {
+        return m_trap_count.load(std::memory_order_relaxed);
+    }
+
+    void process_stereo(audio_core::Sample* left, audio_core::Sample* right, uint32_t frames) noexcept override {
+        if (!left || !right || frames == 0) return;
+        if (!m_plugin || !m_plugin->is_loaded() || m_bypassed.load(std::memory_order_relaxed)) return;
+        audio_core::platform::ScopedNoDenormals no_denormals;
+
+        // Single-writer RT parameter update: Pattern Automation base + live cross-modulation on top!
+        for (int p = 0; p < m_num_params; ++p) {
+            const float base = (p < 4 && m_mod_source && m_mod_source->is_auto_wasm_active(p))
+                ? m_mod_source->auto_wasm_val(p)
+                : m_base_params[p].load(std::memory_order_relaxed);
+            const float mod = (p < 4 && m_mod_source) ? m_mod_source->wasm_mod_offset(p) : 0.0f;
+            const float eff = std::clamp(base + mod, 0.0f, 1.0f);
+            m_eff_params[p].store(eff, std::memory_order_relaxed);
+            m_plugin->set_parameter(static_cast<uint32_t>(p), eff);
+        }
+
+        m_plugin->process_stereo(left, right, left, right, frames);
+
+        const bool fault = m_plugin->has_fault();
+        m_has_fault.store(fault, std::memory_order_relaxed);
+        m_trap_count.store(m_plugin->trap_count(), std::memory_order_relaxed);
+
+        for (uint32_t i = 0; i < frames; ++i) {
+            if (!std::isfinite(left[i])) left[i] = 0.0f;
+            if (!std::isfinite(right[i])) right[i] = 0.0f;
+        }
+    }
+
+private:
+    std::unique_ptr<audio_core::WasmDspPlugin> m_plugin;
+    const LiquidOdeLpgInsert* m_mod_source{nullptr};
+    uint32_t m_sample_rate{48000};
+    std::string m_plugin_name{"WASM FX"};
+    std::string m_filepath;
+    int m_num_params{0};
+    std::array<std::string, kMaxParams> m_param_names{};
+    std::array<std::atomic<float>, kMaxParams> m_base_params{};
+    std::array<std::atomic<float>, kMaxParams> m_eff_params{};
+    std::atomic<bool> m_bypassed{false};
+    std::atomic<bool> m_has_fault{false};
+    std::atomic<uint64_t> m_trap_count{0};
+};
+
+// ============================================================================
+// TrackAutoGainPanInsert: Post-FX Per-Pattern Volume Trim & Stereo Pan Stage
+// Mounted on Track Slot 2 (post ODE + post WASM FX -> smoothly fades tails!)
+// ============================================================================
+class TrackAutoGainPanInsert : public audio_core::IProcessor {
+public:
+    [[nodiscard]] const char* name() const noexcept override { return "Track Auto Vol/Pan"; }
+    void bind_source(const LiquidOdeLpgInsert* src) noexcept { m_src = src; }
+
+    void init(uint32_t sample_rate) noexcept override {
+        const float sr = static_cast<float>(sample_rate > 0 ? sample_rate : 48000);
+        m_coeff = 1.0f - std::exp(-1.0f / (0.005f * sr));
+        m_vol = 1.0f;
+        m_pan = 0.0f;
+    }
+
+    void reset() noexcept override {
+        m_vol = 1.0f;
+        m_pan = 0.0f;
+    }
+
+    void set_parameter(uint32_t, float) noexcept override {}
+    [[nodiscard]] float get_parameter(uint32_t) const noexcept override { return 0.0f; }
+
+    void process_stereo(audio_core::Sample* left, audio_core::Sample* right, uint32_t frames) noexcept override {
+        if (!left || !right || frames == 0 || !m_src) return;
+        const bool vol_on = m_src->is_auto_vol_active();
+        const bool pan_on = m_src->is_auto_pan_active();
+        const float tgt_vol = vol_on ? std::clamp(m_src->auto_vol_val(), 0.0f, 1.0f) : 1.0f;
+        const float tgt_pan = pan_on ? std::clamp(m_src->auto_pan_val() * 2.0f - 1.0f, -1.0f, 1.0f) : 0.0f;
+
+        if (!vol_on && !pan_on && std::abs(m_vol - 1.0f) < 1e-4f && std::abs(m_pan) < 1e-4f) {
+            m_vol = 1.0f;
+            m_pan = 0.0f;
+            return;
+        }
+
+        const float c = m_coeff;
+        constexpr float kHalfPi = std::numbers::pi_v<float> * 0.5f;
+        constexpr float kSqrt2 = 1.41421356f;
+        for (uint32_t i = 0; i < frames; ++i) {
+            m_vol += c * (tgt_vol - m_vol);
+            m_pan += c * (tgt_pan - m_pan);
+            const float theta = (m_pan * 0.5f + 0.5f) * kHalfPi;
+            const float gl = m_vol * std::cos(theta) * kSqrt2;
+            const float gr = m_vol * std::sin(theta) * kSqrt2;
+            left[i] *= gl;
+            right[i] *= gr;
+        }
+    }
+
+private:
+    const LiquidOdeLpgInsert* m_src{nullptr};
+    float m_coeff{0.004f};
+    float m_vol{1.0f};
+    float m_pan{0.0f};
 };
 
 // ============================================================================

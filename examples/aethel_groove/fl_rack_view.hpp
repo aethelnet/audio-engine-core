@@ -34,28 +34,27 @@ inline void render_fl_graph_editor(GrooveApp& app, float left_col_w, float avail
 
     ImGui::Separator();
 
-    // Graph Editor Mode Tabs (aligned to Renoise FX commands!)
+    // Graph Editor Mode Tabs (aligned to Renoise FX commands — ergonomic scaled buttons!)
     const char* lane_names[8] = {
-        "VEL", "PITCH", "CUT (0F)", "RATCHET (R)", "PROB (0Y)", "DELAY (0D)", "REV (0B)", "SLICE (0S)"
+        "VEL", "PITCH", "CUT (0F)", "RATCHET", "PROB (0Y)", "DELAY", "REV (0B)", "SLICE (0S)"
     };
-    ImGui::TextDisabled("FL GRAPH -> CH%d:", app.selected_ch + 1);
+    const float sh = app.sm_btn_h();
+    ImGui::TextDisabled("GRAPH %s:", app.channel_display_name(app.selected_ch, true, false, 18).c_str());
     for (int l = 0; l < 8; ++l) {
-        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool active_l = (static_cast<int>(app.graph_lane) == l);
         if (active_l) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::SmallButton(lane_names[l])) {
+        if (ImGui::Button(lane_names[l], ImVec2(0.0f, sh))) {
             app.graph_lane = static_cast<GraphLane>(l);
         }
         if (active_l) ImGui::PopStyleColor(2);
     }
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::TextDisabled("(Click & Drag across bars to paint FX)");
 
     // Draw pixel-aligned interactive bar canvas directly under the steps
-    const float graph_h = 84.0f;
+    const float graph_h = app.sc(92.0f);
     ImGui::Dummy(ImVec2(left_col_w, graph_h));
     ImGui::SameLine();
 
@@ -76,14 +75,18 @@ inline void render_fl_graph_editor(GrooveApp& app, float left_col_w, float avail
 
     const bool mouse_paint = ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
     const bool mouse_reset = ImGui::IsItemHovered() && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+    if (ImGui::IsItemHovered() && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        app.push_undo("FL Graph Paint");
+    }
     const ImVec2 mp = ImGui::GetMousePos();
 
     const int max_slice = (ch.seq->clip() && ch.seq->clip()->slices().size() > 1)
         ? static_cast<int>(ch.seq->clip()->slices().size()) - 1
         : 7;
 
+    const int grp = std::max(2, app.steps_per_beat);
     for (int s = 0; s < steps; ++s) {
-        const float gx = static_cast<float>(s / 4) * group_gap;
+        const float gx = static_cast<float>(s / grp) * group_gap;
         const float x0 = origin.x + static_cast<float>(s) * (step_w + spacing) + gx;
         const float x1 = x0 + step_w;
         auto& st = pat.steps[s];
@@ -221,39 +224,99 @@ inline void render_fl_rack_view(GrooveApp& app) {
         app.clear_selection();
     }
 
+    // FL Rack Keyboard Navigation & Slot Editing (Arrows move slot; ESC arms keyboard note/slice entry!)
+    if (!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+            app.selected_step = (app.selected_step - 1 + app.num_steps) % app.num_steps;
+            app.tracker_row = app.selected_step;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+            app.selected_step = (app.selected_step + 1) % app.num_steps;
+            app.tracker_row = app.selected_step;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
+            app.selected_ch = (app.selected_ch - 1 + app.num_channels) % app.num_channels;
+            app.tracker_ch = app.selected_ch;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+            app.selected_ch = (app.selected_ch + 1) % app.num_channels;
+            app.tracker_ch = app.selected_ch;
+        } else if (app.rec_armed && (ImGui::IsKeyPressed(ImGuiKey_A) || ImGui::IsKeyPressed(ImGuiKey_CapsLock) || ImGui::IsKeyPressed(ImGuiKey_Backslash))) {
+            app.push_undo("FL Insert OFF");
+            const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
+            app.channels[app.selected_ch].seq->pattern(app.active_pattern).set_note_off(static_cast<size_t>(s));
+            app.release_channel(app.selected_ch);
+            app.selected_step = (s + 1) % app.num_steps;
+            app.tracker_row = app.selected_step;
+        } else if (app.rec_armed && !app.selection.active &&
+                   (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+            app.push_undo("FL Clear Step");
+            const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
+            app.channels[app.selected_ch].seq->pattern(app.active_pattern).clear_step(static_cast<size_t>(s));
+        }
+    }
+
+    const bool fl_edit_armed = app.rec_armed;
+    if (fl_edit_armed) {
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.86f, 0.18f, 0.20f, 0.92f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 2.2f);
+    }
     ImGui::BeginChild("##FlRackContainer", ImVec2(0, 0), true);
 
-    const uint32_t live_step = app.is_playing
-        ? app.channels[0].seq->current_step_index() % static_cast<uint32_t>(app.num_steps)
-        : 9999u;
+    const uint32_t live_step = app.is_playing ? app.live_step_index() : 9999u;
 
-    const float left_col_w = 278.0f;
+    const float pad_h = app.sc(36.0f);
+    const float aud_w = app.sc(30.0f);
+    const float ms_w = app.sc(28.0f);
+    const float name_w = app.sc(146.0f);
+    const float gain_w = app.sc(52.0f);
+    const float left_col_w = app.sc(7.0f) + app.sc(3.0f) + aud_w + app.sc(4.0f) + ms_w + app.sc(4.0f) + ms_w + app.sc(5.0f) + name_w + app.sc(5.0f) + gain_w;
 
-    // Compact FL Rack Header + Touch/Mouse [Select] Mode Toggle + Step Ruler Drag-Select
+    // Unified 1-Line Sequencer Toolbar ([FL | TRK] + [Time Sig / Steps] + [EDIT ESC] + [Select] + [Shift <>])
     {
+        render_sequencer_mode_and_meter_bar(app, "##FlMeterPopup");
+        ImGui::SameLine(0.0f, app.sc(8.0f));
+        if (fl_edit_armed) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.18f, 0.20f, 0.94f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button(fl_edit_armed ? "EDIT [ESC]: ON" : "JAM [ESC]", ImVec2(0.0f, app.sm_btn_h()))) {
+            app.rec_armed = !fl_edit_armed;
+        }
+        if (fl_edit_armed) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("ESC: Toggle Keyboard Step Entry!\nON: Click any slot & type Z..M/Q..U to enter notes/slices (auto-advances!)\nOFF: Jam freely without editing (or hold Alt+Key for quick pitch-lock)");
+        }
+        ImGui::SameLine(0.0f, app.sc(5.0f));
         const bool was_sel_mode = app.fl_select_mode;
         if (was_sel_mode) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::SmallButton(was_sel_mode ? "Select: ON" : "Select")) {
+        if (ImGui::Button(was_sel_mode ? "Select: ON" : "Select", ImVec2(0.0f, app.sm_btn_h()))) {
             app.fl_select_mode = !was_sel_mode;
         }
         if (was_sel_mode) ImGui::PopStyleColor(2);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Drag across steps to select a range (or hold Ctrl+Drag anytime, or drag the step numbers ->)");
+            ImGui::SetTooltip("Drag across steps to select a range (or hold Ctrl+Drag anytime, or drag the step numbers below)");
         }
-        ImGui::SameLine(0.0f, 6.0f);
-        ImGui::TextDisabled("Ctrl+Drag / Ruler: Select");
-        ImGui::SameLine(left_col_w + 8.0f);
+        ImGui::SameLine(0.0f, app.sc(5.0f));
+        if (ImGui::Button("Shift <>", ImVec2(0.0f, app.sm_btn_h()))) {
+            ImGui::OpenPopup("##FlShiftPopup");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pattern / Track Cyclic Shifter (+/-1, +/-1/4 Bar, +/-1/2 Bar, +/-16 steps)");
+        render_pattern_shifter_popup(app, app.selected_ch, "##FlShiftPopup");
     }
+    ImGui::Separator();
 
-    const float avail_w = std::max(240.0f, ImGui::GetContentRegionAvail().x);
-    const float spacing = 3.0f;
+    // Pixel-aligned Step Ruler directly over the step pads
+    ImGui::Dummy(ImVec2(left_col_w, app.sc(18.0f)));
+    ImGui::SameLine(0.0f, app.sc(8.0f));
+
+    const float avail_w = std::max(app.sc(260.0f), ImGui::GetContentRegionAvail().x);
+    const float spacing = app.sc(3.0f);
     const int steps = app.num_steps;
-    const int groups = steps / 4;
-    const float group_gap = 6.0f;
-    const float step_w = std::max(14.0f, (avail_w - spacing * (steps - 1) - group_gap * (groups - 1)) / static_cast<float>(steps));
+    const int grp = std::max(2, app.steps_per_beat);
+    const int groups = (steps + grp - 1) / grp;
+    const float group_gap = app.sc(7.0f);
+    const float step_w = std::max(app.sc(18.0f), (avail_w - spacing * (steps - 1) - group_gap * std::max(0, groups - 1)) / static_cast<float>(steps));
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 hdr_origin = ImGui::GetCursorScreenPos();
@@ -265,7 +328,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
         int best = 0;
         float best_d = 1e9f;
         for (int s = 0; s < steps; ++s) {
-            const float gx = static_cast<float>(s / 4) * group_gap;
+            const float gx = static_cast<float>(s / grp) * group_gap;
             const float cx = hdr_origin.x + static_cast<float>(s) * (step_w + spacing) + gx + step_w * 0.5f;
             const float d = std::abs(mx - cx);
             if (d < best_d) { best_d = d; best = s; }
@@ -276,14 +339,14 @@ inline void render_fl_rack_view(GrooveApp& app) {
         s_ruler_drag = true;
         s_ruler_anchor = ruler_step_at_x(ImGui::GetMousePos().x);
         const int c0 = io.KeyShift ? 0 : app.selected_ch;
-        const int c1 = io.KeyShift ? (kNumChannels - 1) : app.selected_ch;
+        const int c1 = io.KeyShift ? (app.num_channels - 1) : app.selected_ch;
         app.selection.set_from_anchor(c0, s_ruler_anchor, c1, s_ruler_anchor);
     }
     if (s_ruler_drag) {
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             const int cur_s = ruler_step_at_x(ImGui::GetMousePos().x);
             const int c0 = io.KeyShift ? 0 : app.selected_ch;
-            const int c1 = io.KeyShift ? (kNumChannels - 1) : app.selected_ch;
+            const int c1 = io.KeyShift ? (app.num_channels - 1) : app.selected_ch;
             app.selection.set_from_anchor(c0, s_ruler_anchor, c1, cur_s);
         } else {
             s_ruler_drag = false;
@@ -291,7 +354,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
     }
 
     for (int s = 0; s < steps; ++s) {
-        const float gx = static_cast<float>(s / 4) * group_gap;
+        const float gx = static_cast<float>(s / grp) * group_gap;
         const float x = hdr_origin.x + static_cast<float>(s) * (step_w + spacing) + gx;
         const bool is_live = (static_cast<uint32_t>(s) == live_step);
         const bool in_sel_col = app.selection.active && s >= app.selection.row_start && s <= app.selection.row_end;
@@ -303,7 +366,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
         std::snprintf(num, sizeof(num), "%02d", s + 1);
         const ImU32 col = is_live ? IM_COL32(217, 119, 6, 255)
                         : in_sel_col ? IM_COL32(31, 97, 217, 255)
-                        : ((s % 4 == 0) ? IM_COL32(26, 30, 40, 255) : IM_COL32(120, 130, 145, 220));
+                        : ((s % grp == 0) ? IM_COL32(26, 30, 40, 255) : IM_COL32(120, 130, 145, 220));
         dl->AddText(ImVec2(x + 2.0f, hdr_origin.y), col, num);
     }
 
@@ -323,7 +386,13 @@ inline void render_fl_rack_view(GrooveApp& app) {
         s_fl_sel_drag = false;
     }
 
-    for (int c = 0; c < kNumChannels; ++c) {
+    const float channels_h = app.show_graph_editor
+        ? std::max(app.sc(140.0f), ImGui::GetContentRegionAvail().y - app.sc(138.0f))
+        : 0.0f;
+    static int s_fl_edit_ch = -1;
+    bool open_fl_ch_edit = false;
+    ImGui::BeginChild("##FlChannelsScroll", ImVec2(0.0f, channels_h), false, ImGuiWindowFlags_HorizontalScrollbar);
+    for (int c = 0; c < app.num_channels; ++c) {
         auto& ch = app.channels[c];
         auto& pat = ch.seq->pattern(app.active_pattern);
         const bool is_sel_ch = (app.selected_ch == c);
@@ -334,47 +403,43 @@ inline void render_fl_rack_view(GrooveApp& app) {
         const ImVec2 row_pos = ImGui::GetCursorScreenPos();
         const ImU32 accent = ImGui::ColorConvertFloat4ToU32(
             ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 1.0f));
-        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + 4.0f, row_pos.y + 32.0f), accent, 1.5f);
-        ImGui::Dummy(ImVec2(7.0f, 32.0f));
-        ImGui::SameLine(0.0f, 3.0f);
+        dl->AddRectFilled(row_pos, ImVec2(row_pos.x + app.sc(5.0f), row_pos.y + pad_h), accent, 1.5f);
+        ImGui::InvisibleButton("##fl_col_bar", ImVec2(app.sc(7.0f), pad_h));
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            s_fl_edit_ch = c;
+            open_fl_ch_edit = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click: Rename & Color-Code Track");
+        ImGui::SameLine(0.0f, app.sc(3.0f));
 
-        if (ImGui::Button(">", ImVec2(24.0f, 32.0f))) {
+        if (ImGui::Button(">", ImVec2(aud_w, pad_h))) {
             app.selected_ch = c;
             app.tracker_ch = c;
             app.audition_channel(c);
         }
-        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
 
         const bool muted = ch.track->is_muted();
         if (muted) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.22f, 0.22f, 0.85f));
         if (muted) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        if (ImGui::Button("M", ImVec2(22.0f, 32.0f))) ch.track->set_mute(!muted);
+        if (ImGui::Button("M", ImVec2(ms_w, pad_h))) ch.track->set_mute(!muted);
         if (muted) ImGui::PopStyleColor(2);
-        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
 
         const bool solo = ch.track->is_solo();
         if (solo) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.55f, 0.08f, 0.90f));
         if (solo) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        if (ImGui::Button("S", ImVec2(22.0f, 32.0f))) ch.track->set_solo(!solo);
+        if (ImGui::Button("S", ImVec2(ms_w, pad_h))) ch.track->set_solo(!solo);
         if (solo) ImGui::PopStyleColor(2);
-        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SameLine(0.0f, app.sc(5.0f));
 
-        std::string btn_text;
-        if (ch.kind == ChannelKind::SampleSlot) {
-            btn_text = ch.wav_filename.empty()
-                ? ("S" + std::to_string(c + 1) + " [Drop .WAV]")
-                : ("S" + std::to_string(c + 1) + " " + ch.wav_filename);
-        } else {
-            const char* mode_tag = (ch.ode_lpg->mode() == 4) ? "LPG" : "ODE";
-            btn_text = "CH" + std::to_string(c + 1) + " " + waveform_label(ch.synth_waveform) + " · " + mode_tag;
-        }
-        if (btn_text.size() > 20) btn_text = btn_text.substr(0, 19) + "~";
+        const std::string btn_text = app.channel_display_name(c, true, true, 19);
 
         if (is_sel_ch) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.18f));
             ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.90f));
         }
-        if (ImGui::Button(btn_text.c_str(), ImVec2(140.0f, 32.0f))) {
+        if (ImGui::Button(btn_text.c_str(), ImVec2(name_w, pad_h))) {
             app.selected_ch = c;
             app.tracker_ch = c;
             if (ch.kind == ChannelKind::SampleSlot && ch.wav_filename.empty()) {
@@ -383,25 +448,33 @@ inline void render_fl_rack_view(GrooveApp& app) {
             }
         }
         if (is_sel_ch) ImGui::PopStyleColor(2);
-        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            s_fl_edit_ch = c;
+            open_fl_ch_edit = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s\nLeft-Click: Select Track | Right-Click: Rename & Color",
+                              app.channel_display_name(c, true, true).c_str());
+        }
+        ImGui::SameLine(0.0f, app.sc(5.0f));
 
         float g = ch.track->gain();
-        ImGui::SetNextItemWidth(44.0f);
+        ImGui::SetNextItemWidth(gain_w);
         if (ImGui::SliderFloat("##gain", &g, 0.0f, 1.4f, "")) ch.track->set_gain(g);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Channel Gain: %.0f%%", g * 100.0f);
 
-        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SameLine(0.0f, app.sc(8.0f));
 
         for (int s = 0; s < steps; ++s) {
             if (s > 0) {
-                const float gap = (s % 4 == 0) ? (spacing + group_gap) : spacing;
+                const float gap = (s % grp == 0) ? (spacing + group_gap) : spacing;
                 ImGui::SameLine(0.0f, gap);
             }
 
             auto& st = pat.steps[s];
             const bool is_live = (static_cast<uint32_t>(s) == live_step);
             const bool is_sel = (app.selected_ch == c && app.selected_step == s);
-            const bool alt_group = ((s / 4) % 2 == 1);
+            const bool alt_group = ((s / grp) % 2 == 1);
             const bool sustained = is_step_sustained(pat, s);
 
             ImVec4 bg;
@@ -433,16 +506,17 @@ inline void render_fl_rack_view(GrooveApp& app) {
                 st.active ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
                 : (st.note_off ? ImVec4(0.65f, 0.14f, 0.12f, 1.0f) : ImVec4(0.38f, 0.42f, 0.48f, 1.0f)));
             if (is_sel) {
-                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.10f, 0.12f, 0.16f, 1.0f));
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+                ImGui::PushStyleColor(ImGuiCol_Border,
+                    fl_edit_armed ? ImVec4(0.86f, 0.18f, 0.20f, 1.0f) : ImVec4(0.10f, 0.12f, 0.16f, 1.0f));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, fl_edit_armed ? 2.6f : 2.0f);
             }
 
             char cell_lbl[12] = "";
             if (st.active) {
                 if (st.ratchet_count > 1) std::snprintf(cell_lbl, sizeof(cell_lbl), "x%u", static_cast<unsigned>(st.ratchet_count));
                 else if (st.reverse) std::snprintf(cell_lbl, sizeof(cell_lbl), "<<");
-                else if (ch.kind == ChannelKind::SampleSlot && st.slice_id > 0 && pitch_ratio_to_midi(st.pitch_ratio) == kRootMidiNote) {
-                    std::snprintf(cell_lbl, sizeof(cell_lbl), "S%u", static_cast<unsigned>(st.slice_id));
+                else if (ch.kind == ChannelKind::SampleSlot && ch.seq->clip() && ch.seq->clip()->slices().size() > 1 && pitch_ratio_to_midi(st.pitch_ratio) == kRootMidiNote) {
+                    std::snprintf(cell_lbl, sizeof(cell_lbl), "S%02u", static_cast<unsigned>(st.slice_id + 1));
                 } else {
                     std::snprintf(cell_lbl, sizeof(cell_lbl), "%s", midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio)).c_str());
                 }
@@ -451,7 +525,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
             }
 
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            ImGui::Button(cell_lbl, ImVec2(step_w, 32.0f));
+            ImGui::Button(cell_lbl, ImVec2(step_w, pad_h));
 
             const bool use_sel_drag = (app.fl_select_mode || io.KeyCtrl);
             if (use_sel_drag) {
@@ -495,6 +569,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
                 }
                 if (ImGui::IsItemDeactivated()) {
                     if (s_drag_ch == c && s_drag_step == s && !s_drag_moved && ImGui::IsItemHovered()) {
+                        app.push_undo("Toggle Step");
                         app.selected_ch = c;
                         app.selected_step = s;
                         app.tracker_ch = c;
@@ -517,6 +592,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
                 }
             }
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                app.push_undo("Clear Step");
                 app.selected_ch = c;
                 app.selected_step = s;
                 app.tracker_ch = c;
@@ -526,23 +602,23 @@ inline void render_fl_rack_view(GrooveApp& app) {
 
             // CAD Range Selection highlight border on FL Rack pads
             if (app.selection.contains(c, s)) {
-                dl->AddRectFilled(p0, ImVec2(p0.x + step_w, p0.y + 32.0f), IM_COL32(31, 97, 217, 46), 2.0f);
-                dl->AddRect(p0, ImVec2(p0.x + step_w, p0.y + 32.0f), IM_COL32(31, 97, 217, 235), 2.0f, 0, 2.0f);
+                dl->AddRectFilled(p0, ImVec2(p0.x + step_w, p0.y + pad_h), IM_COL32(31, 97, 217, 46), 2.0f);
+                dl->AddRect(p0, ImVec2(p0.x + step_w, p0.y + pad_h), IM_COL32(31, 97, 217, 235), 2.0f, 0, 2.0f);
             }
 
             // Sustain bridge stripe (FL <-> Renoise OFF visualization!)
             if (sustained) {
                 const ImU32 bridge_col = ImGui::ColorConvertFloat4ToU32(
                     ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.55f));
-                dl->AddRectFilled(ImVec2(p0.x - spacing, p0.y + 12.0f),
-                                  ImVec2(p0.x + step_w + spacing, p0.y + 20.0f), bridge_col);
+                dl->AddRectFilled(ImVec2(p0.x - spacing, p0.y + pad_h * 0.36f),
+                                  ImVec2(p0.x + step_w + spacing, p0.y + pad_h * 0.64f), bridge_col);
             }
             if (is_live) {
                 dl->AddRectFilled(p0, ImVec2(p0.x + step_w, p0.y + 4.0f), IM_COL32(235, 130, 10, 255));
             }
             if (st.active) {
                 const float vw = std::max(2.0f, step_w * st.velocity);
-                dl->AddRectFilled(ImVec2(p0.x, p0.y + 28.0f), ImVec2(p0.x + vw, p0.y + 32.0f), IM_COL32(255, 255, 255, 185));
+                dl->AddRectFilled(ImVec2(p0.x, p0.y + pad_h - 4.0f), ImVec2(p0.x + vw, p0.y + pad_h), IM_COL32(255, 255, 255, 185));
                 // P-Lock indicator dot (Cutoff / Prob / Micro-timing / Reverse)
                 const bool has_fx = (st.filter_cutoff < 19000.0f || st.probability < 100 ||
                                      std::abs(st.micro_timing) > 0.02f || st.reverse || st.ratchet_count > 1);
@@ -580,12 +656,36 @@ inline void render_fl_rack_view(GrooveApp& app) {
         ImGui::Spacing();
     }
 
+    // Dynamic Track Bar (+ Synth / + Sample / - Last)
+    ImGui::Spacing();
+    if (app.num_channels < kMaxChannels) {
+        if (ImGui::Button("+ Synth Track", ImVec2(0.0f, app.btn_h()))) app.add_track(ChannelKind::SynthVoice);
+        ImGui::SameLine(0.0f, app.sc(6.0f));
+        if (ImGui::Button("+ Sample Track", ImVec2(0.0f, app.btn_h()))) app.add_track(ChannelKind::SampleSlot);
+    }
+    if (app.num_channels > 1) {
+        ImGui::SameLine(0.0f, app.sc(10.0f));
+        if (ImGui::Button("- Remove Last", ImVec2(0.0f, app.btn_h()))) app.remove_last_track();
+    }
+    ImGui::SameLine(0.0f, app.sc(10.0f));
+    ImGui::TextDisabled("%d / %d Tracks", app.num_channels, kMaxChannels);
+    ImGui::EndChild();
+
+    if (open_fl_ch_edit) {
+        ImGui::OpenPopup("##FlChCustomize");
+    }
+    render_channel_customize_popup(app, s_fl_edit_ch, "##FlChCustomize");
+
     // Collapsible FL Graph Editor directly aligned under the 16/32 steps
     if (app.show_graph_editor) {
         render_fl_graph_editor(app, left_col_w, avail_w, step_w, spacing, group_gap, live_step);
     }
 
     ImGui::EndChild();
+    if (fl_edit_armed) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
 }
 
 } // namespace aethel_groove

@@ -40,6 +40,12 @@ public:
     [[nodiscard]] bool supports_sidechain() const noexcept;
     [[nodiscard]] uint32_t max_internal_buffer_frames() const noexcept;
 
+    // Sovereign WASM Synth / Instrument ABI (optional exports: sov_note_on, sov_note_off, sov_all_notes_off)
+    [[nodiscard]] bool is_instrument() const noexcept;
+    void note_on(float freq_hz, float velocity) noexcept;
+    void note_off() noexcept;
+    void all_notes_off() noexcept;
+
     // Parameter Control & Sovereign WASM ABI
     void set_parameter(uint32_t param_id, float value) noexcept;
     [[nodiscard]] float get_parameter(uint32_t param_id) noexcept;

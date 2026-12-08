@@ -58,6 +58,9 @@ public:
     [[nodiscard]] bool is_running() const noexcept;
     [[nodiscard]] uint32_t sample_rate() const noexcept;
 
+    // Temporarily pause RT mixer rendering (outputs silence while keeping links intact for offline WAV bounce)
+    void set_render_paused(bool paused) noexcept;
+
     // Stream & Device Discovery
     void refresh_discovery();
     [[nodiscard]] std::vector<DiscoveredStreamPair> get_available_sources() const;

@@ -1,25 +1,29 @@
 #pragma once
 
 #include "imgui.h"
+#include <algorithm>
+#include <cmath>
 
 namespace audio_core::ui {
 
 // ============================================================================
-// Orderly Architect's Drafting Desk Theme
+// Orderly Architect's Drafting Desk Theme (Multi-Device HiDPI & Touch Scaled!)
 // Warm Alabaster Drafting Table, Crisp Vellum Cards, Technical Graphite Lines,
 // Blueprint Cobalt Accents, Drafting Amber, and Architectural Precision.
 // ============================================================================
-inline void apply_architect_desk_theme() {
+inline void apply_architect_desk_theme(float ui_scale = 1.0f) {
+    const float s = std::clamp(ui_scale, 0.80f, 2.00f);
     ImGuiStyle& style = ImGui::GetStyle();
+    style = ImGuiStyle(); // Clean reset so live zoom changes never compound!
 
     // Architectural Drafting Precision: crisp edges, subtle 2px rounding
-    style.WindowRounding    = 2.0f;
-    style.ChildRounding     = 2.0f;
-    style.FrameRounding     = 2.0f;
-    style.PopupRounding     = 2.0f;
-    style.ScrollbarRounding = 2.0f;
-    style.GrabRounding      = 2.0f;
-    style.TabRounding       = 2.0f;
+    style.WindowRounding    = std::round(2.0f * s);
+    style.ChildRounding     = std::round(2.0f * s);
+    style.FrameRounding     = std::round(2.5f * s);
+    style.PopupRounding     = std::round(3.0f * s);
+    style.ScrollbarRounding = std::round(3.0f * s);
+    style.GrabRounding      = std::round(2.5f * s);
+    style.TabRounding       = std::round(2.5f * s);
 
     style.WindowBorderSize  = 1.0f;
     style.ChildBorderSize   = 1.0f;
@@ -27,12 +31,14 @@ inline void apply_architect_desk_theme() {
     style.FrameBorderSize   = 1.0f;
     style.TabBorderSize     = 1.0f;
 
-    style.WindowPadding     = ImVec2(10.0f, 10.0f);
-    style.FramePadding      = ImVec2(6.0f, 5.0f);
-    style.ItemSpacing       = ImVec2(8.0f, 6.0f);
-    style.ItemInnerSpacing  = ImVec2(6.0f, 4.0f);
-    style.ScrollbarSize     = 10.0f;
-    style.GrabMinSize       = 10.0f;
+    // Ergonomic spacing & forgiving hit-boxes across desktop, laptop & touch
+    style.WindowPadding     = ImVec2(std::round(10.0f * s), std::round(9.0f * s));
+    style.FramePadding      = ImVec2(std::round(8.0f * s),  std::round(5.5f * s));
+    style.ItemSpacing       = ImVec2(std::round(7.0f * s),  std::round(6.0f * s));
+    style.ItemInnerSpacing  = ImVec2(std::round(6.0f * s),  std::round(4.0f * s));
+    style.TouchExtraPadding = (s >= 1.15f) ? ImVec2(2.0f, 2.0f) : ImVec2(1.0f, 1.0f);
+    style.ScrollbarSize     = std::round(14.0f * s);
+    style.GrabMinSize       = std::round(14.0f * s);
 
     ImVec4* colors = style.Colors;
 

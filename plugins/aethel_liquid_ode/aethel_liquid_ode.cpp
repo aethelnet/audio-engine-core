@@ -4,8 +4,7 @@
 #endif
 #include "aethel_liquid_ode_entry.h"
 
-#include "audio_core/dsp/liquid_ode.hpp"
-#include "audio_core/dsp/liquid_vactrol.hpp"
+#include "aethel_liquid_ode_dsp.hpp"
 #include "audio_core/platform/platform_detect.hpp"
 
 #include <algorithm>
@@ -39,51 +38,22 @@ static const clap_plugin_descriptor_t s_aethel_liquid_ode_desc = {
     s_plugin_features
 };
 
-enum ParamIds : clap_id {
-    pid_CUTOFF = 0,
-    pid_DRIVE = 1,
-    pid_MODE = 2,
-    pid_VISCOSITY = 3,
-    pid_MEMORY = 4,
-    pid_MIX = 5,
-    pid_OUTPUT_TRIM = 6
-};
-
-constexpr uint32_t kParamCount = 7;
-
-enum FilterMode : int32_t {
-    MODE_LOWPASS = 0,
-    MODE_HIGHPASS = 1,
-    MODE_BANDPASS = 2,
-    MODE_BUCHLA_LPG = 3
-};
-
-struct ParamRange {
-    float min_v;
-    float max_v;
-    float def_v;
-};
-
-constexpr ParamRange kParamRanges[kParamCount] = {
-    {20.0f, 20000.0f, 1000.0f}, // pid_CUTOFF
-    {0.1f, 10.0f, 1.0f},        // pid_DRIVE
-    {0.0f, 3.0f, 0.0f},         // pid_MODE
-    {0.1f, 5.0f, 1.0f},         // pid_VISCOSITY
-    {0.0f, 1.0f, 0.5f},         // pid_MEMORY
-    {0.0f, 1.0f, 1.0f},         // pid_MIX
-    {-24.0f, 24.0f, 0.0f}       // pid_OUTPUT_TRIM
-};
-
-inline float clamp_param(uint32_t id, double val) noexcept {
-    if (id >= kParamCount || !std::isfinite(val)) {
-        return (id < kParamCount) ? kParamRanges[id].def_v : 0.0f;
-    }
-    const auto &r = kParamRanges[id];
-    if (id == pid_MODE) {
-        return static_cast<float>(std::clamp(static_cast<int32_t>(std::round(val)), 0, 3));
-    }
-    return std::clamp(static_cast<float>(val), r.min_v, r.max_v);
-}
+using aethel_plugin::ParamIds;
+using aethel_plugin::pid_CUTOFF;
+using aethel_plugin::pid_DRIVE;
+using aethel_plugin::pid_MODE;
+using aethel_plugin::pid_VISCOSITY;
+using aethel_plugin::pid_MEMORY;
+using aethel_plugin::pid_MIX;
+using aethel_plugin::pid_OUTPUT_TRIM;
+using aethel_plugin::kParamCount;
+using aethel_plugin::FilterMode;
+using aethel_plugin::MODE_LOWPASS;
+using aethel_plugin::MODE_HIGHPASS;
+using aethel_plugin::MODE_BANDPASS;
+using aethel_plugin::MODE_BUCHLA_LPG;
+using aethel_plugin::kParamRanges;
+using aethel_plugin::clamp_param;
 
 inline bool contains_ci(const char *haystack, const char *needle) noexcept {
     if (!haystack || !needle || !*needle) return false;
@@ -137,10 +107,8 @@ struct AethelLiquidOdePlug {
     float smooth_trim_gain{1.0f};
     float smooth_coeff{0.00416f}; // ~5ms @ 48kHz
 
-    // DSP Engine (owned exclusively by audio thread when active)
-    audio_core::dsp::LiquidMultimodeFilter filter_l;
-    audio_core::dsp::LiquidMultimodeFilter filter_r;
-    audio_core::dsp::LiquidVactrol vactrol;
+    // Shared DSP Engine (owned exclusively by audio thread when active)
+    aethel_plugin::AethelLiquidOdeDsp dsp;
 
     void reset_modulation_offsets() noexcept {
         mod_cutoff = 0.0f;
@@ -165,42 +133,6 @@ struct AethelLiquidOdePlug {
         smooth_mix = clamp_param(pid_MIX, mix.load(std::memory_order_acquire) + mod_mix);
         const float trim_db = clamp_param(pid_OUTPUT_TRIM, output_trim_db.load(std::memory_order_acquire) + mod_trim);
         smooth_trim_gain = std::pow(10.0f, trim_db / 20.0f);
-    }
-
-    void apply_dsp_coefficients(float eff_cutoff, float eff_drive, int32_t eff_mode,
-                                float eff_viscosity, float eff_memory) noexcept {
-        const float nyquist_guard = static_cast<float>(sample_rate * 0.49);
-        const float active_fc = std::clamp(eff_cutoff * eff_viscosity, 10.0f, nyquist_guard);
-        filter_l.set_cutoff(active_fc);
-        filter_r.set_cutoff(active_fc);
-        filter_l.set_drive(eff_drive);
-        filter_r.set_drive(eff_drive);
-
-        switch (eff_mode) {
-            case MODE_LOWPASS:
-                filter_l.set_mode(audio_core::dsp::LiquidMultimodeFilter::Mode::Lowpass);
-                filter_r.set_mode(audio_core::dsp::LiquidMultimodeFilter::Mode::Lowpass);
-                break;
-            case MODE_HIGHPASS:
-                filter_l.set_mode(audio_core::dsp::LiquidMultimodeFilter::Mode::Highpass);
-                filter_r.set_mode(audio_core::dsp::LiquidMultimodeFilter::Mode::Highpass);
-                break;
-            case MODE_BANDPASS:
-                filter_l.set_mode(audio_core::dsp::LiquidMultimodeFilter::Mode::Bandpass);
-                filter_r.set_mode(audio_core::dsp::LiquidMultimodeFilter::Mode::Bandpass);
-                filter_l.set_bandpass_corners(std::max(20.0f, active_fc * 0.5f),
-                                              std::min(active_fc * 2.0f, nyquist_guard));
-                filter_r.set_bandpass_corners(std::max(20.0f, active_fc * 0.5f),
-                                              std::min(active_fc * 2.0f, nyquist_guard));
-                break;
-            case MODE_BUCHLA_LPG:
-                vactrol.set_mode(audio_core::dsp::VactrolMode::BuchlaLPG);
-                vactrol.set_peak_reduction(std::clamp(eff_drive * 0.15f, 0.0f, 1.0f));
-                vactrol.set_memory_depth(eff_memory);
-                break;
-            default:
-                break;
-        }
     }
 };
 
@@ -453,13 +385,6 @@ void plug_flush(const clap_plugin_t *plugin, const clap_input_events_t *in, cons
 
     if (plug->state_dirty.exchange(false, std::memory_order_acq_rel) || !plug->active) {
         plug->snap_smoothed_targets();
-        plug->apply_dsp_coefficients(
-            plug->smooth_cutoff,
-            plug->smooth_drive,
-            plug->mode.load(std::memory_order_acquire),
-            plug->smooth_viscosity,
-            plug->smooth_memory
-        );
     }
 }
 
@@ -629,23 +554,12 @@ bool plug_activate(const struct clap_plugin *plugin, double sample_rate,
     if (!plug) return false;
 
     plug->sample_rate = (sample_rate > 0.0 && std::isfinite(sample_rate)) ? sample_rate : 48000.0;
-    plug->filter_l.set_sample_rate(static_cast<float>(plug->sample_rate));
-    plug->filter_r.set_sample_rate(static_cast<float>(plug->sample_rate));
-    plug->vactrol.set_sample_rate(static_cast<uint32_t>(plug->sample_rate));
-    plug->filter_l.reset();
-    plug->filter_r.reset();
-    plug->vactrol.reset();
+    plug->dsp.set_sample_rate(plug->sample_rate);
+    plug->dsp.reset();
     plug->reset_modulation_offsets();
     plug->update_smoothing_coeff();
     plug->snap_smoothed_targets();
     plug->state_dirty.store(false, std::memory_order_release);
-    plug->apply_dsp_coefficients(
-        plug->smooth_cutoff,
-        plug->smooth_drive,
-        plug->mode.load(std::memory_order_acquire),
-        plug->smooth_viscosity,
-        plug->smooth_memory
-    );
     plug->active = true;
     return true;
 }
@@ -670,19 +584,10 @@ void plug_reset(const struct clap_plugin *plugin) {
     auto *plug = static_cast<AethelLiquidOdePlug*>(plugin->plugin_data);
     if (!plug) return;
 
-    plug->filter_l.reset();
-    plug->filter_r.reset();
-    plug->vactrol.reset();
+    plug->dsp.reset();
     plug->reset_modulation_offsets();
     plug->snap_smoothed_targets();
     plug->state_dirty.store(false, std::memory_order_release);
-    plug->apply_dsp_coefficients(
-        plug->smooth_cutoff,
-        plug->smooth_drive,
-        plug->mode.load(std::memory_order_acquire),
-        plug->smooth_viscosity,
-        plug->smooth_memory
-    );
 }
 
 clap_process_status plug_process(const struct clap_plugin *plugin, const clap_process_t *process) {
@@ -773,38 +678,21 @@ clap_process_status plug_process(const struct clap_plugin *plugin, const clap_pr
             plug->smooth_mix += c * (target_mix - plug->smooth_mix);
             plug->smooth_trim_gain += c * (target_trim_gain - plug->smooth_trim_gain);
 
-            plug->apply_dsp_coefficients(
+            float s_out_l = 0.0f;
+            float s_out_r = 0.0f;
+            plug->dsp.process_sample(
+                in_l[i],
+                in_r[i],
                 plug->smooth_cutoff,
                 plug->smooth_drive,
                 eff_mode,
                 plug->smooth_viscosity,
-                plug->smooth_memory
+                plug->smooth_memory,
+                plug->smooth_mix,
+                plug->smooth_trim_gain,
+                s_out_l,
+                s_out_r
             );
-
-            const float s_in_l = in_l[i];
-            const float s_in_r = in_r[i];
-
-            float proc_l = s_in_l;
-            float proc_r = s_in_r;
-
-            if (eff_mode == MODE_BUCHLA_LPG) {
-                float b_l[1] = {s_in_l};
-                float b_r[1] = {s_in_r};
-                plug->vactrol.process_stereo(b_l, b_r, 1);
-                proc_l = b_l[0];
-                proc_r = b_r[0];
-            } else {
-                proc_l = plug->filter_l.process_sample(s_in_l);
-                proc_r = plug->filter_r.process_sample(s_in_r);
-            }
-
-            const float wet = plug->smooth_mix;
-            const float dry = 1.0f - wet;
-            float s_out_l = ((dry * s_in_l) + (wet * proc_l)) * plug->smooth_trim_gain;
-            float s_out_r = ((dry * s_in_r) + (wet * proc_r)) * plug->smooth_trim_gain;
-
-            if (!std::isfinite(s_out_l) || std::abs(s_out_l) < 1e-18f) s_out_l = 0.0f;
-            if (!std::isfinite(s_out_r) || std::abs(s_out_r) < 1e-18f) s_out_r = 0.0f;
 
             out_l[i] = s_out_l;
             if (out_chans > 1 && out_r != out_l) {

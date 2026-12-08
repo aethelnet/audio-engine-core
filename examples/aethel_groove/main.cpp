@@ -3,7 +3,9 @@
 #include "mixer_view.hpp"
 #include "mod_tab_view.hpp"
 #include "pattern_matrix_view.hpp"
+#include "sample_editor_view.hpp"
 #include "sound_and_browser.hpp"
+#include "synth_view.hpp"
 #include "tracker_view.hpp"
 
 #include "audio_core/ui/theme.hpp"
@@ -18,9 +20,21 @@
 #include "imgui_impl_opengl3.h"
 
 #include <algorithm>
+#include <atomic>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -32,9 +46,17 @@ void on_files_dropped(GLFWwindow* /*window*/, int count, const char** paths) {
     for (int i = 0; i < count; ++i) {
         if (!paths[i]) continue;
         std::string p(paths[i]);
-        if (target_ch >= aethel_groove::kNumChannels) target_ch = 0;
-        g_drop_app->load_sample_into_channel(target_ch, p);
-        ++target_ch;
+        std::string ext = std::filesystem::path(p).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) {
+            return static_cast<char>(std::tolower(ch));
+        });
+        if (ext == ".wasm") {
+            g_drop_app->load_wasm_auto(g_drop_app->selected_ch, p);
+        } else {
+            if (target_ch >= g_drop_app->num_channels) target_ch = 0;
+            g_drop_app->load_sample_into_channel(target_ch, p);
+            ++target_ch;
+        }
     }
 }
 
@@ -49,10 +71,10 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || io.KeyCtrl || io.KeyShift) return;
 
-    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) {
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket) || ImGui::IsKeyPressed(ImGuiKey_KeypadDivide)) {
         app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 5);
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) {
+    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket) || ImGui::IsKeyPressed(ImGuiKey_KeypadMultiply)) {
         app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 5);
     }
 
@@ -71,56 +93,124 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
         ? app.tracker_ch : app.selected_ch;
     auto& ch = app.channels[active_ch];
     auto& pat = ch.seq->pattern(app.active_pattern);
+    const bool use_slice_keys =
+        (ch.kind == aethel_groove::ChannelKind::SampleSlot &&
+         ch.seq->clip() && ch.seq->clip()->slices().size() > 1 &&
+         (app.view == aethel_groove::Perspective::SampleEditor || ch.sample_keys_as_slices));
 
-    // 1. Key-Down -> Note-On (quantized to active Scale Lock if enabled!)
+    // 1. Key-Down -> Note-On (or direct MPC/Renoise Slice-to-Keys Trigger!)
     for (int k = 0; k < kKeyCount; ++k) {
         if (ImGui::IsKeyPressed(kPianoKeys[k].key, false)) {
+            if (use_slice_keys) {
+                const int n_sl = static_cast<int>(ch.seq->clip()->slices().size());
+                const int max_bank = std::max(0, (n_sl - 1) / 16);
+                app.sample_pad_bank = std::clamp(app.sample_pad_bank, 0, max_bank);
+                const int sl_idx = (app.sample_pad_bank * 16) + k;
+                if (sl_idx < n_sl) {
+                    app.sample_sel_slice = sl_idx;
+                    app.audition_slice(active_ch, sl_idx, 0.92f);
+                    if (app.rec_armed) {
+                        if (app.is_playing) {
+                            const int live_s = static_cast<int>(app.live_step_index());
+                            pat.set_step(static_cast<size_t>(live_s), static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
+                            app.selected_step = live_s;
+                            app.tracker_row = live_s;
+                        } else if (app.view == aethel_groove::Perspective::RenoiseTracker) {
+                            app.push_undo("Enter Slice");
+                            const int r = app.tracker_row;
+                            pat.set_step(static_cast<size_t>(r), static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
+                            app.selected_ch = active_ch;
+                            app.selected_step = r;
+                            app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
+                        } else if (app.view == aethel_groove::Perspective::FlRack) {
+                            app.push_undo("Enter Slice");
+                            const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
+                            pat.set_step(static_cast<size_t>(s), static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
+                            app.selected_step = (s + 1) % app.num_steps;
+                            app.tracker_row = app.selected_step;
+                        }
+                    } else if (app.view == aethel_groove::Perspective::FlRack && io.KeyAlt) {
+                        const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
+                        pat.set_step(static_cast<size_t>(s), static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
+                    }
+                }
+                break;
+            }
             const int raw_midi = std::clamp((app.tracker_octave + 1) * 12 + kPianoKeys[k].semitone_offset, 12, 96);
             const int midi = aethel_groove::quantize_midi_to_scale(raw_midi, app.scale_root, app.scale_type);
             app.held_key_index = k;
             app.held_key_midi = midi;
             app.audition_channel(active_ch, midi, 0.90f, true);
 
-            if (app.view == aethel_groove::Perspective::RenoiseTracker) {
-                const int r = app.tracker_row;
-                auto& st = pat.steps[r];
-                const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
-                const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
-                pat.set_step(static_cast<size_t>(r), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
-                             100, false, 0.0f, 0.0f, 0.0f, 0,
-                             prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
-                             0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
-                app.selected_ch = active_ch;
-                app.selected_step = r;
-                app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
-            } else if (io.KeyAlt) {
-                // Alt + Key in FL Rack -> directly pitch-lock the selected step!
+            if (app.rec_armed) {
+                if (app.is_playing) {
+                    // Live quantized recording in Tracker, FL Rack & Synth Editor!
+                    const int live_s = static_cast<int>(app.live_step_index());
+                    pat.set_step(static_cast<size_t>(live_s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
+                    app.rec_note_on_step = live_s;
+                    app.selected_step = live_s;
+                    app.tracker_row = live_s;
+                } else if (app.view == aethel_groove::Perspective::RenoiseTracker) {
+                    // Renoise Step-Entry (ONLY when Edit/Rec Mode [ESC] is ARMED!)
+                    app.push_undo("Enter Note");
+                    const int r = app.tracker_row;
+                    auto& st = pat.steps[r];
+                    const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
+                    const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
+                    pat.set_step(static_cast<size_t>(r), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
+                                 100, false, 0.0f, 0.0f, 0.0f, 0,
+                                 prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
+                                 0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
+                    app.selected_ch = active_ch;
+                    app.selected_step = r;
+                    app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
+                } else if (app.view == aethel_groove::Perspective::FlRack) {
+                    // FL Rack Keyboard Step-Entry into clicked slot (auto-advances!)
+                    app.push_undo("Enter FL Step");
+                    const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
+                    auto& st = pat.steps[s];
+                    const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
+                    const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
+                    pat.set_step(static_cast<size_t>(s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
+                                 100, false, 0.0f, 0.0f, 0.0f, 0,
+                                 prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
+                                 0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
+                    app.selected_step = (s + 1) % app.num_steps;
+                    app.tracker_row = app.selected_step;
+                }
+            } else if (app.view == aethel_groove::Perspective::FlRack && io.KeyAlt) {
+                // Alt + Key in FL Rack -> directly pitch-lock the selected step even in Jam mode!
                 const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
                 if (!pat.steps[s].active) {
                     pat.set_step(static_cast<size_t>(s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
                 } else {
                     pat.steps[s].pitch_ratio = aethel_groove::midi_to_pitch_ratio(midi);
                 }
-            } else if (app.rec_armed && app.is_playing) {
-                // Live quantized step recording in FL Rack!
-                const int live_s = static_cast<int>(ch.seq->current_step_index() % static_cast<uint32_t>(app.num_steps));
-                pat.set_step(static_cast<size_t>(live_s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
-                app.rec_note_on_step = live_s;
-                app.selected_step = live_s;
-                app.tracker_row = live_s;
             }
             break;
         }
     }
 
-    // 2. Key-Up -> Real Note-Off (ADSR Release + live REC OFF placement!)
+    // 2. Key-Up -> Real Note-Off ONLY for Synths, ADSR-gated samples, or looped clips!
+    // (One-Shot samples & drum slices MUST ring out naturally on key release!)
     if (app.held_key_index >= 0 && app.held_key_index < kKeyCount) {
         if (ImGui::IsKeyReleased(kPianoKeys[app.held_key_index].key)) {
-            app.release_channel(active_ch);
-            if (app.view == aethel_groove::Perspective::FlRack && app.rec_armed && app.is_playing) {
-                const int live_s = static_cast<int>(ch.seq->current_step_index() % static_cast<uint32_t>(app.num_steps));
-                if (live_s != app.rec_note_on_step && !pat.steps[live_s].active) {
-                    pat.set_note_off(static_cast<size_t>(live_s));
+            const bool is_synth_drone = (ch.kind == aethel_groove::ChannelKind::SynthVoice &&
+                                         ch.synth && ch.synth->drone_hold.load(std::memory_order_relaxed));
+            const bool gated_voice = !is_synth_drone &&
+                                     ((ch.kind == aethel_groove::ChannelKind::SynthVoice) ||
+                                      ch.seq->is_amp_env_enabled() ||
+                                      ch.seq->is_loop_clip());
+            if (gated_voice) {
+                app.release_channel(active_ch);
+                if ((app.view == aethel_groove::Perspective::FlRack ||
+                     app.view == aethel_groove::Perspective::RenoiseTracker ||
+                     app.view == aethel_groove::Perspective::SynthEditor) &&
+                    app.rec_armed && app.is_playing) {
+                    const int live_s = static_cast<int>(app.live_step_index());
+                    if (live_s != app.rec_note_on_step && !pat.steps[live_s].active) {
+                        pat.set_note_off(static_cast<size_t>(live_s));
+                    }
                 }
             }
             app.held_key_index = -1;
@@ -130,9 +220,121 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
     }
 }
 
+std::filesystem::path get_executable_dir(const char* argv0) {
+    std::error_code ec;
+#if defined(_WIN32)
+    char buf[MAX_PATH * 4]{};
+    DWORD len = GetModuleFileNameA(nullptr, buf, static_cast<DWORD>(sizeof(buf) - 1));
+    if (len > 0 && len < sizeof(buf)) {
+        return std::filesystem::path(buf).parent_path();
+    }
+#elif defined(__linux__)
+    auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && !exe.empty()) return exe.parent_path();
+#endif
+    if (argv0 && *argv0) {
+        auto p = std::filesystem::weakly_canonical(std::filesystem::path(argv0), ec);
+        if (!ec && !p.empty()) return p.parent_path();
+    }
+    return std::filesystem::current_path(ec);
+}
+
+std::string resolve_font_path(const std::filesystem::path& exe_dir, const char* filename) {
+    std::error_code ec;
+    const std::filesystem::path candidates[] = {
+        exe_dir / "fonts" / filename,
+        std::filesystem::path("fonts") / filename,
+        std::filesystem::path("third_party/imgui/misc/fonts") / filename,
+        exe_dir / "third_party/imgui/misc/fonts" / filename,
+    };
+    for (const auto& c : candidates) {
+        if (std::filesystem::is_regular_file(c, ec)) return c.string();
+    }
+    return {};
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // Ensure portable releases (e.g., Windows ZIP) always resolve ./plugins and ./fonts next to the .exe
+    const std::filesystem::path exe_dir = get_executable_dir(argc > 0 ? argv[0] : nullptr);
+    {
+        std::error_code ec;
+        if (!std::filesystem::is_directory("plugins/wasm", ec) &&
+            std::filesystem::is_directory(exe_dir / "plugins/wasm", ec)) {
+            std::filesystem::current_path(exe_dir, ec);
+        }
+    }
+
+    // Headless self-test mode: verify all compiled Sovereign .wasm plugins inside wasm3!
+    if (argc > 1 && std::string(argv[1]) == "--verify-wasm") {
+        const char* plugins[4] = {
+            "plugins/wasm/dub_delay.wasm",
+            "plugins/wasm/plate_reverb.wasm",
+            "plugins/wasm/stereo_chorus.wasm",
+            "plugins/wasm/wavefolder.wasm"
+        };
+        int ok_count = 0;
+        std::array<float, 512> buf_l{}, buf_r{};
+        for (const char* path : plugins) {
+            aethel_groove::WasmFxBridge fx;
+            if (!fx.load_plugin(path, 48000)) {
+                std::cerr << "[FAIL] Could not load " << path << "\n";
+                return 1;
+            }
+            for (size_t i = 0; i < 512; ++i) {
+                const float v = (i < 64) ? std::sin(static_cast<float>(i) * 0.15f) * 0.5f : 0.0f;
+                buf_l[i] = v; buf_r[i] = v;
+            }
+            for (int blk = 0; blk < 4; ++blk) fx.process_stereo(buf_l.data(), buf_r.data(), 512);
+            if (fx.has_fault()) {
+                std::cerr << "[FAIL] Trap in " << path << " (traps=" << fx.trap_count() << ")\n";
+                return 1;
+            }
+            std::cout << "[OK] " << path << " (" << fx.num_params() << " params:";
+            for (int p = 0; p < fx.num_params(); ++p) std::cout << " " << fx.param_label(p);
+            std::cout << ", traps=0)\n";
+            ++ok_count;
+        }
+        const char* synths[3] = {
+            "plugins/wasm_synths/fm_dx_bell.wasm",
+            "plugins/wasm_synths/karplus_pluck.wasm",
+            "plugins/wasm_synths/acid_303.wasm"
+        };
+        int synth_ok = 0;
+        for (const char* spath : synths) {
+            aethel_groove::ChannelSynthEngine eng;
+            eng.init(48000);
+            if (!eng.load_wasm_synth(spath, 48000)) {
+                std::cerr << "[FAIL] Could not load synth " << spath << "\n";
+                return 1;
+            }
+            eng.note_on(220.0f, 0.92f, 0.0f, 20000.0f, 0.707f, audio_core::dsp::FilterType::Lowpass, 0.0f, 0.0f, 48000);
+            float peak = 0.0f;
+            for (int blk = 0; blk < 6; ++blk) {
+                if (blk == 4) eng.note_off();
+                eng.render_stereo(buf_l.data(), buf_r.data(), 512);
+                for (size_t i = 0; i < 512; ++i) {
+                    if (!std::isfinite(buf_l[i]) || !std::isfinite(buf_r[i])) {
+                        std::cerr << "[FAIL] Non-finite sample in " << spath << "\n";
+                        return 1;
+                    }
+                    peak = std::max(peak, std::max(std::abs(buf_l[i]), std::abs(buf_r[i])));
+                }
+            }
+            if (eng.wasm_has_fault() || peak < 0.01f) {
+                std::cerr << "[FAIL] Synth " << spath << " fault=" << eng.wasm_has_fault() << " peak=" << peak << "\n";
+                return 1;
+            }
+            std::cout << "[OK] " << spath << " (" << eng.wasm_num_params() << " params:";
+            for (int p = 0; p < eng.wasm_num_params(); ++p) std::cout << " " << eng.wasm_param_label(p);
+            std::cout << ", peak=" << peak << ", traps=0)\n";
+            ++synth_ok;
+        }
+        std::cout << "[SUCCESS] Verified " << ok_count << "/4 WASM3 FX + " << synth_ok << "/3 WASM3 Synths!\n";
+        return 0;
+    }
+
     if (!glfwInit()) {
         std::cerr << "[Aethel Groove] Failed to initialize GLFW.\n";
         return 1;
@@ -141,8 +343,24 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
+    // Responsive initial window sizing: automatically fits smaller laptops & 4K screens!
+    int init_w = 1520;
+    int init_h = 920;
+    float monitor_dpi = 1.0f;
+    if (GLFWmonitor* mon = glfwGetPrimaryMonitor()) {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        glfwGetMonitorWorkarea(mon, &wx, &wy, &ww, &wh);
+        if (ww >= 800 && wh >= 600) {
+            init_w = std::clamp(ww - 40, 960, 1680);
+            init_h = std::clamp(wh - 64, 660, 1020);
+        }
+        float sx = 1.0f, sy = 1.0f;
+        glfwGetMonitorContentScale(mon, &sx, &sy);
+        if (sx > 0.5f && sx < 4.0f) monitor_dpi = sx;
+    }
+
     GLFWwindow* window = glfwCreateWindow(
-        1480, 900, "AETHEL GROOVE // FL Channel Rack <-> Renoise Tracker", nullptr, nullptr);
+        init_w, init_h, "AETHEL GROOVE // FL Channel Rack <-> Renoise Tracker", nullptr, nullptr);
     if (!window) {
         std::cerr << "[Aethel Groove] Failed to create GLFW window.\n";
         glfwTerminate();
@@ -152,16 +370,71 @@ int main() {
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
+    // Also query window-level content scale (Wayland / X11 fractional scaling)
+    {
+        float wx_s = 1.0f, wy_s = 1.0f;
+        glfwGetWindowContentScale(window, &wx_s, &wy_s);
+        if (wx_s > 0.5f && wx_s < 4.0f) monitor_dpi = std::max(monitor_dpi, wx_s);
+    }
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    audio_core::ui::apply_architect_desk_theme();
+    // NOTE: Do NOT enable ImGuiConfigFlags_NavEnableKeyboard in a DAW!
+    // Otherwise pressing SPACE (Play/Stop) or Enter re-clicks the last focused button
+    // (e.g. reloading a .wasm synth and wiping parameters!). InputText works natively without it.
+
+    // Pre-bake 5 razor-sharp TrueType font tiers (90% / 100% / 115% / 130% / 150%)
+    // using bundled Roboto-Medium (UI) + Cousine-Regular (Tracker Monospace)!
+    std::array<ImFont*, aethel_groove::GrooveApp::kNumUiScales> ui_fonts{};
+    std::array<ImFont*, aethel_groove::GrooveApp::kNumUiScales> mono_fonts{};
+    const std::string ui_font_path = resolve_font_path(exe_dir, "Roboto-Medium.ttf");
+    const std::string mono_font_path = resolve_font_path(exe_dir, "Cousine-Regular.ttf");
+    const bool has_ui_ttf = !ui_font_path.empty();
+    const bool has_mono_ttf = !mono_font_path.empty();
+    for (int t = 0; t < aethel_groove::GrooveApp::kNumUiScales; ++t) {
+        const float sc_val = aethel_groove::GrooveApp::kUiScaleValues[t];
+        ImFontConfig cfg{};
+        cfg.OversampleH = 2;
+        cfg.OversampleV = 2;
+        cfg.PixelSnapH = true;
+        if (has_ui_ttf) {
+            ui_fonts[t] = io.Fonts->AddFontFromFileTTF(ui_font_path.c_str(), std::round(15.5f * sc_val), &cfg);
+        } else {
+            ui_fonts[t] = io.Fonts->AddFontDefault();
+        }
+        if (has_mono_ttf) {
+            mono_fonts[t] = io.Fonts->AddFontFromFileTTF(mono_font_path.c_str(), std::round(15.0f * sc_val), &cfg);
+        } else {
+            mono_fonts[t] = ui_fonts[t];
+        }
+    }
+
+    aethel_groove::GrooveApp app;
+    app.apply_ui_scale_cb = [&io, &ui_fonts, &mono_fonts, &app](int tier) {
+        const int idx = std::clamp(tier, 0, aethel_groove::GrooveApp::kNumUiScales - 1);
+        const float sc_val = aethel_groove::GrooveApp::kUiScaleValues[idx];
+        audio_core::ui::apply_architect_desk_theme(sc_val);
+        if (ui_fonts[idx]) io.FontDefault = ui_fonts[idx];
+        app.mono_font = mono_fonts[idx];
+    };
+
+    // Load saved UI zoom tier OR auto-select comfortable tier from OS HiDPI scale!
+    if (!app.load_ui_prefs()) {
+        int auto_tier = 1; // 100% crisp 15.5px Roboto on standard 1080p
+        if (monitor_dpi >= 1.75f) auto_tier = 4;      // 150%
+        else if (monitor_dpi >= 1.35f) auto_tier = 3; // 130%
+        else if (monitor_dpi >= 1.10f) auto_tier = 2; // 115%
+        app.ui_scale_idx = auto_tier;
+        app.ui_scale = aethel_groove::GrooveApp::kUiScaleValues[auto_tier];
+        // On compact screens (< 1280px), start with Matrix tucked so the stage is immediately wide
+        if (init_w < 1260) app.show_matrix = false;
+    }
+    app.apply_ui_scale_cb(app.ui_scale_idx);
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 130");
 
-    aethel_groove::GrooveApp app;
     app.init();
     g_drop_app = &app;
     glfwSetDropCallback(window, on_files_dropped);
@@ -189,28 +462,51 @@ int main() {
             if (ok) app.status_banner = "Audio Output -> " + pw.active_master_sink_display_name();
             return ok;
         };
+        app.set_audio_render_paused = [&pw](bool paused) {
+            pw.set_render_paused(paused);
+        };
         std::cout << "[Aethel Groove] Audio active: Native PipeWire 0.3 stream running!" << std::endl;
     }
 #endif
 
     std::unique_ptr<audio_core::DesktopBackend> desktop_backend;
     audio_core::AudioBuffer desktop_buf(2, 2048);
+    std::atomic<bool> desktop_paused{false};
     if (!pw_online) {
         desktop_backend = std::make_unique<audio_core::DesktopBackend>();
-        desktop_backend->set_callback([&app, &desktop_buf](audio_core::Sample* out, uint32_t frames, uint32_t chs) {
-            const uint32_t safe_frames = std::min(frames, desktop_buf.num_frames());
-            auto view = desktop_buf.view();
-            app.mixer.render(view);
-            for (uint32_t f = 0; f < safe_frames; ++f) {
-                for (uint32_t ch = 0; ch < chs; ++ch) {
-                    out[f * chs + ch] = (ch < 2) ? view.channel(ch)[f] : 0.0f;
+        app.set_audio_render_paused = [&desktop_paused](bool paused) {
+            desktop_paused.store(paused, std::memory_order_release);
+        };
+        desktop_backend->set_callback([&app, &desktop_buf, &desktop_paused](audio_core::Sample* out, uint32_t frames, uint32_t chs) {
+            if (!out || frames == 0 || chs == 0) return;
+            if (desktop_paused.load(std::memory_order_acquire)) {
+                std::fill(out, out + static_cast<size_t>(frames) * chs, 0.0f);
+                return;
+            }
+            uint32_t offset = 0;
+            while (offset < frames) {
+                const uint32_t chunk = std::min(frames - offset, desktop_buf.num_frames());
+                auto view = desktop_buf.view_frames(chunk);
+                app.mixer.render(view);
+                for (uint32_t f = 0; f < chunk; ++f) {
+                    const size_t dst = static_cast<size_t>(offset + f) * chs;
+                    for (uint32_t ch = 0; ch < chs; ++ch) {
+                        out[dst + ch] = (ch < 2) ? view.channel(ch)[f] : 0.0f;
+                    }
                 }
+                offset += chunk;
             }
         });
         if (desktop_backend->init(aethel_groove::GrooveApp::kSampleRate, 2, aethel_groove::GrooveApp::kBlockFrames) &&
             desktop_backend->start()) {
+#if defined(_WIN32)
+            app.audio_driver_label = "Windows WASAPI";
+#elif defined(__APPLE__)
+            app.audio_driver_label = "macOS CoreAudio";
+#else
             app.audio_driver_label = "Desktop ALSA/PA";
-            std::cout << "[Aethel Groove] Audio active: DesktopBackend fallback running!" << std::endl;
+#endif
+            std::cout << "[Aethel Groove] Audio active: DesktopBackend running (" << app.audio_driver_label << ")!" << std::endl;
         } else {
             app.audio_driver_label = "No Audio Device";
         }
@@ -223,15 +519,104 @@ int main() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        // Advance bar-quantized Song Sequence Chain when Song Mode is ON
+        // Advance bar-quantized Song Sequence Chain when Song Mode is ON + crash-safe autosave tick
         app.tick_song_sequencer();
+        app.tick_autosave();
 
-        // Global shortcuts (SPACE = Play/Stop, TAB = FL <-> Tracker, F9 = Live REC, Z..M/Q..U = Piano)
+        // Global shortcuts (SPACE, ESC Panic, Renoise Transpose Ctrl/Shift/Alt+F1/F2/F11/F12, F1-F5 Views, F9 REC, Ctrl+Z/Y/S/M)
         if (!io.WantTextInput) {
-            if (ImGui::IsKeyPressed(ImGuiKey_Space)) app.set_playing(!app.is_playing);
+            const int active_ch = (app.view == aethel_groove::Perspective::RenoiseTracker)
+                ? app.tracker_ch : app.selected_ch;
+
+            // Authentic Renoise ESC = Edit/Rec Mode in Tracker & FL Rack;
+            // in Synth Tab ESC = Toggle Modular DRONE / HOLD (keeps ringing across tabs; keys retune base note)!
+            // Shift+ESC or Ctrl+Space = Universal Click-Free Audio Panic (kills drones & tails everywhere)!
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+                if (io.KeyShift) {
+                    app.panic_stop_all_voices(io.KeyCtrl);
+                } else if (app.selection.active || app.sample_has_sel) {
+                    app.selection.clear();
+                    app.sample_has_sel = false;
+                } else if (app.view == aethel_groove::Perspective::SynthEditor &&
+                           app.channels[app.selected_ch].kind == aethel_groove::ChannelKind::SynthVoice) {
+                    app.toggle_synth_drone(app.selected_ch);
+                } else {
+                    app.rec_armed = !app.rec_armed;
+                    app.status_banner = app.rec_armed
+                        ? "EDIT / REC ARMED [ESC] — Keys enter notes/slices into Tracker & FL slots"
+                        : "JAM / PREVIEW MODE [ESC] — Keys play freely without editing pattern";
+                }
+            }
+
+            // Renoise-style Transpose Shortcuts:
+            //   Ctrl + F1/F2   : Selection (or active Track) -1 / +1 semitone (or scale step)
+            //   Ctrl + F11/F12 : Selection (or active Track) -1 / +1 Octave
+            //   Shift+ F1/F2   : Active Track -1 / +1
+            //   Shift+ F11/F12 : Active Track -1 / +1 Octave
+            //   Alt  + F1/F2   : Entire Pattern (all tracks) -1 / +1
+            //   Alt  + F11/F12 : Entire Pattern (all tracks) -1 / +1 Octave
+            if (io.KeyCtrl && !io.KeyAlt) {
+                if (ImGui::IsKeyPressed(ImGuiKey_Z)) {
+                    if (io.KeyShift) app.redo();
+                    else app.undo();
+                } else if (ImGui::IsKeyPressed(ImGuiKey_Y)) {
+                    app.redo();
+                } else if (ImGui::IsKeyPressed(ImGuiKey_S) && !io.KeyShift) {
+                    if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
+                        app.status_banner = "Saved kit [Ctrl+S] -> " + aethel_groove::GrooveApp::default_kit_path();
+                    }
+                } else if (ImGui::IsKeyPressed(ImGuiKey_M)) {
+                    auto* trk = app.channels[active_ch].track;
+                    if (io.KeyShift) {
+                        trk->set_solo(!trk->is_solo());
+                        app.status_banner = "CH" + std::to_string(active_ch + 1) + (trk->is_solo() ? " Solo ON" : " Solo OFF");
+                    } else {
+                        trk->set_mute(!trk->is_muted());
+                        app.status_banner = "CH" + std::to_string(active_ch + 1) + (trk->is_muted() ? " Muted" : " Unmuted");
+                    }
+                } else if (ImGui::IsKeyPressed(ImGuiKey_F1)) {
+                    app.transpose_scope(active_ch, -1, false, false, false);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_F2)) {
+                    app.transpose_scope(active_ch, +1, false, false, false);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_F11)) {
+                    app.transpose_scope(active_ch, -1, true, false, false);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_F12)) {
+                    app.transpose_scope(active_ch, +1, true, false, false);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd)) {
+                    app.set_ui_scale_index(app.ui_scale_idx + 1);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract)) {
+                    app.set_ui_scale_index(app.ui_scale_idx - 1);
+                } else if (ImGui::IsKeyPressed(ImGuiKey_0) || ImGui::IsKeyPressed(ImGuiKey_Keypad0)) {
+                    app.set_ui_scale_index(1);
+                }
+            } else if (io.KeyShift && !io.KeyCtrl && !io.KeyAlt) {
+                if (ImGui::IsKeyPressed(ImGuiKey_F1))       app.transpose_scope(active_ch, -1, false, false, true);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F2))  app.transpose_scope(active_ch, +1, false, false, true);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F11)) app.transpose_scope(active_ch, -1, true,  false, true);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F12)) app.transpose_scope(active_ch, +1, true,  false, true);
+            } else if (io.KeyAlt && !io.KeyCtrl && !io.KeyShift) {
+                if (ImGui::IsKeyPressed(ImGuiKey_F1))       app.transpose_scope(active_ch, -1, false, true, false);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F2))  app.transpose_scope(active_ch, +1, false, true, false);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F11)) app.transpose_scope(active_ch, -1, true,  true, false);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F12)) app.transpose_scope(active_ch, +1, true,  true, false);
+            } else if (!io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
+                // Clean 4-Group Hero Navigation (F1 Sequencer | F2 Instrument | F3 Mod/Auto | F4 Mixer)
+                // Remembers last sub-view when returning; pressing again toggles sub-view!
+                if (ImGui::IsKeyPressed(ImGuiKey_F1))      app.switch_to_tab_group(0);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F2)) app.switch_to_tab_group(1);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F3)) app.switch_to_tab_group(2);
+                else if (ImGui::IsKeyPressed(ImGuiKey_F4)) app.switch_to_tab_group(3);
+            }
+
+            if (ImGui::IsKeyPressed(ImGuiKey_Space)) {
+                if (io.KeyCtrl) app.panic_stop_all_voices(false);
+                else app.set_playing(!app.is_playing);
+            }
             if (ImGui::IsKeyPressed(ImGuiKey_Tab)) {
                 if (app.view == aethel_groove::Perspective::Modulation ||
-                    app.view == aethel_groove::Perspective::Mixer) {
+                    app.view == aethel_groove::Perspective::Mixer ||
+                    app.view == aethel_groove::Perspective::SampleEditor ||
+                    app.view == aethel_groove::Perspective::SynthEditor) {
                     app.view = app.last_seq_view;
                 } else {
                     app.view = (app.view == aethel_groove::Perspective::FlRack)
@@ -254,60 +639,122 @@ int main() {
         ImGui::Begin("##AethelGrooveRoot", nullptr, root_flags);
 
         // ====================================================================
-        // TOP BAR
+        // RESPONSIVE 2-ROW ARCHITECTURAL TOP BAR (Zero Clipping on Any Screen!)
+        //   Row 1: Transport (PLAY, REC, PANIC, BPM, Swing, Steps, Scale) + Zoom/Save/Load/?
+        //   Row 2: Big Hero 6-Tab Navigation (FL RACK..MIXER) + Left/Right Dock Toggles
         // ====================================================================
+        const float hh = app.hero_btn_h();
+        const float rh = app.btn_h();
+        const float win_w = ImGui::GetContentRegionAvail().x;
+        const bool compact_w = (win_w < app.sc(1040.0f));
+
+        // --- TOP BAR ROW 1: TRANSPORT & GLOBAL ---
         const bool was_playing = app.is_playing;
         if (was_playing) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.64f, 0.34f, 0.95f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button(was_playing ? "STOP [SPACE]" : "PLAY [SPACE]", ImVec2(110.0f, 30.0f))) {
+        if (ImGui::Button(was_playing ? "STOP [SPACE]" : "PLAY [SPACE]", ImVec2(0.0f, hh))) {
             app.set_playing(!was_playing);
         }
         if (was_playing) ImGui::PopStyleColor(2);
 
-        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SameLine(0.0f, app.sc(5.0f));
         const bool was_rec = app.rec_armed;
         if (was_rec) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.18f, 0.20f, 0.95f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("REC [F9]", ImVec2(72.0f, 30.0f))) {
+        if (ImGui::Button(was_rec ? "EDIT [ESC]: ON" : "EDIT [ESC]", ImVec2(0.0f, hh))) {
             app.rec_armed = !was_rec;
         }
         if (was_rec) ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Live Keyboard Record (Z..M / Q..U) into FL Rack including OFF on Key-Up");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Renoise Edit/Rec Mode (ESC or F9)\nON: Keys write notes/slices into Tracker & FL slots (live rec when playing)\nOFF: Jam/Preview freely without editing pattern");
 
-        ImGui::SameLine(0.0f, 10.0f);
-        ImGui::SetNextItemWidth(92.0f);
-        if (ImGui::SliderFloat("BPM", &app.bpm, 60.0f, 200.0f, "%.1f")) {
+        ImGui::SameLine(0.0f, app.sc(5.0f));
+        if (ImGui::Button("Panic [S-ESC]", ImVec2(0.0f, hh))) {
+            app.panic_stop_all_voices(false);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click-free Audio Panic (Shift+ESC or Ctrl+Space): stop all ringing samples & synth tails");
+
+        ImGui::SameLine(0.0f, app.sc(10.0f));
+        ImGui::SetNextItemWidth(app.sc(102.0f));
+        if (ImGui::DragFloat("##bpm", &app.bpm, 0.25f, 40.0f, 240.0f, "BPM %.1f")) {
+            app.bpm = std::clamp(app.bpm, 40.0f, 240.0f);
             app.mixer.clock().set_bpm(app.bpm);
         }
+        if (ImGui::IsItemHovered() && (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+            ImGui::OpenPopup("##BpmTypePopup");
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Drag to adjust BPM | Double-Click, Right-Click or Ctrl+Click to type exact BPM + Tap Tempo");
+        }
+        if (ImGui::BeginPopup("##BpmTypePopup")) {
+            static float s_bpm_edit = 124.0f;
+            static std::chrono::steady_clock::time_point s_last_tap{};
+            static bool s_has_tap = false;
+            if (ImGui::IsWindowAppearing()) {
+                s_bpm_edit = app.bpm;
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::TextDisabled("SET TEMPO (BPM)");
+            ImGui::SetNextItemWidth(app.sc(110.0f));
+            if (ImGui::InputFloat("##bpm_in", &s_bpm_edit, 0.0f, 0.0f, "%.1f", ImGuiInputTextFlags_EnterReturnsTrue)) {
+                app.bpm = std::clamp(s_bpm_edit, 40.0f, 240.0f);
+                app.mixer.clock().set_bpm(app.bpm);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            if (ImGui::Button("OK", ImVec2(0.0f, app.sm_btn_h()))) {
+                app.bpm = std::clamp(s_bpm_edit, 40.0f, 240.0f);
+                app.mixer.clock().set_bpm(app.bpm);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Button("-1##bm", ImVec2(app.sc(34.0f), app.sm_btn_h()))) {
+                app.bpm = std::clamp(app.bpm - 1.0f, 40.0f, 240.0f);
+                s_bpm_edit = app.bpm;
+                app.mixer.clock().set_bpm(app.bpm);
+            }
+            ImGui::SameLine(0.0f, app.sc(3.0f));
+            if (ImGui::Button("+1##bp", ImVec2(app.sc(34.0f), app.sm_btn_h()))) {
+                app.bpm = std::clamp(app.bpm + 1.0f, 40.0f, 240.0f);
+                s_bpm_edit = app.bpm;
+                app.mixer.clock().set_bpm(app.bpm);
+            }
+            ImGui::SameLine(0.0f, app.sc(6.0f));
+            if (ImGui::Button("TAP", ImVec2(app.sc(52.0f), app.sm_btn_h()))) {
+                const auto now = std::chrono::steady_clock::now();
+                if (s_has_tap) {
+                    const double dt = std::chrono::duration<double>(now - s_last_tap).count();
+                    if (dt > 0.22 && dt < 1.8) {
+                        const float tap_bpm = static_cast<float>(std::round((60.0 / dt) * 10.0) * 0.1);
+                        app.bpm = std::clamp(tap_bpm, 40.0f, 240.0f);
+                        s_bpm_edit = app.bpm;
+                        app.mixer.clock().set_bpm(app.bpm);
+                    }
+                }
+                s_last_tap = now;
+                s_has_tap = true;
+            }
+            ImGui::EndPopup();
+        }
 
-        ImGui::SameLine(0.0f, 8.0f);
-        ImGui::SetNextItemWidth(72.0f);
+        ImGui::SameLine(0.0f, app.sc(6.0f));
+        ImGui::SetNextItemWidth(app.sc(78.0f));
         float swing_pct = app.swing * 100.0f;
-        if (ImGui::SliderFloat("Swg", &swing_pct, 0.0f, 75.0f, "%.0f%%")) {
+        if (ImGui::SliderFloat("##swg", &swing_pct, 0.0f, 75.0f, "Swg %.0f%%")) {
             app.swing = swing_pct * 0.01f;
             app.sync_pattern_meta();
         }
 
-        ImGui::SameLine(0.0f, 8.0f);
-        if (ImGui::Button(app.num_steps == 16 ? "16 ST" : "32 ST", ImVec2(50.0f, 30.0f))) {
-            app.num_steps = (app.num_steps == 16) ? 32 : 16;
-            app.selected_step = std::min(app.selected_step, app.num_steps - 1);
-            app.tracker_row = std::min(app.tracker_row, app.num_steps - 1);
-            app.sync_pattern_meta();
-        }
-
-        // Compact Scale Lock (Tonleiter) Selector Pill -> CAD Popup
-        ImGui::SameLine(0.0f, 8.0f);
+        // Scale Lock (Tonleiter) Selector Pill -> CAD Popup
+        ImGui::SameLine(0.0f, app.sc(6.0f));
         const bool scale_on = (app.scale_type > 0);
         if (scale_on) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        char scl_lbl[32];
+        char scl_lbl[36];
         if (scale_on) {
             std::snprintf(scl_lbl, sizeof(scl_lbl), "Scale: %s %s",
                           aethel_groove::kRootNames[app.scale_root],
@@ -315,35 +762,35 @@ int main() {
         } else {
             std::snprintf(scl_lbl, sizeof(scl_lbl), "Scale: Off");
         }
-        if (ImGui::Button(scl_lbl, ImVec2(118.0f, 30.0f))) ImGui::OpenPopup("##ScalePopup");
+        if (ImGui::Button(scl_lbl, ImVec2(0.0f, hh))) ImGui::OpenPopup("##ScalePopup");
         if (scale_on) ImGui::PopStyleColor(2);
         if (ImGui::BeginPopup("##ScalePopup")) {
             ImGui::TextDisabled("TONLEITER / SCALE LOCK");
             ImGui::Separator();
             ImGui::TextDisabled("Root Note:");
             for (int r = 0; r < 12; ++r) {
-                if (r % 6 != 0) ImGui::SameLine(0.0f, 3.0f);
+                if (r % 6 != 0) ImGui::SameLine(0.0f, app.sc(4.0f));
                 const bool is_r = (app.scale_root == r);
                 if (is_r) {
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
                 }
-                if (ImGui::Button(aethel_groove::kRootNames[r], ImVec2(32.0f, 22.0f))) {
+                if (ImGui::Button(aethel_groove::kRootNames[r], ImVec2(app.sc(38.0f), app.btn_h()))) {
                     app.scale_root = r;
-                    if (app.scale_type == 0) app.scale_type = 1; // auto-activate Minor when clicking root!
+                    if (app.scale_type == 0) app.scale_type = 1;
                 }
                 if (is_r) ImGui::PopStyleColor(2);
             }
             ImGui::Separator();
             ImGui::TextDisabled("Scale:");
             for (int t = 0; t < aethel_groove::kNumScaleTypes; ++t) {
-                if (ImGui::Selectable(aethel_groove::kScaleNames[t], app.scale_type == t)) {
+                if (ImGui::Selectable(aethel_groove::kScaleNames[t], app.scale_type == t, 0, ImVec2(0.0f, app.sm_btn_h()))) {
                     app.scale_type = t;
                 }
             }
             if (app.scale_type > 0) {
                 ImGui::Separator();
-                if (ImGui::Button("Fit Active Track / Selection to Scale", ImVec2(-1.0f, 24.0f))) {
+                if (ImGui::Button("Fit Active Track / Selection to Scale", ImVec2(-1.0f, app.btn_h()))) {
                     app.quantize_selection_to_scale();
                     ImGui::CloseCurrentPopup();
                 }
@@ -351,110 +798,208 @@ int main() {
             ImGui::EndPopup();
         }
 
-        // HERO 4-TAB NAVIGATION: FL RACK | TRACKER [TAB] | MODULATOR | MIXER
-        ImGui::SameLine(0.0f, 10.0f);
-        const bool is_fl  = (app.view == aethel_groove::Perspective::FlRack);
-        const bool is_trk = (app.view == aethel_groove::Perspective::RenoiseTracker);
-        const bool is_mod = (app.view == aethel_groove::Perspective::Modulation);
-        const bool is_mix = (app.view == aethel_groove::Perspective::Mixer);
+        // Right group of Row 1: UI Zoom [A- | 100% | A+] + Save + Load + ?
+        if (!compact_w) {
+            ImGui::SameLine(0.0f, app.sc(12.0f));
+        }
+        if (ImGui::Button("A-", ImVec2(app.sc(32.0f), hh))) {
+            app.set_ui_scale_index(app.ui_scale_idx - 1);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Smaller UI (Ctrl + -)");
+        ImGui::SameLine(0.0f, 2.0f);
+        if (ImGui::Button(aethel_groove::GrooveApp::kUiScaleLabels[app.ui_scale_idx], ImVec2(0.0f, hh))) {
+            ImGui::OpenPopup("##UiScalePopup");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("UI Size / Touch Comfort (Ctrl+ / Ctrl- / Ctrl+0)");
+        if (ImGui::BeginPopup("##UiScalePopup")) {
+            ImGui::TextDisabled("UI SCALE (MULTI-DEVICE)");
+            ImGui::Separator();
+            const char* tier_desc[5] = {
+                "90%  - Compact (720p)",
+                "100% - Standard (1080p)",
+                "115% - Comfort (Laptop)",
+                "130% - Large (HiDPI / Relaxed)",
+                "150% - Touch / 4K / Couch"
+            };
+            for (int t = 0; t < aethel_groove::GrooveApp::kNumUiScales; ++t) {
+                if (ImGui::Selectable(tier_desc[t], app.ui_scale_idx == t, 0, ImVec2(0.0f, app.sm_btn_h()))) {
+                    app.set_ui_scale_index(t);
+                }
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine(0.0f, 2.0f);
+        if (ImGui::Button("A+", ImVec2(app.sc(32.0f), hh))) {
+            app.set_ui_scale_index(app.ui_scale_idx + 1);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Larger UI (Ctrl + +)");
 
-        auto tab_btn = [&](const char* label, float w, bool active, aethel_groove::Perspective target, bool is_seq) {
+        ImGui::SameLine(0.0f, app.sc(8.0f));
+        if (ImGui::Button("Save", ImVec2(0.0f, hh))) {
+            if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
+                app.status_banner = "Saved kit -> " + aethel_groove::GrooveApp::default_kit_path();
+            }
+        }
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("Load", ImVec2(0.0f, hh))) {
+            if (app.load_kit(aethel_groove::GrooveApp::default_kit_path())) {
+                app.status_banner = "Reloaded saved kit.";
+            }
+        }
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("?", ImVec2(app.sc(32.0f), hh))) ImGui::OpenPopup("##ShortcutsPopup");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard Shortcuts (Renoise-Style)");
+        if (ImGui::BeginPopup("##ShortcutsPopup")) {
+            ImGui::TextDisabled("AETHEL GROOVE // KEYBOARD SHORTCUTS (RENOISE-STYLE)");
+            ImGui::Separator();
+            ImGui::BulletText("SPACE             : Play / Stop Transport (Ctrl+Space = Audio Panic)");
+            ImGui::BulletText("ESC / F9          : Renoise Edit/Rec Mode (Tracker/FL) | Synth Tab: Drone/Hold ON/OFF");
+            ImGui::BulletText("Shift + ESC       : Click-free Audio Panic (stop drones, samples & synth tails)");
+            ImGui::BulletText("F1 .. F4 / TAB    : Sequencer (FL<->TRK) | Instrument (SMP<->SYN) | Mod/Auto | Mixer");
+            ImGui::BulletText("Ctrl + / - / 0    : UI Zoom Larger / Smaller / Reset 100%%");
+            ImGui::Separator();
+            ImGui::BulletText("Ctrl + F1 / F2    : Transpose Selection (or Track) -1 / +1");
+            ImGui::BulletText("Ctrl + F11 / F12  : Transpose Selection (or Track) -1 / +1 Octave");
+            ImGui::BulletText("Shift + F1 / F2   : Transpose Whole Track -1 / +1");
+            ImGui::BulletText("Shift + F11 / F12 : Transpose Whole Track -1 / +1 Octave");
+            ImGui::BulletText("Alt + F1 / F2     : Transpose Entire Pattern -1 / +1");
+            ImGui::BulletText("Alt + F11 / F12   : Transpose Entire Pattern -1 / +1 Octave");
+            ImGui::BulletText("Alt + Up / Down   : Transpose Step/Selection (+Shift = Octave)");
+            ImGui::Separator();
+            ImGui::BulletText("Z..M / Q..U       : Play Notes (or Slice Pads in Sample Editor)");
+            ImGui::BulletText("[ / ] or Num / *  : Octave Down / Up");
+            ImGui::BulletText("A / Caps / \\      : Insert Note-Off (=== OFF) in Tracker");
+            ImGui::BulletText("PgUp/PgDn/Home/End: Jump Beat (+/-4 rows) / Top / Bottom");
+            ImGui::BulletText("Sample Editor     : Click=Select | Enter/Alt+Click=Play | ESC=Stop | Left/Right=Slice");
+            ImGui::Separator();
+            ImGui::BulletText("Ctrl + Z / Y      : Undo / Redo");
+            ImGui::BulletText("Ctrl + C / X / V / D / A : Copy / Cut / Paste / Duplicate / Select All");
+            ImGui::BulletText("Ctrl + M / +Shift : Mute / Solo Active Track");
+            ImGui::BulletText("Ctrl + S          : Save Kit");
+            ImGui::BulletText("Right-Click Track / P# : Rename, Color-Code & Pattern Sections");
+            ImGui::EndPopup();
+        }
+
+        // --- TOP BAR ROW 2: CLEAN 4-GROUP HERO NAVIGATION (F1..F4) + DOCK PANELS ---
+        const bool is_fl   = (app.view == aethel_groove::Perspective::FlRack);
+        const bool is_trk  = (app.view == aethel_groove::Perspective::RenoiseTracker);
+        const bool is_seq  = (is_fl || is_trk);
+        const bool is_smp  = (app.view == aethel_groove::Perspective::SampleEditor);
+        const bool is_syn  = (app.view == aethel_groove::Perspective::SynthEditor);
+        const bool is_inst = (is_smp || is_syn);
+        const bool is_mod  = (app.view == aethel_groove::Perspective::Modulation);
+        const bool is_mix  = (app.view == aethel_groove::Perspective::Mixer);
+
+        auto grp_btn = [&](const char* label, bool active, int group, const char* tip) {
             if (active) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.95f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
-            if (ImGui::Button(label, ImVec2(w, 30.0f))) {
-                if (!is_seq && (app.view == aethel_groove::Perspective::FlRack ||
-                                app.view == aethel_groove::Perspective::RenoiseTracker)) {
-                    app.last_seq_view = app.view;
-                }
-                app.view = target;
-                if (is_seq) app.last_seq_view = target;
+            if (ImGui::Button(label, ImVec2(0.0f, rh))) {
+                app.switch_to_tab_group(group);
             }
             if (active) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
         };
 
-        tab_btn("FL RACK",       74.0f, is_fl,  aethel_groove::Perspective::FlRack,         true);
-        ImGui::SameLine(0.0f, 2.0f);
-        tab_btn("TRACKER [TAB]", 104.0f, is_trk, aethel_groove::Perspective::RenoiseTracker, true);
-        ImGui::SameLine(0.0f, 2.0f);
-        tab_btn("MODULATOR",     84.0f, is_mod, aethel_groove::Perspective::Modulation,     false);
-        ImGui::SameLine(0.0f, 2.0f);
-        tab_btn("MIXER",         62.0f, is_mix, aethel_groove::Perspective::Mixer,          false);
+        const bool last_was_trk = (is_seq ? is_trk : (app.last_seq_view == aethel_groove::Perspective::RenoiseTracker));
+        const bool last_was_syn = (is_inst ? is_syn : (app.last_inst_view == aethel_groove::Perspective::SynthEditor));
+
+        const char* seq_lbl = compact_w
+            ? (last_was_trk ? "SEQ:TRK" : "SEQ:FL")
+            : (last_was_trk ? "SEQUENCER · TRK" : "SEQUENCER · FL");
+        const char* inst_lbl = compact_w
+            ? (last_was_syn ? "INST:SYN" : "INST:SMP")
+            : (last_was_syn ? "INSTRUMENT · SYNTH" : "INSTRUMENT · SAMPLE");
+        const char* mod_lbl = compact_w ? "MOD" : "MOD / AUTO";
+        const char* mix_lbl = compact_w ? "MIX" : "MIXER";
+
+        grp_btn(seq_lbl,  is_seq,  0, "F1: Sequencer (remembers FL Rack or Tracker; press again or TAB to toggle)");
+        ImGui::SameLine(0.0f, app.sc(5.0f));
+        grp_btn(inst_lbl, is_inst, 1, "F2: Instrument (remembers Sample or Synth; press again to toggle)");
+        ImGui::SameLine(0.0f, app.sc(5.0f));
+        grp_btn(mod_lbl,  is_mod,  2, "F3: Modulators & Per-Pattern Automation (press again to toggle)");
+        ImGui::SameLine(0.0f, app.sc(5.0f));
+        grp_btn(mix_lbl,  is_mix,  3, "F4: Architectural CAD Mixer & Master Output");
 
         if (is_fl) {
-            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::SameLine(0.0f, app.sc(10.0f));
             const bool was_graph = app.show_graph_editor;
             if (was_graph) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
-            if (ImGui::Button("Graph", ImVec2(50.0f, 30.0f))) app.show_graph_editor = !was_graph;
+            if (ImGui::Button("Graph", ImVec2(0.0f, rh))) {
+                app.show_graph_editor = !was_graph;
+                app.save_ui_prefs();
+            }
             if (was_graph) ImGui::PopStyleColor(2);
         }
 
-        // Left Dock Switcher (Single Slot: Matrix OR Samples -> zero clutter!)
-        ImGui::SameLine(0.0f, 10.0f);
+        // Left & Right Dock Toggles
+        ImGui::SameLine(0.0f, app.sc(12.0f));
         const bool was_mx = app.show_matrix;
-        const int live_p = static_cast<int>(app.channels[0].seq->current_pattern_index());
-        const bool has_qp = app.channels[0].seq->has_queued_pattern();
-        char mx_lbl[28];
+        const int live_p = app.live_pattern_index();
+        const bool has_qp = app.has_queued_pattern_any();
+        char mx_lbl[48];
         if (has_qp) {
             std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix P%d>P%u",
-                          live_p + 1, app.channels[0].seq->queued_pattern_index() + 1);
+                          live_p + 1, app.queued_pattern_any() + 1);
         } else {
-            std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix [P%d]", live_p + 1);
+            const std::string lp_nm = app.pattern_display_name(live_p, true, 12);
+            std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix [%s]", lp_nm.c_str());
         }
         if (was_mx) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button(mx_lbl, ImVec2(92.0f, 30.0f))) {
+        const ImVec2 mx_p0 = ImGui::GetCursorScreenPos();
+        if (ImGui::Button(mx_lbl, ImVec2(0.0f, rh))) {
             app.show_matrix = !was_mx;
             if (app.show_matrix) app.show_browser = false;
+            app.save_ui_prefs();
         }
         if (was_mx) ImGui::PopStyleColor(2);
+        const int live_pcol = app.pattern_meta[std::clamp(live_p, 0, aethel_groove::kMaxPatterns - 1)].color_idx;
+        if (live_pcol >= 0 && live_pcol < aethel_groove::kNumCadColors) {
+            const auto& pc = aethel_groove::kCadPalette[live_pcol];
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(mx_p0.x + 1.0f, mx_p0.y + 2.0f),
+                ImVec2(mx_p0.x + app.sc(4.0f), mx_p0.y + rh - 2.0f),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(pc.r, pc.g, pc.b, 0.98f)), 1.0f);
+        }
 
-        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool was_browser = app.show_browser;
         if (was_browser) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("Samples", ImVec2(64.0f, 30.0f))) {
+        if (ImGui::Button("Samples", ImVec2(0.0f, rh))) {
             app.show_browser = !was_browser;
             if (app.show_browser) app.show_matrix = false;
         }
         if (was_browser) ImGui::PopStyleColor(2);
 
-        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool was_insp = app.show_inspector;
         if (was_insp) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("Inspector", ImVec2(72.0f, 30.0f))) app.show_inspector = !was_insp;
+        if (ImGui::Button("Inspector", ImVec2(0.0f, rh))) {
+            app.show_inspector = !was_insp;
+            app.save_ui_prefs();
+        }
         if (was_insp) ImGui::PopStyleColor(2);
-
-        ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button("Save", ImVec2(46.0f, 30.0f))) {
-            if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                app.status_banner = "Saved kit -> " + aethel_groove::GrooveApp::default_kit_path();
-            }
-        }
-        ImGui::SameLine(0.0f, 3.0f);
-        if (ImGui::Button("Load", ImVec2(46.0f, 30.0f))) {
-            if (app.load_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                app.status_banner = "Reloaded saved kit.";
-            }
-        }
 
         ImGui::Separator();
 
         // ====================================================================
-        // MAIN FULL-HEIGHT WORKSPACE + LEFT DOCK (MATRIX/SAMPLES) + RIGHT INSPECTOR
+        // MAIN FULL-HEIGHT WORKSPACE + RESPONSIVE LEFT DOCK & RIGHT INSPECTOR
         // ====================================================================
-        const float work_h = std::max(260.0f, ImGui::GetContentRegionAvail().y - 24.0f);
+        const float status_h = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
+        const float work_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - status_h);
         ImGui::BeginChild("##MainWorkspaceRow", ImVec2(0.0f, work_h), false);
 
         if (app.show_matrix) {
@@ -465,14 +1010,19 @@ int main() {
             ImGui::SameLine();
         }
 
+        const float insp_w = std::clamp(app.sc(326.0f), 260.0f, vp->Size.x * 0.28f);
         const float main_w = app.show_inspector
-            ? std::max(420.0f, ImGui::GetContentRegionAvail().x - 328.0f)
+            ? std::max(360.0f, ImGui::GetContentRegionAvail().x - insp_w - app.sc(8.0f))
             : 0.0f;
         ImGui::BeginChild("##PrimaryStage", ImVec2(main_w, 0.0f), false);
         if (app.view == aethel_groove::Perspective::FlRack) {
             aethel_groove::render_fl_rack_view(app);
         } else if (app.view == aethel_groove::Perspective::RenoiseTracker) {
             aethel_groove::render_tracker_view(app);
+        } else if (app.view == aethel_groove::Perspective::SampleEditor) {
+            aethel_groove::render_sample_editor_view(app);
+        } else if (app.view == aethel_groove::Perspective::SynthEditor) {
+            aethel_groove::render_synth_editor_view(app);
         } else if (app.view == aethel_groove::Perspective::Modulation) {
             aethel_groove::render_modulation_tab(app);
         } else {
@@ -487,7 +1037,8 @@ int main() {
 
         ImGui::EndChild();
 
-        ImGui::TextDisabled("Oct %d ([/])  |  %s", app.tracker_octave, app.status_banner.c_str());
+        ImGui::TextDisabled("Oct %d ([/])  |  %s  |  %s",
+                            app.tracker_octave, app.autosave_badge.c_str(), app.status_banner.c_str());
 
         ImGui::End();
 
@@ -501,6 +1052,7 @@ int main() {
         glfwSwapBuffers(window);
     }
 
+    app.save_autosave(true);
     app.set_playing(false);
     if (desktop_backend) desktop_backend->stop();
 #if defined(AUDIO_CORE_HAS_PIPEWIRE)

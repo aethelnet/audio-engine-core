@@ -37,11 +37,15 @@ struct WasmDspPlugin::Impl {
     IM3Function fn_supports_sc{nullptr};
     IM3Function fn_get_num_params{nullptr};
     IM3Function fn_get_param_name{nullptr};
+    IM3Function fn_note_on{nullptr};
+    IM3Function fn_note_off{nullptr};
+    IM3Function fn_all_notes_off{nullptr};
 
     uint32_t in_buf_offset{0};
     uint32_t out_buf_offset{0};
     uint32_t sc_buf_offset{0};
     bool sidechain_supported{false};
+    bool is_instrument{false};
     bool loaded{false};
 
     bool has_fault{false};
@@ -65,6 +69,21 @@ struct WasmDspPlugin::Impl {
             env = nullptr;
         }
         loaded = false;
+        is_instrument = false;
+        fn_init = nullptr;
+        fn_process = nullptr;
+        fn_process_sc = nullptr;
+        fn_set_param = nullptr;
+        fn_get_param = nullptr;
+        fn_get_in_buf = nullptr;
+        fn_get_out_buf = nullptr;
+        fn_get_sc_buf = nullptr;
+        fn_supports_sc = nullptr;
+        fn_get_num_params = nullptr;
+        fn_get_param_name = nullptr;
+        fn_note_on = nullptr;
+        fn_note_off = nullptr;
+        fn_all_notes_off = nullptr;
         in_buf_offset = 0;
         out_buf_offset = 0;
         sc_buf_offset = 0;
@@ -136,6 +155,10 @@ bool WasmDspPlugin::load_from_memory(std::span<const uint8_t> wasm_bytes) {
     find_fn(&m_impl->fn_supports_sc, "sov_supports_sidechain", "dsp_supports_sidechain");
     find_fn(&m_impl->fn_get_num_params, "sov_get_num_params", "dsp_get_num_params");
     find_fn(&m_impl->fn_get_param_name, "sov_get_param_name", "dsp_get_param_name");
+    find_fn(&m_impl->fn_note_on, "sov_note_on", "dsp_note_on");
+    find_fn(&m_impl->fn_note_off, "sov_note_off", "dsp_note_off");
+    find_fn(&m_impl->fn_all_notes_off, "sov_all_notes_off", "dsp_all_notes_off");
+    m_impl->is_instrument = (m_impl->fn_note_on != nullptr);
 
     if (!m_impl->fn_process || !m_impl->fn_get_in_buf || !m_impl->fn_get_out_buf) {
         std::cerr << "[WasmHost] Missing required DSP exports (process, get_input_buffer, get_output_buffer)" << std::endl;
@@ -343,8 +366,50 @@ uint32_t WasmDspPlugin::max_internal_buffer_frames() const noexcept {
     return 1024;
 }
 
+bool WasmDspPlugin::is_instrument() const noexcept {
+    return m_impl && m_impl->loaded && m_impl->is_instrument;
+}
+
+void WasmDspPlugin::note_on(float freq_hz, float velocity) noexcept {
+    if (!m_impl->loaded || !m_impl->fn_note_on) return;
+    m3_SetGasLimit(m_impl->runtime, 200000.0);
+    M3Result r = m3_CallV(m_impl->fn_note_on, freq_hz, velocity);
+    if (r != m3Err_none) {
+        m_impl->has_fault = true;
+        m_impl->trap_count++;
+        m_impl->last_error = r;
+    }
+}
+
+void WasmDspPlugin::note_off() noexcept {
+    if (!m_impl->loaded || !m_impl->fn_note_off) return;
+    m3_SetGasLimit(m_impl->runtime, 100000.0);
+    M3Result r = m3_CallV(m_impl->fn_note_off);
+    if (r != m3Err_none) {
+        m_impl->has_fault = true;
+        m_impl->trap_count++;
+        m_impl->last_error = r;
+    }
+}
+
+void WasmDspPlugin::all_notes_off() noexcept {
+    if (!m_impl->loaded) return;
+    if (m_impl->fn_all_notes_off) {
+        m3_SetGasLimit(m_impl->runtime, 100000.0);
+        M3Result r = m3_CallV(m_impl->fn_all_notes_off);
+        if (r != m3Err_none) {
+            m_impl->has_fault = true;
+            m_impl->trap_count++;
+            m_impl->last_error = r;
+        }
+    } else if (m_impl->fn_note_off) {
+        note_off();
+    }
+}
+
 void WasmDspPlugin::set_parameter(uint32_t param_id, float value) noexcept {
     if (!m_impl->loaded || !m_impl->fn_set_param) return;
+    m3_SetGasLimit(m_impl->runtime, 50000.0);
     m3_CallV(m_impl->fn_set_param, param_id, value);
 }
 

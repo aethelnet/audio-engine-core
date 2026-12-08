@@ -37,6 +37,12 @@ enum class VoiceMode : uint8_t {
     Polyphonic         // Polyphonic mode: voices ring out up to 16 voices, honoring choke groups (1..15)
 };
 
+enum class LoopMode : uint8_t {
+    Off = 0,           // One-shot playback from start to end
+    Forward = 1,       // Play attack from start, then wrap cleanly inside [loop_start .. loop_end]
+    PingPong = 2       // Play attack from start, then bounce smoothly back & forth inside [loop_start .. loop_end]
+};
+
 struct StepTrigger {
     bool active{false};
     bool note_off{false};      // Explicit Renoise OFF / FL Sustain-End release trigger
@@ -208,6 +214,26 @@ struct TimelinePatternClip {
 };
 
 // ============================================================================
+// ISynthEngine: Lock-Free Real-Time Synthesizer Source Interface for StepSequencer
+// Enables rich multi-oscillator native synths & Sovereign WASM3 synth plugins
+// to receive sample-accurate step triggers, ratchets, micro-timing, Note-Off & Panic.
+// ============================================================================
+class ISynthEngine {
+public:
+    virtual ~ISynthEngine() = default;
+    virtual void init(uint32_t sample_rate) noexcept = 0;
+    virtual void note_on(float freq_hz, float velocity, float pan,
+                         float filter_cutoff, float filter_res,
+                         dsp::FilterType filter_type, float decay_ms,
+                         float drive, uint32_t sample_rate) noexcept = 0;
+    virtual void note_off() noexcept = 0;
+    virtual void panic() noexcept = 0;
+    virtual void render_stereo(Sample* out_l, Sample* out_r, uint32_t frames) noexcept = 0;
+    [[nodiscard]] virtual float amp_env_level() const noexcept = 0;
+    [[nodiscard]] virtual bool is_active() const noexcept = 0;
+};
+
+// ============================================================================
 // StepSequencer: Clock-Synchronized Slice Step-Sequencer & Pad Trigger Engine
 // - 16/32/64-step grid synced to TimelineClock
 // - Immediate & Quantized (Beat/Bar) pattern switching
@@ -216,7 +242,7 @@ struct TimelinePatternClip {
 // ============================================================================
 class StepSequencer {
 public:
-    static constexpr size_t kMaxPatterns = 16;
+    static constexpr size_t kMaxPatterns = 32;
     static constexpr uint32_t kMicroFadeFrames = 64; // ~1.33 ms @ 48kHz for zero clicks
 
     struct ManualTrigger {
@@ -234,7 +260,10 @@ public:
         float send_b{0.0f};
         bool reverse{false};
         bool is_note_off{false};
+        bool is_panic{false};
         uint32_t sample_offset{0};
+        uint32_t custom_start{0};
+        uint32_t custom_end{0};
     };
 
     explicit StepSequencer(std::shared_ptr<sampling::AudioClip> clip = nullptr)
@@ -353,11 +382,39 @@ public:
         return m_manual_queue.try_push(ev);
     }
 
+    // Lock-free manual audition of an arbitrary waveform range [start_frame .. end_frame]
+    bool trigger_range(uint32_t start_frame, uint32_t end_frame, float velocity = 0.92f,
+                       float pitch_ratio = 1.0f) noexcept {
+        if (end_frame <= start_frame) return false;
+        ManualTrigger ev{};
+        ev.velocity = std::clamp(velocity, 0.0f, 1.0f);
+        ev.pitch_ratio = std::clamp(pitch_ratio, 0.125f, 8.0f);
+        ev.custom_start = start_frame;
+        ev.custom_end = end_frame;
+        return m_manual_queue.try_push(ev);
+    }
+
     // Lock-free manual Note-Off (Key-Up release for typing keyboard / MIDI)
     bool trigger_note_off() noexcept {
         ManualTrigger ev{};
         ev.is_note_off = true;
         return m_manual_queue.try_push(ev);
+    }
+
+    // Lock-free click-free Audio Panic (immediate fast fade-out of all voices)
+    bool trigger_panic() noexcept {
+        ManualTrigger ev{};
+        ev.is_note_off = true;
+        ev.is_panic = true;
+        return m_manual_queue.try_push(ev);
+    }
+
+    // Attach pluggable multi-osc / WASM3 synth engine (non-RT setup)
+    void set_synth_engine(std::shared_ptr<ISynthEngine> engine) noexcept {
+        m_synth_engine = std::move(engine);
+    }
+    [[nodiscard]] const std::shared_ptr<ISynthEngine>& synth_engine() const noexcept {
+        return m_synth_engine;
     }
 
     // Per-Channel ADSR Amp Envelope (disabled by default = pure One-Shot for full backward compatibility)
@@ -375,8 +432,63 @@ public:
     [[nodiscard]] float env_sustain() const noexcept { return m_env_sustain.load(std::memory_order_relaxed); }
     [[nodiscard]] float env_release_ms() const noexcept { return m_env_release_ms.load(std::memory_order_relaxed); }
 
-    void set_loop_clip(bool loop) noexcept { m_loop_clip.store(loop, std::memory_order_relaxed); }
-    [[nodiscard]] bool is_loop_clip() const noexcept { return m_loop_clip.load(std::memory_order_relaxed); }
+    void set_loop_mode(LoopMode mode) noexcept {
+        m_loop_mode.store(static_cast<uint8_t>(mode), std::memory_order_relaxed);
+        m_loop_clip.store(mode != LoopMode::Off, std::memory_order_relaxed);
+    }
+    [[nodiscard]] LoopMode loop_mode() const noexcept {
+        return static_cast<LoopMode>(std::clamp<uint8_t>(m_loop_mode.load(std::memory_order_relaxed), 0, 2));
+    }
+    void set_loop_clip(bool loop) noexcept {
+        m_loop_clip.store(loop, std::memory_order_relaxed);
+        if (!loop) {
+            m_loop_mode.store(static_cast<uint8_t>(LoopMode::Off), std::memory_order_relaxed);
+        } else if (loop_mode() == LoopMode::Off) {
+            m_loop_mode.store(static_cast<uint8_t>(LoopMode::Forward), std::memory_order_relaxed);
+        }
+    }
+    [[nodiscard]] bool is_loop_clip() const noexcept { return loop_mode() != LoopMode::Off; }
+
+    // Non-destructive Sample Play Region [start_frame .. end_frame] (end_frame == 0 -> full clip)
+    void set_sample_region(uint32_t start_frame, uint32_t end_frame) noexcept {
+        m_sample_start_frame.store(start_frame, std::memory_order_relaxed);
+        m_sample_end_frame.store(end_frame, std::memory_order_relaxed);
+    }
+    [[nodiscard]] uint32_t sample_start_frame() const noexcept { return m_sample_start_frame.load(std::memory_order_relaxed); }
+    [[nodiscard]] uint32_t sample_end_frame() const noexcept { return m_sample_end_frame.load(std::memory_order_relaxed); }
+
+    // Non-destructive Sustain Loop Region [loop_start .. loop_end] (loop_end == 0 -> sample_end)
+    void set_loop_region(uint32_t start_frame, uint32_t end_frame) noexcept {
+        m_loop_start_frame.store(start_frame, std::memory_order_relaxed);
+        m_loop_end_frame.store(end_frame, std::memory_order_relaxed);
+    }
+    [[nodiscard]] uint32_t loop_start_frame() const noexcept { return m_loop_start_frame.load(std::memory_order_relaxed); }
+    [[nodiscard]] uint32_t loop_end_frame() const noexcept { return m_loop_end_frame.load(std::memory_order_relaxed); }
+
+    // Per-Channel Sample Tuning multiplier (semitones + fine cents)
+    void set_sample_tune_ratio(float ratio) noexcept {
+        m_sample_tune_ratio.store(std::clamp(ratio, 0.25f, 4.0f), std::memory_order_relaxed);
+    }
+    [[nodiscard]] float sample_tune_ratio() const noexcept { return m_sample_tune_ratio.load(std::memory_order_relaxed); }
+
+    // Loop-From-Slice (Play-Through) mode: triggering Slice K starts at slice.start_frame
+    // and continues cleanly through the entire clip (wrapping at clip end if loop_clip is ON!)
+    void set_slice_play_through(bool enabled) noexcept { m_slice_play_through.store(enabled, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_slice_play_through() const noexcept { return m_slice_play_through.load(std::memory_order_relaxed); }
+
+    // Musical Beat-Sync (0.0 = Off / native speed; >0 = stretch/fit full clip length to N bars at current BPM)
+    void set_beat_sync_bars(float bars) noexcept { m_beat_sync_bars.store(std::clamp(bars, 0.0f, 32.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float beat_sync_bars() const noexcept { return m_beat_sync_bars.load(std::memory_order_relaxed); }
+
+    // Sample Base-BPM Sync (works for ANY sample length without trimming to exact bars!)
+    void set_sample_base_bpm(float bpm) noexcept { m_sample_base_bpm.store(std::clamp(bpm, 30.0f, 300.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float sample_base_bpm() const noexcept { return m_sample_base_bpm.load(std::memory_order_relaxed); }
+    void set_bpm_sync_enabled(bool enabled) noexcept { m_bpm_sync_enabled.store(enabled, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_bpm_sync_enabled() const noexcept { return m_bpm_sync_enabled.load(std::memory_order_relaxed); }
+
+    // Live UI waveform playhead telemetry [0..1] (-1.0 = no active sample voice)
+    [[nodiscard]] float live_playhead_norm() const noexcept { return m_live_playhead_norm.load(std::memory_order_relaxed); }
+    [[nodiscard]] int live_slice_id() const noexcept { return m_live_slice_id.load(std::memory_order_relaxed); }
 
     // Optional Live PolyBLEP Oscillator Mode (zero aliasing, zero loop-seam clicks, infinite sustain)
     void set_live_synth(bool enabled, dsp::Waveform wf = dsp::Waveform::Saw, float root_hz = 130.81278265f) noexcept {
@@ -520,10 +632,16 @@ public:
             v.active = false;
             v.is_fading_out = false;
         }
+        if (m_synth_engine) {
+            m_synth_engine->panic();
+        }
         m_current_step.store(0, std::memory_order_relaxed);
     }
 
     [[nodiscard]] bool is_voice_active() const noexcept {
+        if (m_live_synth_enabled.load(std::memory_order_relaxed) && m_synth_engine) {
+            return m_synth_engine->is_active();
+        }
         for (const auto& v : m_voices) {
             if (v.active) return true;
         }
@@ -572,9 +690,7 @@ public:
             }
         }
 
-        if (!m_clip && !m_live_synth_enabled.load(std::memory_order_relaxed)) return;
-
-        // 1. Evaluate Scheduled Pattern Switches
+        // 1. Evaluate Scheduled Pattern Switches (ALWAYS even if clip is empty -> stays pattern-synced!)
         if (m_has_queued_pattern.load(std::memory_order_relaxed)) {
             const auto mode = m_switch_mode.load(std::memory_order_relaxed);
             if (mode == PatternSwitchMode::BarQuantized && boundary_events.has_bar_boundary) {
@@ -596,10 +712,36 @@ public:
         const uint64_t end_pos = clock.sample_position();
         const uint64_t start_pos = (end_pos >= frames) ? (end_pos - frames) : 0;
         const bool clock_playing = clock.is_playing();
+        if (clock_playing && step_dur > 1.0 && active_pattern.num_steps > 0) {
+            const uint64_t nominal_step = static_cast<uint64_t>(std::floor(static_cast<double>(start_pos) / step_dur));
+            m_current_step.store(static_cast<uint32_t>(nominal_step % active_pattern.num_steps), std::memory_order_relaxed);
+        }
+
+        if (!m_clip && !m_live_synth_enabled.load(std::memory_order_relaxed)) return;
 
         const uint32_t engine_sr = clock.sample_rate();
         const uint32_t clip_sr = m_clip ? m_clip->sample_rate() : engine_sr;
-        const double rate_ratio = (engine_sr > 0) ? (static_cast<double>(clip_sr) / static_cast<double>(engine_sr)) : 1.0;
+        const double base_rate_ratio = (engine_sr > 0) ? (static_cast<double>(clip_sr) / static_cast<double>(engine_sr)) : 1.0;
+        double sync_mult = 1.0;
+        const bool bpm_sync_on = m_bpm_sync_enabled.load(std::memory_order_relaxed);
+        const float base_bpm = m_sample_base_bpm.load(std::memory_order_relaxed);
+        const float sync_bars = m_beat_sync_bars.load(std::memory_order_relaxed);
+        if (!m_live_synth_enabled.load(std::memory_order_relaxed) && m_clip && m_clip->num_frames() > 0) {
+            if (bpm_sync_on && base_bpm > 10.0f && spb > 1.0) {
+                const double song_bpm = (60.0 * static_cast<double>(engine_sr)) / spb;
+                sync_mult = std::clamp(song_bpm / static_cast<double>(base_bpm), 0.25, 4.0);
+            } else if (sync_bars > 0.001f) {
+                const uint32_t nf = m_clip->num_frames();
+                const uint32_t rs = std::min(m_sample_start_frame.load(std::memory_order_relaxed), nf);
+                const uint32_t re_raw = m_sample_end_frame.load(std::memory_order_relaxed);
+                const uint32_t re = (re_raw > rs && re_raw <= nf) ? re_raw : nf;
+                const uint32_t active_frames = (re > rs) ? (re - rs) : nf;
+                const double target_engine_samples = static_cast<double>(sync_bars) * 4.0 * std::max(1.0, spb);
+                const double clip_engine_samples = static_cast<double>(active_frames) / std::max(1e-6, base_rate_ratio);
+                sync_mult = std::clamp(clip_engine_samples / target_engine_samples, 0.125, 8.0);
+            }
+        }
+        const double rate_ratio = base_rate_ratio * sync_mult;
 
         // 3. Precompute Sample-Accurate Micro-Timing Triggers in this block window
         struct PendingTrigger {
@@ -712,13 +854,83 @@ public:
             }
         }
 
+        // 3b. Sample-accurate block-split render path for Pluggable Native / WASM3 Synth Engine!
+        if (m_live_synth_enabled.load(std::memory_order_relaxed) && m_synth_engine) {
+            const float root_hz = m_live_synth_root_hz.load(std::memory_order_relaxed);
+            ManualTrigger manual_ev;
+            while (m_manual_queue.try_pop(manual_ev)) {
+                if (manual_ev.is_panic) {
+                    m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
+                    m_synth_engine->panic();
+                } else if (manual_ev.is_note_off) {
+                    m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
+                    m_synth_engine->note_off();
+                } else {
+                    m_last_velocity.store(manual_ev.velocity, std::memory_order_relaxed);
+                    m_trigger_counter.fetch_add(1, std::memory_order_relaxed);
+                    m_synth_engine->note_on(root_hz * std::clamp(manual_ev.pitch_ratio, 0.125f, 8.0f),
+                                            manual_ev.velocity, manual_ev.pan,
+                                            manual_ev.cutoff, manual_ev.res, manual_ev.filter_type,
+                                            manual_ev.decay_ms, manual_ev.drive, engine_sr);
+                }
+            }
+
+            // Sort pending triggers monotonically by frame_offset (insertion sort, N <= 32, zero alloc)
+            for (size_t a = 1; a < num_pending; ++a) {
+                PendingTrigger key = pending[a];
+                size_t b = a;
+                while (b > 0 && pending[b - 1].frame_offset > key.frame_offset) {
+                    pending[b] = pending[b - 1];
+                    --b;
+                }
+                pending[b] = key;
+            }
+
+            uint32_t cur = 0;
+            for (size_t p = 0; p < num_pending; ++p) {
+                const uint32_t off = std::min(pending[p].frame_offset, frames);
+                if (off > cur) {
+                    m_synth_engine->render_stereo(out_l + cur, out_r + cur, off - cur);
+                    cur = off;
+                }
+                if (pending[p].is_note_off) {
+                    m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
+                    m_synth_engine->note_off();
+                } else {
+                    m_last_velocity.store(pending[p].velocity, std::memory_order_relaxed);
+                    m_trigger_counter.fetch_add(1, std::memory_order_relaxed);
+                    m_synth_engine->note_on(root_hz * std::clamp(pending[p].pitch_ratio, 0.125f, 8.0f),
+                                            pending[p].velocity, pending[p].pan,
+                                            pending[p].filter_cutoff, pending[p].filter_res,
+                                            pending[p].filter_type, pending[p].decay_ms,
+                                            pending[p].drive, engine_sr);
+                }
+            }
+            if (cur < frames) {
+                m_synth_engine->render_stereo(out_l + cur, out_r + cur, frames - cur);
+            }
+
+            m_amp_env_level.store(m_synth_engine->amp_env_level(), std::memory_order_relaxed);
+            m_live_playhead_norm.store(-1.0f, std::memory_order_relaxed);
+            m_live_slice_id.store(-1, std::memory_order_relaxed);
+            return;
+        }
+
         // 4. Process frame-by-frame with sample-accurate step and pad triggers
         for (uint32_t i = 0; i < frames; ++i) {
             // Process any queued manual pad triggers
             if (i == 0) {
                 ManualTrigger manual_ev;
                 while (m_manual_queue.try_pop(manual_ev)) {
-                    if (manual_ev.is_note_off) {
+                    if (manual_ev.is_panic) {
+                        m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
+                        for (auto& v : m_voices) {
+                            if (!v.active) continue;
+                            v.is_fading_out = true;
+                            v.fade_out_remaining = kMicroFadeFrames;
+                            v.fade_out_total = kMicroFadeFrames;
+                        }
+                    } else if (manual_ev.is_note_off) {
                         release_active_voices();
                     } else {
                         start_slice_voice(manual_ev.slice_id, manual_ev.velocity,
@@ -727,7 +939,7 @@ public:
                                           manual_ev.cutoff, manual_ev.res,
                                           manual_ev.filter_type, manual_ev.decay_ms,
                                           manual_ev.drive, manual_ev.send_a, manual_ev.send_b,
-                                          engine_sr);
+                                          engine_sr, manual_ev.custom_start, manual_ev.custom_end);
                     }
                 }
             }
@@ -955,6 +1167,11 @@ private:
         float env_sustain_lvl{1.0f};
         float env_release_coeff{0.999f};
         bool loop_clip{false};
+        LoopMode loop_mode{LoopMode::Off};
+        uint32_t loop_start{0};
+        uint32_t loop_end{0};
+        bool ping_pong_rev{false};
+        bool play_through{false};
         bool is_live_synth{false};
         dsp::Oscillator osc;
     };
@@ -992,8 +1209,10 @@ private:
                            dsp::FilterType ftype = dsp::FilterType::Lowpass,
                            float decay_ms = 0.0f, float drive = 0.0f,
                            float send_a = 0.0f, float send_b = 0.0f,
-                           uint32_t sample_rate = 48000) noexcept {
+                           uint32_t sample_rate = 48000,
+                           uint32_t custom_start = 0, uint32_t custom_end = 0) noexcept {
         const bool use_live_synth = m_live_synth_enabled.load(std::memory_order_relaxed);
+        const bool is_custom_range = (!use_live_synth && custom_end > custom_start);
         uint32_t sl_start = 0;
         uint32_t sl_end = 1;
         uint32_t slice_len = 1;
@@ -1001,16 +1220,32 @@ private:
         uint8_t sl_choke = 0;
 
         if (!use_live_synth) {
-            if (!m_clip) return;
-            const auto& slices = m_clip->slices();
-            if (slice_id >= slices.size()) return;
-            const auto& slice = slices[slice_id];
-            slice_len = (slice.end_frame > slice.start_frame) ? (slice.end_frame - slice.start_frame) : 0;
-            if (slice_len == 0) return;
-            sl_start = slice.start_frame;
-            sl_end = slice.end_frame;
-            sl_gain = slice.gain;
-            sl_choke = slice.choke_group;
+            if (!m_clip || m_clip->num_frames() == 0) return;
+            const uint32_t nf = m_clip->num_frames();
+            if (is_custom_range) {
+                sl_start = std::min(custom_start, nf - 1u);
+                sl_end = std::clamp(custom_end, sl_start + 1u, nf);
+                slice_len = sl_end - sl_start;
+            } else {
+                const auto& slices = m_clip->slices();
+                if (slice_id >= slices.size()) return;
+                const auto& slice = slices[slice_id];
+                const bool pt = m_slice_play_through.load(std::memory_order_relaxed);
+                const uint32_t rs = std::min(m_sample_start_frame.load(std::memory_order_relaxed), nf - 1u);
+                const uint32_t re_raw = m_sample_end_frame.load(std::memory_order_relaxed);
+                const uint32_t re = (re_raw > rs && re_raw <= nf) ? re_raw : nf;
+                if (pt || slices.size() <= 1) {
+                    sl_start = rs;
+                    sl_end = re;
+                } else {
+                    sl_start = std::min(slice.start_frame, nf);
+                    sl_end = std::min(slice.end_frame, nf);
+                }
+                slice_len = (sl_end > sl_start) ? (sl_end - sl_start) : 0;
+                if (slice_len == 0) return;
+                sl_gain = slice.gain;
+                sl_choke = slice.choke_group;
+            }
         }
 
         uint8_t eff_choke = (choke_group > 0) ? choke_group : sl_choke;
@@ -1070,11 +1305,20 @@ private:
         if (!target) return;
 
         // 3. Initialize target voice:
+        const bool pt_mode = !use_live_synth && !is_custom_range && m_slice_play_through.load(std::memory_order_relaxed);
+        double init_playhead = reverse ? static_cast<double>(slice_len - 1) : 0.0;
+        if (pt_mode && m_clip && slice_id < m_clip->slices().size()) {
+            const auto& raw_sl = m_clip->slices()[slice_id];
+            const uint32_t clamped_s = std::clamp(raw_sl.start_frame, sl_start, sl_end - 1u) - sl_start;
+            const uint32_t clamped_e = std::clamp(raw_sl.end_frame > 0 ? raw_sl.end_frame - 1u : sl_start, sl_start, sl_end - 1u) - sl_start;
+            init_playhead = reverse ? static_cast<double>(clamped_e) : static_cast<double>(clamped_s);
+        }
         target->active = true;
         target->slice_id = slice_id;
         target->start_frame = sl_start;
         target->end_frame = sl_end;
-        target->playhead = reverse ? static_cast<double>(slice_len - 1) : 0.0;
+        target->playhead = init_playhead;
+        target->play_through = pt_mode;
         target->velocity = velocity;
         target->slice_gain = sl_gain;
         target->pitch_ratio = std::clamp(pitch_ratio, 0.125f, 8.0f);
@@ -1129,7 +1373,23 @@ private:
         target->fade_in_remaining = 0;
         target->fade_in_total = 0;
         target->is_fading_out = false;
-        target->loop_clip = m_loop_clip.load(std::memory_order_relaxed);
+        const LoopMode eff_lm = is_custom_range ? LoopMode::Off : loop_mode();
+        target->loop_mode = eff_lm;
+        target->loop_clip = (eff_lm != LoopMode::Off);
+        target->ping_pong_rev = reverse;
+        // Resolve loop region [loop_start .. loop_end] relative to sl_start
+        uint32_t rel_ls = 0u;
+        uint32_t rel_le = slice_len;
+        if (!use_live_synth && eff_lm != LoopMode::Off && slice_len > 16u) {
+            const uint32_t raw_ls = m_loop_start_frame.load(std::memory_order_relaxed);
+            const uint32_t raw_le = m_loop_end_frame.load(std::memory_order_relaxed);
+            if (raw_le > raw_ls + 16u && raw_ls >= sl_start && raw_le <= sl_end) {
+                rel_ls = raw_ls - sl_start;
+                rel_le = raw_le - sl_start;
+            }
+        }
+        target->loop_start = rel_ls;
+        target->loop_end = (rel_le > rel_ls) ? rel_le : slice_len;
 
         // Per-Channel ADSR Amp Envelope initialization (smooth exponential Decay/Release + anti-click attack)
         const float sr_f = static_cast<float>(std::max<uint32_t>(1000u, sample_rate));
@@ -1281,24 +1541,44 @@ private:
         }
 
         if (!v.is_live_synth) {
-            const double step_advance = rate_ratio * static_cast<double>(v.pitch_ratio);
-            if (v.reverse) {
-                v.playhead -= step_advance;
-                if (v.playhead < 0.0) {
-                    if (v.loop_clip) {
-                        v.playhead += static_cast<double>(slice_len);
-                    } else {
-                        v.active = false;
+            const double tune_mult = static_cast<double>(m_sample_tune_ratio.load(std::memory_order_relaxed));
+            const double step_advance = rate_ratio * static_cast<double>(v.pitch_ratio) * tune_mult;
+            const double ls = static_cast<double>(v.loop_start);
+            const double le = static_cast<double>((v.loop_end > v.loop_start) ? v.loop_end : slice_len);
+            const double loop_span = std::max(1.0, le - ls);
+
+            if (v.loop_mode == LoopMode::PingPong && loop_span >= 4.0) {
+                if (v.ping_pong_rev) {
+                    v.playhead -= step_advance;
+                    if (v.playhead <= ls) {
+                        v.playhead = std::min(le - 1e-4, ls + (ls - v.playhead));
+                        v.ping_pong_rev = false;
                     }
+                } else {
+                    v.playhead += step_advance;
+                    if (v.playhead >= le) {
+                        v.playhead = std::max(ls, le - (v.playhead - le) - 1e-4);
+                        v.ping_pong_rev = true;
+                    }
+                }
+            } else if (v.reverse) {
+                v.playhead -= step_advance;
+                if (v.loop_mode == LoopMode::Forward) {
+                    if (v.playhead < ls) {
+                        v.playhead = le - std::fmod(ls - v.playhead, loop_span);
+                        if (v.playhead >= le) v.playhead = le - 1e-4;
+                    }
+                } else if (v.playhead < 0.0) {
+                    v.active = false;
                 }
             } else {
                 v.playhead += step_advance;
-                if (v.playhead >= static_cast<double>(slice_len)) {
-                    if (v.loop_clip) {
-                        v.playhead -= static_cast<double>(slice_len);
-                    } else {
-                        v.active = false;
+                if (v.loop_mode == LoopMode::Forward) {
+                    if (v.playhead >= le) {
+                        v.playhead = ls + std::fmod(v.playhead - ls, loop_span);
                     }
+                } else if (v.playhead >= static_cast<double>(slice_len)) {
+                    v.active = false;
                 }
             }
         }
@@ -1338,13 +1618,25 @@ private:
         }
 
         float max_env = 0.0f;
+        uint64_t newest_age = 0;
+        float newest_ph = -1.0f;
+        int newest_sl = -1;
+        const uint32_t clip_frames = m_clip ? m_clip->num_frames() : 0u;
         for (const auto& v : m_voices) {
             if (v.active) {
                 const float lvl = (v.env_stage != SliceVoice::EnvStage::Off) ? v.env_level : 1.0f;
                 if (lvl > max_env) max_env = lvl;
+                if (!v.is_live_synth && clip_frames > 0 && v.age >= newest_age) {
+                    newest_age = v.age;
+                    const double gpos = static_cast<double>(v.start_frame) + v.playhead;
+                    newest_ph = static_cast<float>(std::clamp(gpos / static_cast<double>(clip_frames), 0.0, 1.0));
+                    newest_sl = static_cast<int>(v.slice_id);
+                }
             }
         }
         m_amp_env_level.store(max_env, std::memory_order_relaxed);
+        m_live_playhead_norm.store(newest_ph, std::memory_order_relaxed);
+        m_live_slice_id.store(newest_sl, std::memory_order_relaxed);
     }
 
     inline void render_sample(float& out_l, float& out_r, double rate_ratio = 1.0) noexcept {
@@ -1353,6 +1645,7 @@ private:
     }
 
     std::shared_ptr<sampling::AudioClip> m_clip;
+    std::shared_ptr<ISynthEngine> m_synth_engine;
     std::array<Pattern, kMaxPatterns> m_patterns{};
 
     std::atomic<uint32_t> m_current_pattern{0};
@@ -1378,6 +1671,18 @@ private:
     std::atomic<float> m_env_sustain{0.55f};
     std::atomic<float> m_env_release_ms{160.0f};
     std::atomic<bool> m_loop_clip{false};
+    std::atomic<uint8_t> m_loop_mode{static_cast<uint8_t>(LoopMode::Off)};
+    std::atomic<uint32_t> m_sample_start_frame{0};
+    std::atomic<uint32_t> m_sample_end_frame{0};
+    std::atomic<uint32_t> m_loop_start_frame{0};
+    std::atomic<uint32_t> m_loop_end_frame{0};
+    std::atomic<float> m_sample_tune_ratio{1.0f};
+    std::atomic<bool> m_slice_play_through{false};
+    std::atomic<float> m_beat_sync_bars{0.0f};
+    std::atomic<float> m_sample_base_bpm{120.0f};
+    std::atomic<bool> m_bpm_sync_enabled{false};
+    std::atomic<float> m_live_playhead_norm{-1.0f};
+    std::atomic<int> m_live_slice_id{-1};
     std::atomic<bool> m_live_synth_enabled{false};
     std::atomic<uint8_t> m_live_synth_waveform{static_cast<uint8_t>(dsp::Waveform::Saw)};
     std::atomic<float> m_live_synth_root_hz{130.81278265f};

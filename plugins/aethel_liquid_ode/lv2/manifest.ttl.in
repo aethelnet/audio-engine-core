@@ -1,0 +1,7 @@
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://aethelburg.network/lv2/aethel-liquid-ode>
+	a lv2:Plugin ;
+	lv2:binary <@AETHEL_LV2_BINARY_NAME@> ;
+	rdfs:seeAlso <aethel_liquid_ode.ttl> .
