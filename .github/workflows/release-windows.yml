@@ -18,7 +18,9 @@ jobs:
   windows-x64-release:
     name: Windows x64 Release (AethelGroove.exe + VST3/CLAP/LV2)
     runs-on: windows-latest
-    shell: pwsh
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
       - name: Checkout repository with submodules
@@ -28,8 +30,7 @@ jobs:
 
       - name: Configure Aethel Groove (Windows x64, Static MSVC /MT, GLFW 3.4)
         run: |
-          cmake -S . -B build-win-app `
-            -G "Visual Studio 17 2022" -A x64 `
+          cmake -S . -B build-win-app -A x64 `
             -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
             -DAUDIO_CORE_BUILD_GUI=ON `
@@ -54,8 +55,7 @@ jobs:
 
       - name: Configure & Build Aethel Liquid ODE (CLAP + VST3 + LV2)
         run: |
-          cmake -S . -B build-win-plugins `
-            -G "Visual Studio 17 2022" -A x64 `
+          cmake -S . -B build-win-plugins -A x64 `
             -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
             -DAUDIO_CORE_BUILD_GUI=OFF `
