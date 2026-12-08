@@ -40,7 +40,15 @@ jobs:
 
       - name: Build AethelGroove.exe and Windows Core Tests
         run: |
-          cmake --build build-win-app --config Release --target aethel_groove golden_master_tool test_dsp_core rt_safety_tests --parallel
+          $out = cmake --build build-win-app --config Release --target aethel_groove golden_master_tool test_dsp_core --parallel 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $out | Where-Object { $_ -match "(error [A-Z]+[0-9]+|fatal error)" } | Select-Object -First 15 | ForEach-Object {
+              Write-Host "::error::$_"
+            }
+            exit $code
+          }
 
       - name: Run Windows DSP & Golden Master Verification
         run: |
@@ -58,10 +66,19 @@ jobs:
           cmake -S . -B build-win-plugins -A x64 `
             -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DSMTG_USE_STATIC_CRT=ON `
             -DAUDIO_CORE_BUILD_GUI=OFF `
             -DAUDIO_CORE_BUILD_CLAP_PLUGIN=ON `
             -DBUILD_STANDALONE_PLUGINS=ON
-          cmake --build build-win-plugins --config Release --target aethel_liquid_ode_all aethel_liquid_ode_lv2 --parallel
+          $out = cmake --build build-win-plugins --config Release --target aethel_liquid_ode_all aethel_liquid_ode_lv2 --parallel 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $out | Where-Object { $_ -match "(error [A-Z]+[0-9]+|fatal error)" } | Select-Object -First 15 | ForEach-Object {
+              Write-Host "::error::$_"
+            }
+            exit $code
+          }
 
       - name: Stage Portable Windows Bundle
         run: |

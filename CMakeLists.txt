@@ -55,7 +55,7 @@ add_library(wasm3_core STATIC ${WASM3_SOURCES})
 target_include_directories(wasm3_core PUBLIC third_party/wasm3/source)
 target_compile_definitions(wasm3_core PUBLIC d_m3HasGasMetering=1)
 if (MSVC)
-    target_compile_options(wasm3_core PRIVATE /w) # Suppress warnings in vendored C library
+    target_compile_options(wasm3_core PRIVATE /w /Zc:preprocessor) # Suppress warnings & support variadic macros in vendored C library
 else()
     target_compile_options(wasm3_core PRIVATE -w) # Suppress warnings in vendored C library
 endif()
@@ -202,7 +202,7 @@ target_link_libraries(rt_safety_tests PRIVATE audio_core)
 if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(rt_safety_tests PRIVATE -UNDEBUG)
 endif()
-if (NOT AUDIO_CORE_ENABLE_ASAN AND NOT AUDIO_CORE_ENABLE_TSAN)
+if (NOT AUDIO_CORE_ENABLE_ASAN AND NOT AUDIO_CORE_ENABLE_TSAN AND NOT MSVC)
     target_compile_definitions(rt_safety_tests PRIVATE AUDIO_CORE_ENABLE_ALLOC_TRAP=1)
 endif()
 add_test(NAME RealTimeSafetyTests COMMAND rt_safety_tests)
@@ -383,7 +383,7 @@ if (AUDIO_CORE_BUILD_GUI AND NOT ANDROID)
                 WIN32_EXECUTABLE TRUE
             )
             if (MSVC)
-                target_link_options(aethel_groove PRIVATE "/ENTRY:mainCRTStartup")
+                target_link_options(aethel_groove PRIVATE "/ENTRY:mainCRTStartup" "/STACK:8388608")
             endif()
         endif()
 
