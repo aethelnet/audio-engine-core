@@ -470,7 +470,10 @@ int main(int argc, char** argv) {
 #endif
 
     std::unique_ptr<audio_core::DesktopBackend> desktop_backend;
-    audio_core::AudioBuffer desktop_buf(2, 2048);
+    // Cap desktop scratch buffer strictly to MixerGraph's kBlockFrames (512):
+    // MixerGraph::render() clamps internally to m_buffer_frames (512), so Windows WASAPI
+    // callbacks requesting 960/1024+ frames MUST be chunked in <=512-frame slices!
+    audio_core::AudioBuffer desktop_buf(2, aethel_groove::GrooveApp::kBlockFrames);
     std::atomic<bool> desktop_paused{false};
     if (!pw_online) {
         desktop_backend = std::make_unique<audio_core::DesktopBackend>();
@@ -485,7 +488,7 @@ int main(int argc, char** argv) {
             }
             uint32_t offset = 0;
             while (offset < frames) {
-                const uint32_t chunk = std::min(frames - offset, desktop_buf.num_frames());
+                const uint32_t chunk = std::min<uint32_t>(frames - offset, aethel_groove::GrooveApp::kBlockFrames);
                 auto view = desktop_buf.view_frames(chunk);
                 app.mixer.render(view);
                 for (uint32_t f = 0; f < chunk; ++f) {
