@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "units": "mm",
+  "notes": "Real-world mechanical datasheet envelopes for AethelForge parametric hardware compiler.",
+  "compute": {
+    "pi_zero_2w": {
+      "label": "Raspberry Pi Zero 2 W",
+      "w": 65.0, "h": 30.0, "z": 5.2,
+      "mount_holes": [[3.5, 3.5], [61.5, 3.5], [3.5, 26.5], [61.5, 26.5]],
+      "hole_dia": 2.75,
+      "bom_eur": 18.0,
+      "byo_friendly": true
+    },
+    "radxa_zero_3w": {
+      "label": "Radxa Zero 3W (RK3566 ARM64)",
+      "w": 65.0, "h": 30.0, "z": 6.0,
+      "mount_holes": [[3.5, 3.5], [61.5, 3.5], [3.5, 26.5], [61.5, 26.5]],
+      "hole_dia": 2.75,
+      "bom_eur": 26.0,
+      "byo_friendly": true
+    },
+    "pi_cm4": {
+      "label": "Raspberry Pi CM4 Lite",
+      "w": 55.0, "h": 40.0, "z": 4.7,
+      "mount_holes": [[3.5, 3.5], [51.5, 3.5], [3.5, 36.5], [51.5, 36.5]],
+      "hole_dia": 2.5,
+      "bom_eur": 42.0,
+      "byo_friendly": false
+    },
+    "pi_4": {
+      "label": "Raspberry Pi 4B / 5",
+      "w": 85.0, "h": 56.0, "z": 16.5,
+      "mount_holes": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]],
+      "hole_dia": 2.75,
+      "bom_eur": 55.0,
+      "byo_friendly": true
+    }
+  },
+  "displays": {
+    "oled_1_3": {
+      "label": "1.3\" OLED (128x64)",
+      "outer_w": 35.5, "outer_h": 33.5,
+      "active_w": 29.4, "active_h": 14.7,
+      "active_off_x": 0.0, "active_off_y": 1.5,
+      "z": 4.2,
+      "bom_eur": 4.5
+    },
+    "ips_2_8": {
+      "label": "2.8\" IPS (320x240 ST7789)",
+      "outer_w": 69.2, "outer_h": 50.0,
+      "active_w": 57.6, "active_h": 43.2,
+      "active_off_x": -1.2, "active_off_y": 0.0,
+      "z": 4.6,
+      "bom_eur": 8.0
+    },
+    "ips_3_5": {
+      "label": "3.5\" IPS (480x320 ILI9488)",
+      "outer_w": 85.0, "outer_h": 56.0,
+      "active_w": 73.4, "active_h": 49.0,
+      "active_off_x": -1.5, "active_off_y": 0.0,
+      "z": 5.2,
+      "bom_eur": 11.5
+    },
+    "ips_4_3": {
+      "label": "4.3\" IPS (800x480 DPI)",
+      "outer_w": 105.5, "outer_h": 67.2,
+      "active_w": 95.0, "active_h": 53.9,
+      "active_off_x": -1.0, "active_off_y": 1.2,
+      "z": 5.5,
+      "bom_eur": 18.0
+    },
+    "ips_5_0": {
+      "label": "5.0\" IPS (800x480 DPI)",
+      "outer_w": 120.7, "outer_h": 75.8,
+      "active_w": 108.0, "active_h": 64.8,
+      "active_off_x": -1.0, "active_off_y": 0.8,
+      "z": 5.8,
+      "bom_eur": 24.0
+    }
+  },
+  "encoders": {
+    "ec11_push": {
+      "label": "EC11 Rotary Encoder (Push)",
+      "body_w": 12.0, "body_h": 12.5,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "min_pitch": 21.0,
+      "z_above_pcb": 6.5,
+      "bom_eur": 1.45
+    },
+    "ec11_compact": {
+      "label": "EC11 Compact (12mm Knob)",
+      "body_w": 12.0, "body_h": 12.5,
+      "cutout_dia": 7.4,
+      "knob_dia": 12.0,
+      "min_pitch": 18.0,
+      "z_above_pcb": 6.5,
+      "bom_eur": 1.35
+    },
+    "dial_hero_28": {
+      "label": "EC11 Heavy Push + 28mm Alu Dial",
+      "body_w": 14.0, "body_h": 14.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 28.0,
+      "min_pitch": 32.0,
+      "z_above_pcb": 6.8,
+      "bom_eur": 4.50
+    }
+  },
+  "switches": {
+    "kailh_choc": {
+      "label": "Kailh Choc Low-Profile",
+      "cutout_w": 14.0, "cutout_h": 14.0,
+      "cap_w": 17.5, "cap_h": 16.5,
+      "pitch_x": 18.5, "pitch_y": 17.5,
+      "z_above_pcb": 8.0,
+      "bom_eur": 0.78
+    },
+    "tact_pocket": {
+      "label": "Soft-Tactile 6mm + 10mm Cap",
+      "cutout_w": 10.6, "cutout_h": 10.6,
+      "cap_w": 10.0, "cap_h": 10.0,
+      "pitch_x": 14.0, "pitch_y": 14.0,
+      "z_above_pcb": 6.5,
+      "bom_eur": 0.35
+    }
+  },
+  "io_ports": {
+    "usb_c_power": {
+      "label": "USB-C",
+      "w": 9.2, "depth": 8.5, "h": 3.4,
+      "min_pitch": 13.0,
+      "bom_eur": 0.65
+    },
+    "trs_audio_in": {
+      "label": "IN",
+      "w": 6.5, "depth": 12.5, "h": 5.5,
+      "min_pitch": 10.5,
+      "bom_eur": 0.55
+    },
+    "trs_audio_out": {
+      "label": "OUT",
+      "w": 6.5, "depth": 12.5, "h": 5.5,
+      "min_pitch": 10.5,
+      "bom_eur": 0.55
+    },
+    "trs_phones": {
+      "label": "HP",
+      "w": 6.5, "depth": 12.5, "h": 5.5,
+      "min_pitch": 10.5,
+      "bom_eur": 0.55
+    },
+    "trs_midi_in": {
+      "label": "M-IN",
+      "w": 6.5, "depth": 12.5, "h": 5.5,
+      "min_pitch": 10.5,
+      "bom_eur": 0.55
+    },
+    "trs_midi_out": {
+      "label": "M-OUT",
+      "w": 6.5, "depth": 12.5, "h": 5.5,
+      "min_pitch": 10.5,
+      "bom_eur": 0.55
+    },
+    "trs_sync": {
+      "label": "SYNC",
+      "w": 6.5, "depth": 12.5, "h": 5.5,
+      "min_pitch": 10.5,
+      "bom_eur": 0.55
+    }
+  },
+  "batteries": {
+    "none": {
+      "label": "USB-C Powered (No Battery)",
+      "w": 0.0, "h": 0.0, "z": 0.0,
+      "bom_eur": 0.0
+    },
+    "lipo_1500": {
+      "label": "LiPo 1500mAh Pocket (48x34x6.5mm)",
+      "w": 48.0, "h": 34.0, "z": 6.5,
+      "bom_eur": 6.0
+    },
+    "lipo_2500": {
+      "label": "LiPo 2500mAh (60x50x6.5mm)",
+      "w": 60.0, "h": 50.0, "z": 6.5,
+      "bom_eur": 7.5
+    },
+    "lipo_5000": {
+      "label": "LiPo 5000mAh (85x60x8.2mm)",
+      "w": 85.0, "h": 60.0, "z": 8.2,
+      "bom_eur": 12.0
+    }
+  },
+  "audio_stage_bom_eur": 14.5,
+  "pcb_and_plate_base_eur": 11.0,
+  "hardware_misc_eur": 6.5
+}

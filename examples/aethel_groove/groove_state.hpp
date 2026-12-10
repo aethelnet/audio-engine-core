@@ -4,6 +4,7 @@
 #include "synth_engine.hpp"
 
 #include "audio_core/mixer_graph.hpp"
+#include "audio_core/sampling/loop_analyzer.hpp"
 #include "audio_core/sequencer/step_sequencer.hpp"
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -76,13 +78,14 @@ inline std::string midi_to_note_name(int midi_note) {
 // ============================================================================
 // Scale Lock (Tonleiter) Utilities
 // ============================================================================
-inline constexpr int kNumScaleTypes = 10;
+inline constexpr int kNumScaleTypes = 11;
 inline constexpr const char* kRootNames[12] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 };
 inline constexpr const char* kScaleNames[kNumScaleTypes] = {
     "Off (Chrom)", "Minor", "Major", "Dorian", "Phrygian",
-    "Pent Min", "Pent Maj", "Harm Min", "Blues", "Whole Tone"
+    "Pent Min", "Pent Maj", "Harm Min", "Blues", "Whole Tone",
+    "Mixolydian"
 };
 inline constexpr uint16_t kScaleMasks[kNumScaleTypes] = {
     0b111111111111, // 0: Chromatic (Off)
@@ -94,7 +97,8 @@ inline constexpr uint16_t kScaleMasks[kNumScaleTypes] = {
     0b001010010101, // 6: Pent Major     (0,2,4,7,9)
     0b100110101101, // 7: Harmonic Minor (0,2,3,5,7,8,11)
     0b010011101001, // 8: Blues          (0,3,5,6,7,10)
-    0b010101010101  // 9: Whole Tone     (0,2,4,6,8,10)
+    0b010101010101, // 9: Whole Tone     (0,2,4,6,8,10)
+    0b011010110101  // 10: Mixolydian    (0,2,4,5,7,9,10)
 };
 
 inline bool is_note_in_scale(int midi, int root, int scale_type) noexcept {
@@ -253,17 +257,116 @@ struct UndoSnapshot {
     int num_steps{16};
     std::string label;
     std::array<std::array<audio_core::sequencer::StepTrigger, audio_core::sequencer::Pattern::kMaxSteps>, kMaxChannels> steps{};
+    std::array<uint32_t, kMaxChannels> ch_num_steps{};
+    std::array<audio_core::sequencer::StepSubdivision, kMaxChannels> ch_subdivision{};
+    std::array<audio_core::sequencer::PlayDirection, kMaxChannels> ch_direction{};
+    std::array<float, kMaxChannels> ch_gate{};
 };
+
+struct HoverDialTarget {
+    bool active{false};
+    std::string label;
+    std::function<std::string(struct GrooveApp&, int delta)> adjust;
+};
+
+struct TwoBusSnapshot {
+    std::string name{"Clean"};
+    // 15 Continuous 2-Bus Mastering Parameters (1:1 with BeatStep K1..K15; K16 = Master Vol!)
+    float console_depth{0.0f};   // K1:  0..1 (0 = linear bypass, 0.74 = 1.0x native, 1.0 = 1.35x hot)
+    float sidepass{0.0f};        // K2:  0..1 (0 = pure bypass)
+    float width{1.0f};           // K3:  0..1.5 (1.0 = 100% unchanged)
+    float bax_bass{0.0f};        // K4:  -6..+6 dB
+    float bax_treble{0.0f};      // K5:  -6..+6 dB
+    float tube{0.0f};            // K6:  0..1
+    float sinew{0.0f};           // K7:  0..1
+    float interstage{0.0f};      // K8:  0..1
+    float comp_sc_hpf{0.0f};     // K9:  0..1 (0 = Off, 0.01..1 = 20..250 Hz Sidechain HPF)
+    float comp_amt{0.0f};        // K10: 0..1
+    float comp_speed{0.5f};      // K11: 0..1
+    float comp_mix{1.0f};        // K12: 0..1
+    float pre_clip_db{0.0f};     // K13: 0..12 dB
+    float clip_softness{0.0f};   // K14: 0..1 (0 = pure ClipOnly2 <-> 1 = soft ClipSoftly)
+    float output_trim_db{0.0f};  // K15: -12..+6 dB phase-pure post-clipper gain trim
+    // Setup / Hardware-Model Choices (switched via UI or Snapshot recall, NEVER via endless encoder!)
+    audio_core::dsp::ConsoleType console_type{audio_core::dsp::ConsoleType::Purest};
+    TwoBusCompMode comp_mode{TwoBusCompMode::ButterComp2};
+    bool clip_enabled{true};
+    bool infrasonic{true};
+    bool ultrasonic{true};
+};
+
+inline constexpr int kNumConsoleTypes = 7;
+
+inline audio_core::dsp::ConsoleType console_from_order(int idx) noexcept {
+    using CT = audio_core::dsp::ConsoleType;
+    switch (std::clamp(idx, 0, kNumConsoleTypes - 1)) {
+        case 0: return CT::Bypass;
+        case 1: return CT::Purest;
+        case 2: return CT::Spiral;
+        case 3: return CT::InvSquare;
+        case 4: return CT::Console1;
+        case 5: return CT::BShifty;
+        case 6: return CT::ConsoleZero;
+        default: return CT::Bypass;
+    }
+}
+
+inline int console_to_order(audio_core::dsp::ConsoleType t) noexcept {
+    using CT = audio_core::dsp::ConsoleType;
+    switch (t) {
+        case CT::Bypass:      return 0;
+        case CT::Purest:      return 1;
+        case CT::Spiral:      return 2;
+        case CT::InvSquare:   return 3;
+        case CT::Console1:    return 4;
+        case CT::BShifty:     return 5;
+        case CT::ConsoleZero: return 6;
+    }
+    return 0;
+}
+
+inline const char* console_type_short_name(audio_core::dsp::ConsoleType t) noexcept {
+    using CT = audio_core::dsp::ConsoleType;
+    switch (t) {
+        case CT::Bypass:      return "OFF";
+        case CT::Purest:      return "Purest C5/8";
+        case CT::Spiral:      return "Spiral C7";
+        case CT::InvSquare:   return "InvSq C6";
+        case CT::Console1:    return "Console1";
+        case CT::BShifty:     return "PurestC3";
+        case CT::ConsoleZero: return "CZero Tube";
+    }
+    return "OFF";
+}
+
+inline const char* comp_mode_short_name(TwoBusCompMode m) noexcept {
+    return (m == TwoBusCompMode::Pressure5) ? "Pressure5" : "ButterComp2";
+}
+
+inline const char* clip_mode_short_name(TwoBusClipMode m) noexcept {
+    switch (m) {
+        case TwoBusClipMode::Off:        return "OFF";
+        case TwoBusClipMode::ClipOnly2:  return "ClipOnly2";
+        case TwoBusClipMode::ClipSoftly: return "ClipSoftly";
+    }
+    return "ClipOnly2";
+}
 
 struct GrooveApp {
     static constexpr uint32_t kSampleRate = 48000;
     static constexpr uint32_t kBlockFrames = 512;
+    static constexpr int kNumTwoBusSnapshots = 4;
 
     // Single-threaded inline RT execution -> zero futex wakeups / zero RT priority inversion!
     audio_core::MixerGraph mixer{kBlockFrames, false};
     std::array<GrooveChannel, kMaxChannels> channels{};
     int num_channels{kInitialChannels};
     std::shared_ptr<MasterChainInsert> master_chain;
+    audio_core::dsp::ConsoleType console_type{audio_core::dsp::ConsoleType::Purest};
+    float console_depth{0.0f}; // K1 continuous Console Summing Depth (0.0 = exact bypass -> 1.0 = 1.35x hot!)
+    std::array<TwoBusSnapshot, kNumTwoBusSnapshots> two_bus_snaps{};
+    float two_bus_morph{0.0f}; // 0.0=Snap A .. 0.333=B .. 0.667=C .. 1.0=D
+    int two_bus_last_morph_zone{0};
 
     Perspective view{Perspective::FlRack};
     Perspective last_seq_view{Perspective::FlRack};
@@ -281,6 +384,378 @@ struct GrooveApp {
 
     int selected_ch{4};
     int selected_step{0};
+    int seq_page{0}; // Active 16-step hardware page (0=1..16, 1=17..32, 2=33..48, 3=49..64)
+    int brush_midi{kRootMidiNote}; // Active "Brush Note": last played/picked note used when tapping new steps!
+    HoverDialTarget hover_dial{}; // Optional "Speed-Dial" mouse-hover grab target for Big Dial
+
+    void set_brush_midi(int midi) noexcept {
+        brush_midi = std::clamp(midi, 12, 96);
+    }
+
+    [[nodiscard]] int effective_brush_midi() const noexcept {
+        return (scale_type > 0) ? quantize_midi_to_scale(brush_midi, scale_root, scale_type) : brush_midi;
+    }
+
+    void clear_hover_dial() noexcept {
+        hover_dial.active = false;
+        hover_dial.label.clear();
+        hover_dial.adjust = nullptr;
+    }
+
+    void set_hover_dial(std::string lbl, std::function<std::string(GrooveApp&, int)> fn) {
+        hover_dial.active = true;
+        hover_dial.label = std::move(lbl);
+        hover_dial.adjust = std::move(fn);
+    }
+
+    // ------------------------------------------------------------------------
+    // 2-Bus Console Summing Synchronization & Snapshot-Morph (A <-> B <-> C <-> D)
+    // ------------------------------------------------------------------------
+    void apply_console_routing() noexcept {
+        const bool bypassed = (master_chain && master_chain->chain_bypass());
+        const bool active = (!bypassed && console_type != audio_core::dsp::ConsoleType::Bypass && console_depth > 0.001f);
+        const auto routed_type = active ? console_type : audio_core::dsp::ConsoleType::Bypass;
+        const float routed_depth = active ? std::clamp(console_depth * 1.35f, 0.02f, 1.35f) : 0.0f;
+        for (int c = 0; c < kMaxChannels; ++c) {
+            if (channels[c].track) {
+                channels[c].track->set_console_type(routed_type);
+                channels[c].track->set_console_depth(routed_depth);
+            }
+        }
+        mixer.master_bus().set_console_type(routed_type);
+        mixer.master_bus().set_console_depth(routed_depth);
+    }
+
+    void set_console_type(audio_core::dsp::ConsoleType t) noexcept {
+        console_type = (t == audio_core::dsp::ConsoleType::Bypass) ? audio_core::dsp::ConsoleType::Purest : t;
+        if (t == audio_core::dsp::ConsoleType::Bypass) console_depth = 0.0f;
+        apply_console_routing();
+    }
+
+    void set_console_depth(float norm) noexcept {
+        console_depth = std::clamp(norm, 0.0f, 1.0f);
+        if (console_type == audio_core::dsp::ConsoleType::Bypass && console_depth > 0.001f) {
+            console_type = audio_core::dsp::ConsoleType::Purest;
+        }
+        apply_console_routing();
+    }
+
+    void set_two_bus_bypass(bool byp) noexcept {
+        if (master_chain) master_chain->set_chain_bypass(byp);
+        apply_console_routing();
+    }
+
+    void init_default_two_bus_snapshots() {
+        using CT = audio_core::dsp::ConsoleType;
+        // Snap A: Clean Hygiene (100% neutral defaults — silent sub/ultrasonic/clip cleanup only!)
+        TwoBusSnapshot a{};
+        a.name = "Clean";
+        a.console_type = CT::Purest;
+        a.console_depth = 0.0f;
+        a.comp_mode = TwoBusCompMode::ButterComp2;
+        a.clip_enabled = true;
+        a.clip_softness = 0.0f;
+        a.infrasonic = true;
+        a.ultrasonic = true;
+
+        // Snap B: Warm Console Glue (gentle Purest summing, subtle Bessel polish & ButterComp2)
+        TwoBusSnapshot b{};
+        b.name = "Glue";
+        b.console_type = CT::Purest;
+        b.console_depth = 0.55f;
+        b.sidepass = 0.28f;
+        b.width = 1.03f;
+        b.bax_bass = 0.6f;
+        b.bax_treble = 0.5f;
+        b.tube = 0.12f;
+        b.interstage = 0.28f;
+        b.sinew = 0.12f;
+        b.comp_mode = TwoBusCompMode::ButterComp2;
+        b.comp_sc_hpf = 0.38f; // ~52 Hz kick-clean sidechain
+        b.comp_amt = 0.24f;
+        b.comp_speed = 0.45f;
+        b.comp_mix = 1.0f;
+        b.pre_clip_db = 0.8f;
+        b.clip_enabled = true;
+        b.clip_softness = 0.15f;
+        b.output_trim_db = 0.0f;
+        b.infrasonic = true;
+        b.ultrasonic = true;
+
+        // Snap C: Vari-Mu Punch (Spiral Console7 + Pressure5 stereo-linked Vari-Mu + warm tube)
+        TwoBusSnapshot c{};
+        c.name = "Punch";
+        c.console_type = CT::Spiral;
+        c.console_depth = 0.74f;
+        c.sidepass = 0.40f;
+        c.width = 1.08f;
+        c.bax_bass = 1.2f;
+        c.bax_treble = 0.9f;
+        c.tube = 0.28f;
+        c.interstage = 0.48f;
+        c.sinew = 0.22f;
+        c.comp_mode = TwoBusCompMode::Pressure5;
+        c.comp_sc_hpf = 0.52f; // ~74 Hz
+        c.comp_amt = 0.34f;
+        c.comp_speed = 0.62f;
+        c.comp_mix = 0.85f;
+        c.pre_clip_db = 2.4f;
+        c.clip_enabled = true;
+        c.clip_softness = 0.45f;
+        c.output_trim_db = -0.6f;
+        c.infrasonic = true;
+        c.ultrasonic = true;
+
+        // Snap D: Hot Analog Club (ConsoleZero Tube + dense Vari-Mu + Interstage + soft clipper knee)
+        TwoBusSnapshot d{};
+        d.name = "Hot";
+        d.console_type = CT::ConsoleZero;
+        d.console_depth = 0.92f;
+        d.sidepass = 0.50f;
+        d.width = 1.12f;
+        d.bax_bass = 2.0f;
+        d.bax_treble = 1.4f;
+        d.tube = 0.48f;
+        d.interstage = 0.68f;
+        d.sinew = 0.36f;
+        d.comp_mode = TwoBusCompMode::Pressure5;
+        d.comp_sc_hpf = 0.62f; // ~96 Hz
+        d.comp_amt = 0.50f;
+        d.comp_speed = 0.72f;
+        d.comp_mix = 0.78f;
+        d.pre_clip_db = 4.6f;
+        d.clip_enabled = true;
+        d.clip_softness = 0.85f;
+        d.output_trim_db = -1.2f;
+        d.infrasonic = true;
+        d.ultrasonic = true;
+
+        two_bus_snaps = {a, b, c, d};
+        two_bus_morph = 0.0f;
+        two_bus_last_morph_zone = 0;
+    }
+
+    void capture_two_bus_snapshot(int idx) {
+        if (!master_chain || idx < 0 || idx >= kNumTwoBusSnapshots) return;
+        auto& sn = two_bus_snaps[idx];
+        sn.console_depth  = console_depth;
+        sn.sidepass       = master_chain->sidepass();
+        sn.width          = master_chain->stereo_width();
+        sn.bax_bass       = master_chain->bax_bass_db();
+        sn.bax_treble     = master_chain->bax_treble_db();
+        sn.tube           = master_chain->tube_drive();
+        sn.interstage     = master_chain->interstage_blend();
+        sn.sinew          = master_chain->sinew_amount();
+        sn.comp_mode      = master_chain->comp_mode();
+        sn.comp_sc_hpf    = master_chain->comp_sc_hpf();
+        sn.comp_amt       = master_chain->comp_amount();
+        sn.comp_speed     = master_chain->comp_speed();
+        sn.comp_mix       = master_chain->comp_mix();
+        sn.pre_clip_db    = master_chain->pre_clip_db();
+        sn.clip_enabled   = master_chain->limiter_enabled();
+        sn.clip_softness  = master_chain->clip_softness();
+        sn.output_trim_db = master_chain->output_trim_db();
+        sn.console_type   = console_type;
+        sn.infrasonic     = master_chain->infrasonic_enabled();
+        sn.ultrasonic     = master_chain->ultrasonic_enabled();
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "2-Bus Captured -> Snap %c (%s)", 'A' + idx, sn.name.c_str());
+        status_banner = buf;
+    }
+
+    void recall_two_bus_snapshot(int idx) {
+        if (!master_chain || idx < 0 || idx >= kNumTwoBusSnapshots) return;
+        const auto& sn = two_bus_snaps[idx];
+        two_bus_morph = static_cast<float>(idx) / static_cast<float>(kNumTwoBusSnapshots - 1);
+        two_bus_last_morph_zone = idx;
+        master_chain->set_infrasonic_enabled(sn.infrasonic);
+        master_chain->set_ultrasonic_enabled(sn.ultrasonic);
+        master_chain->set_sidepass(sn.sidepass);
+        master_chain->set_stereo_width(sn.width);
+        master_chain->set_bax_bass_db(sn.bax_bass);
+        master_chain->set_bax_treble_db(sn.bax_treble);
+        master_chain->set_comp_mode(sn.comp_mode);
+        master_chain->set_comp_sc_hpf(sn.comp_sc_hpf);
+        master_chain->set_comp_amount(sn.comp_amt);
+        master_chain->set_comp_speed(sn.comp_speed);
+        master_chain->set_comp_mix(sn.comp_mix);
+        master_chain->set_tube_drive(sn.tube);
+        master_chain->set_interstage_blend(sn.interstage);
+        master_chain->set_sinew_amount(sn.sinew);
+        master_chain->set_pre_clip_db(sn.pre_clip_db);
+        master_chain->set_limiter_enabled(sn.clip_enabled);
+        master_chain->set_clip_softness(sn.clip_softness);
+        master_chain->set_output_trim_db(sn.output_trim_db);
+        console_type = (sn.console_type == audio_core::dsp::ConsoleType::Bypass)
+            ? audio_core::dsp::ConsoleType::Purest : sn.console_type;
+        console_depth = sn.console_depth;
+        apply_console_routing();
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "2-Bus Snap %c (%s)", 'A' + idx, sn.name.c_str());
+        status_banner = buf;
+    }
+
+    void apply_two_bus_morph(float t) {
+        if (!master_chain) return;
+        two_bus_morph = std::clamp(t, 0.0f, 1.0f);
+        const float scaled = two_bus_morph * static_cast<float>(kNumTwoBusSnapshots - 1);
+        const int i0 = std::clamp(static_cast<int>(std::floor(scaled)), 0, kNumTwoBusSnapshots - 2);
+        const int i1 = i0 + 1;
+        const float f = std::clamp(scaled - static_cast<float>(i0), 0.0f, 1.0f);
+        auto lerp = [f](float a, float b) noexcept { return a + (b - a) * f; };
+
+        const auto& s0 = two_bus_snaps[i0];
+        const auto& s1 = two_bus_snaps[i1];
+
+        console_depth = lerp(s0.console_depth, s1.console_depth);
+        master_chain->set_sidepass(lerp(s0.sidepass, s1.sidepass));
+        master_chain->set_stereo_width(lerp(s0.width, s1.width));
+        master_chain->set_bax_bass_db(lerp(s0.bax_bass, s1.bax_bass));
+        master_chain->set_bax_treble_db(lerp(s0.bax_treble, s1.bax_treble));
+        master_chain->set_comp_sc_hpf(lerp(s0.comp_sc_hpf, s1.comp_sc_hpf));
+        master_chain->set_comp_amount(lerp(s0.comp_amt, s1.comp_amt));
+        master_chain->set_comp_speed(lerp(s0.comp_speed, s1.comp_speed));
+        master_chain->set_comp_mix(lerp(s0.comp_mix, s1.comp_mix));
+        master_chain->set_tube_drive(lerp(s0.tube, s1.tube));
+        master_chain->set_interstage_blend(lerp(s0.interstage, s1.interstage));
+        master_chain->set_sinew_amount(lerp(s0.sinew, s1.sinew));
+        master_chain->set_pre_clip_db(lerp(s0.pre_clip_db, s1.pre_clip_db));
+        master_chain->set_clip_softness(lerp(s0.clip_softness, s1.clip_softness));
+        master_chain->set_output_trim_db(lerp(s0.output_trim_db, s1.output_trim_db));
+
+        // Update discrete character models cleanly when crossing snapshot zones
+        const int zone = std::clamp(static_cast<int>(std::lround(scaled)), 0, kNumTwoBusSnapshots - 1);
+        if (zone != two_bus_last_morph_zone) {
+            two_bus_last_morph_zone = zone;
+            const auto& sz = two_bus_snaps[zone];
+            master_chain->set_infrasonic_enabled(sz.infrasonic);
+            master_chain->set_ultrasonic_enabled(sz.ultrasonic);
+            master_chain->set_comp_mode(sz.comp_mode);
+            master_chain->set_limiter_enabled(sz.clip_enabled);
+            console_type = (sz.console_type == audio_core::dsp::ConsoleType::Bypass)
+                ? audio_core::dsp::ConsoleType::Purest : sz.console_type;
+        }
+        apply_console_routing();
+    }
+
+    void reset_two_bus_neutral() {
+        if (!master_chain) return;
+        master_chain->set_infrasonic_enabled(true);
+        master_chain->set_ultrasonic_enabled(true);
+        master_chain->set_chain_bypass(false);
+        master_chain->set_sidepass(0.0f);
+        master_chain->set_stereo_width(1.0f);
+        master_chain->set_bax_bass_db(0.0f);
+        master_chain->set_bax_treble_db(0.0f);
+        master_chain->set_comp_mode(TwoBusCompMode::ButterComp2);
+        master_chain->set_comp_sc_hpf(0.0f);
+        master_chain->set_comp_amount(0.0f);
+        master_chain->set_comp_speed(0.5f);
+        master_chain->set_comp_mix(1.0f);
+        master_chain->set_tube_drive(0.0f);
+        master_chain->set_interstage_blend(0.0f);
+        master_chain->set_sinew_amount(0.0f);
+        master_chain->set_pre_clip_db(0.0f);
+        master_chain->set_limiter_enabled(true);
+        master_chain->set_clip_softness(0.0f);
+        master_chain->set_output_trim_db(0.0f);
+        console_type = audio_core::dsp::ConsoleType::Purest;
+        console_depth = 0.0f;
+        apply_console_routing();
+        two_bus_morph = 0.0f;
+        two_bus_last_morph_zone = 0;
+        status_banner = "2-Bus Reset -> Clean Hygiene (Neutral)";
+    }
+
+    [[nodiscard]] int active_track_steps(int ch_idx = -1) const noexcept {
+        const int c = std::clamp((ch_idx < 0) ? selected_ch : ch_idx, 0, std::max(0, num_channels - 1));
+        return std::clamp(static_cast<int>(channels[c].seq->pattern(active_pattern).num_steps),
+                          1, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
+    }
+
+    [[nodiscard]] int active_track_num_pages(int ch_idx = -1) const noexcept {
+        return std::max(1, (active_track_steps(ch_idx) + 15) / 16);
+    }
+
+    void clamp_seq_page() noexcept {
+        const int max_p = std::max(0, active_track_num_pages(selected_ch) - 1);
+        seq_page = std::clamp(seq_page, 0, max_p);
+    }
+
+    void sync_page_to_step(int step_idx) noexcept {
+        if (step_idx >= 0) {
+            seq_page = step_idx / 16;
+            clamp_seq_page();
+        }
+    }
+
+    static constexpr int steps_per_beat_for(audio_core::sequencer::StepSubdivision sub) noexcept {
+        switch (sub) {
+            case audio_core::sequencer::StepSubdivision::Quarter:          return 1;
+            case audio_core::sequencer::StepSubdivision::Eighth:           return 2;
+            case audio_core::sequencer::StepSubdivision::EighthTriplet:    return 3;
+            case audio_core::sequencer::StepSubdivision::Sixteenth:        return 4;
+            case audio_core::sequencer::StepSubdivision::SixteenthTriplet: return 6;
+            case audio_core::sequencer::StepSubdivision::ThirtySecond:     return 8;
+        }
+        return 4;
+    }
+
+    // Non-destructive Bar-Preserving Grid Zoom!
+    // Switching 1/16 (16 steps = 1 bar) -> 1/32 scales to 32 steps (STILL 1 FULL BAR, 2 Pages!)
+    // and maps every existing note cleanly onto its exact musical beat position (with Undo!).
+    bool zoom_track_grid(int ch_idx, audio_core::sequencer::StepSubdivision new_sub) {
+        const int c = std::clamp(ch_idx, 0, std::max(0, num_channels - 1));
+        auto& pat = channels[c].seq->pattern(active_pattern);
+        if (pat.subdivision == new_sub) return false;
+
+        const int old_spb = steps_per_beat_for(pat.subdivision);
+        const int new_spb = steps_per_beat_for(new_sub);
+        const int old_len = std::clamp(static_cast<int>(pat.num_steps), 1, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
+        const int new_len = std::clamp(
+            static_cast<int>(std::lround(static_cast<double>(old_len) * static_cast<double>(new_spb) / static_cast<double>(old_spb))),
+            1, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
+
+        push_undo("Grid Zoom");
+        const auto old_steps = pat.steps;
+        pat.clear();
+
+        for (int i = 0; i < old_len; ++i) {
+            const auto& src = old_steps[i];
+            if (!src.active && !src.note_off) continue;
+            const double exact_pos = (static_cast<double>(i) + static_cast<double>(src.micro_timing)) *
+                                     static_cast<double>(new_spb) / static_cast<double>(old_spb);
+            const int dst = std::clamp(static_cast<int>(std::floor(exact_pos + 1e-6)), 0, new_len - 1);
+            const float frac = static_cast<float>(exact_pos - static_cast<double>(dst));
+
+            if (!pat.steps[dst].active && !pat.steps[dst].note_off) {
+                pat.steps[dst] = src;
+                pat.steps[dst].micro_timing = std::clamp(frac, -0.5f, 0.5f);
+            } else if (src.active && pat.steps[dst].active && frac > 0.25f && pat.steps[dst].ratchet_count == 1) {
+                // Preserve 1/32 double-hits as an x2 ratchet when zooming back out to 1/16!
+                pat.steps[dst].ratchet_count = 2;
+            }
+        }
+
+        pat.subdivision = new_sub;
+        pat.num_steps = static_cast<uint32_t>(new_len);
+        selected_step = std::clamp(
+            static_cast<int>(std::lround(static_cast<double>(selected_step) * static_cast<double>(new_spb) / static_cast<double>(old_spb))),
+            0, new_len - 1);
+        tracker_row = std::clamp(selected_step, 0, std::max(0, std::max(num_steps, new_len) - 1));
+        sync_page_to_step(selected_step);
+
+        const char* sub_nm = (new_sub == audio_core::sequencer::StepSubdivision::Quarter) ? "1/4"
+                           : (new_sub == audio_core::sequencer::StepSubdivision::Eighth) ? "1/8"
+                           : (new_sub == audio_core::sequencer::StepSubdivision::ThirtySecond) ? "1/32"
+                           : "1/16";
+        const int pages = std::max(1, (new_len + 15) / 16);
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "CH%d Grid Zoom -> %s (%d steps, %d %s — bar length preserved)",
+                      c + 1, sub_nm, new_len, pages, (pages == 1) ? "page" : "pages");
+        status_banner = buf;
+        return true;
+    }
     int selected_mod_src{1}; // Start focused on ENV A (Multi-Point Custom Envelope!)
     int inspected_mod_dst{0}; // Target shown in Combined Result Waveform strip
     int mod_tab_submode{0};  // 0 = MODULATORS (Voice/Cycle), 1 = AUTOMATION (Per-Pattern P1..P8)
@@ -288,8 +763,12 @@ struct GrooveApp {
     AutoLane auto_clipboard{};
     bool auto_clipboard_has_data{false};
 
-    // Sample & Slice Editor UI State
+    // Sample, Slice & SFZ Region Editor UI State
     int sample_sel_slice{0};
+    int sfz_sel_region{0};
+    bool sfz_auto_follow{true};
+    int sfz_last_followed_region{-1};
+    int sfz_drag_handle{0}; // 0=none, 1=offset, 2=end, 3=loop_start, 4=loop_end
     float sample_detect_sens{0.40f};
     float sample_min_gap_ms{95.0f};
     int sample_max_slices{16};       // Top-N transient cap (8 / 16 / 32 / 64) -> zero visual overload!
@@ -297,6 +776,7 @@ struct GrooveApp {
     float sample_zoom{1.0f};
     float sample_scroll{0.0f};
     bool sample_click_audition{false}; // Click waveform selects only by default; toggle ON or Alt+Click / Enter to play
+    bool auto_beatmatch_loops{true};   // Auto-detect BPM/Bars + WSOLA pitch-preserving loop sync on loop drop!
     bool sample_has_sel{false};
     uint32_t sample_sel_start{0};
     uint32_t sample_sel_end{0};
@@ -369,17 +849,30 @@ struct GrooveApp {
         }
     }
 
+    [[nodiscard]] bool is_sfz_channel(int c) const noexcept {
+        return (c >= 0 && c < kMaxChannels &&
+                channels[c].kind == ChannelKind::SynthVoice &&
+                channels[c].synth && channels[c].synth->is_sfz_active());
+    }
+
+    [[nodiscard]] bool is_sfz_drum_kit(int c) const noexcept {
+        return is_sfz_channel(c) && channels[c].synth->is_sfz_drum_kit();
+    }
+
     [[nodiscard]] std::string channel_display_name(int c, bool include_prefix = true,
                                                    bool include_ode = false, size_t max_chars = 0) const {
         if (c < 0 || c >= kMaxChannels) return "CH?";
         const auto& ch = channels[c];
-        const std::string pfx = ((ch.kind == ChannelKind::SampleSlot) ? "S" : "CH") + std::to_string(c + 1);
+        const bool is_sfz = is_sfz_channel(c);
+        const std::string pfx = (is_sfz ? "Z" : ((ch.kind == ChannelKind::SampleSlot) ? "S" : "CH")) + std::to_string(c + 1);
         std::string res;
         if (!ch.custom_name.empty()) {
             res = include_prefix ? (pfx + " " + ch.custom_name) : ch.custom_name;
+        } else if (is_sfz) {
+            res = include_prefix ? (pfx + " " + ch.synth->sfz_name()) : ch.synth->sfz_name();
         } else if (ch.kind == ChannelKind::SampleSlot) {
             if (ch.wav_filename.empty()) {
-                res = include_prefix ? (pfx + (include_ode ? " [Drop .WAV]" : " [WAV]")) : "[WAV]";
+                res = include_prefix ? (pfx + (include_ode ? " [Drop Audio/SFZ]" : " [WAV]")) : "[WAV]";
             } else {
                 res = include_prefix ? (pfx + " " + ch.wav_filename) : ch.wav_filename;
             }
@@ -404,7 +897,8 @@ struct GrooveApp {
     [[nodiscard]] std::string channel_short_pill(int c) const {
         if (c < 0 || c >= kMaxChannels) return "CH?";
         const auto& ch = channels[c];
-        const std::string pfx = ((ch.kind == ChannelKind::SampleSlot) ? "S" : "CH") + std::to_string(c + 1);
+        const bool is_sfz = is_sfz_channel(c);
+        const std::string pfx = (is_sfz ? "Z" : ((ch.kind == ChannelKind::SampleSlot) ? "S" : "CH")) + std::to_string(c + 1);
         if (!ch.custom_name.empty()) {
             std::string sub = ch.custom_name;
             if (sub.size() > 7) sub = sub.substr(0, 6) + "~";
@@ -446,6 +940,10 @@ struct GrooveApp {
     std::string browser_dir;
     std::vector<std::filesystem::path> browser_dirs;
     std::vector<std::filesystem::path> browser_wavs;
+    char browser_search[64]{};
+    std::string browser_last_query;
+    std::string browser_last_search_dir;
+    std::vector<std::filesystem::path> browser_search_results;
     std::string status_banner{"SPACE: Play | ESC: Stop Voices | Ctrl+F11/F12: -/+Oct | TAB/F1-F6: Views | ?: Keys"};
 
     // Multi-Device Ergonomic UI Scale (90% .. 150% razor-sharp pre-baked TrueType tiers!)
@@ -522,6 +1020,8 @@ struct GrooveApp {
     std::function<std::vector<std::pair<std::string, std::string>>()> list_output_sinks;
     std::function<std::string()> get_active_sink_display;
     std::function<bool(const std::string&)> set_output_sink;
+    std::function<std::string()> get_active_cue_sink_display;
+    std::function<bool(const std::string&)> set_cue_output_sink;
     std::function<void(bool)> set_audio_render_paused;
 
     void init() {
@@ -531,8 +1031,7 @@ struct GrooveApp {
 
         master_chain = std::make_shared<MasterChainInsert>();
         master_chain->init(kSampleRate);
-        master_chain->set_comp_amount(0.25f);
-        master_chain->set_limiter_enabled(true);
+        init_default_two_bus_snapshots();
         mixer.master_bus().slot(0).set_processor(master_chain);
         mixer.set_master_volume(0.85f);
 
@@ -667,6 +1166,7 @@ struct GrooveApp {
         channels[5].synth_preset_idx = 1;
 
         seed_starter_synth_pattern();
+        apply_console_routing();
         init_browser_directory();
         refresh_wasm_catalog();
 
@@ -771,6 +1271,14 @@ struct GrooveApp {
             mixer.clock().set_sample_position(0);
             for (auto& ch : channels) {
                 ch.seq->stop();
+            }
+        }
+    }
+
+    void sync_swing_meta() {
+        for (auto& ch : channels) {
+            for (int p = 0; p < kMaxPatterns; ++p) {
+                ch.seq->pattern(p).swing = swing;
             }
         }
     }
@@ -964,7 +1472,12 @@ struct GrooveApp {
         snap.num_steps = num_steps;
         snap.label = label;
         for (int c = 0; c < kMaxChannels; ++c) {
-            snap.steps[c] = channels[c].seq->pattern(active_pattern).steps;
+            const auto& p = channels[c].seq->pattern(active_pattern);
+            snap.steps[c] = p.steps;
+            snap.ch_num_steps[c] = p.num_steps;
+            snap.ch_subdivision[c] = p.subdivision;
+            snap.ch_direction[c] = p.direction;
+            snap.ch_gate[c] = p.gate;
         }
         return snap;
     }
@@ -983,9 +1496,15 @@ struct GrooveApp {
         active_pattern = std::clamp(snap.pat_idx, 0, std::max(0, num_patterns - 1));
         num_steps = std::clamp(snap.num_steps, 4, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
         for (int c = 0; c < kMaxChannels; ++c) {
-            channels[c].seq->pattern(active_pattern).steps = snap.steps[c];
+            auto& p = channels[c].seq->pattern(active_pattern);
+            p.steps = snap.steps[c];
+            p.num_steps = std::clamp<uint32_t>(snap.ch_num_steps[c] ? snap.ch_num_steps[c] : static_cast<uint32_t>(num_steps),
+                                               1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
+            p.subdivision = snap.ch_subdivision[c];
+            p.direction = snap.ch_direction[c];
+            p.gate = (snap.ch_gate[c] > 0.01f) ? snap.ch_gate[c] : 1.0f;
         }
-        sync_pattern_meta();
+        clamp_seq_page();
         status_banner = "Undo: " + snap.label;
         return true;
     }
@@ -998,9 +1517,15 @@ struct GrooveApp {
         active_pattern = std::clamp(snap.pat_idx, 0, std::max(0, num_patterns - 1));
         num_steps = std::clamp(snap.num_steps, 4, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
         for (int c = 0; c < kMaxChannels; ++c) {
-            channels[c].seq->pattern(active_pattern).steps = snap.steps[c];
+            auto& p = channels[c].seq->pattern(active_pattern);
+            p.steps = snap.steps[c];
+            p.num_steps = std::clamp<uint32_t>(snap.ch_num_steps[c] ? snap.ch_num_steps[c] : static_cast<uint32_t>(num_steps),
+                                               1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
+            p.subdivision = snap.ch_subdivision[c];
+            p.direction = snap.ch_direction[c];
+            p.gate = (snap.ch_gate[c] > 0.01f) ? snap.ch_gate[c] : 1.0f;
         }
-        sync_pattern_meta();
+        clamp_seq_page();
         status_banner = "Redo: " + snap.label;
         return true;
     }
@@ -1330,11 +1855,11 @@ struct GrooveApp {
             mixer.render(view);
             const float* out_l = view.channel(0);
             const float* out_r = view.channel(1);
+            // Textbook 16-bit TPDF triangular dither — applied ONLY at final 16-bit WAV export!
+            static thread_local audio_core::dsp::TpdfDither16 dither16;
             for (uint32_t i = 0; i < chunk; ++i) {
-                const float sl = std::clamp(out_l[i], -1.0f, 1.0f);
-                const float sr = std::clamp(out_r[i], -1.0f, 1.0f);
-                pcm.push_back(static_cast<int16_t>(std::lround(sl * 32767.0f)));
-                pcm.push_back(static_cast<int16_t>(std::lround(sr * 32767.0f)));
+                pcm.push_back(dither16.quantize_l(out_l[i]));
+                pcm.push_back(dither16.quantize_r(out_r[i]));
             }
             rendered += chunk;
         }
@@ -1493,14 +2018,21 @@ struct GrooveApp {
         channels[c].seq->pattern(p).swing = swing;
     }
 
-    // Master transport step & audible channel helpers (NEVER freeze when soloing/muting CH1!)
-    [[nodiscard]] uint32_t live_step_index() const noexcept {
+    // Master & Per-Channel transport step helpers (honors per-track Rate, Direction & Polyrhythmic Length!)
+    [[nodiscard]] uint32_t live_step_index_for_channel(int ch_idx) const noexcept {
         if (!is_playing) return 0u;
+        const int c = std::clamp(ch_idx, 0, std::max(0, num_channels - 1));
+        const auto& pat = channels[c].seq->pattern(active_pattern);
+        const uint32_t n = std::max<uint32_t>(1u, pat.num_steps);
         const double spb = std::max(1.0, mixer.clock().samples_per_beat());
-        const double step_dur = spb / 4.0;
+        const double step_dur = std::max(1.0, audio_core::sequencer::StepSequencer::calculate_step_duration(pat.subdivision, spb));
         const uint64_t pos = mixer.clock().sample_position();
-        const uint64_t step_num = static_cast<uint64_t>(std::floor(static_cast<double>(pos) / step_dur));
-        return static_cast<uint32_t>(step_num % static_cast<uint64_t>(std::max(1, num_steps)));
+        const int64_t step_num = static_cast<int64_t>(std::floor(static_cast<double>(pos) / step_dur));
+        return audio_core::sequencer::StepSequencer::resolve_step_index(step_num, n, pat.direction);
+    }
+
+    [[nodiscard]] uint32_t live_step_index() const noexcept {
+        return live_step_index_for_channel(selected_ch);
     }
 
     [[nodiscard]] int first_audible_channel() const noexcept {
@@ -1767,11 +2299,256 @@ struct GrooveApp {
         ch.track->enable_sequencer(true);
     }
 
+    bool load_sfz_into_channel(int ch_idx, const std::string& path, bool audition_preview = true) {
+        if (ch_idx < 0 || ch_idx >= kMaxChannels) return false;
+        auto& ch = channels[ch_idx];
+        if (!ch.synth) return false;
+
+        // Parse & load all deduplicated audio files BEFORE pausing audio!
+        auto inst = std::make_shared<audio_core::sampling::SfzInstrument>();
+        if (!inst->load_from_file(path, true)) {
+            status_banner = "Failed to load SFZ (no valid regions/samples): " + std::filesystem::path(path).filename().string();
+            return false;
+        }
+        // Build waveform overview for region 0 immediately so F2 SAMPLE opens instantaneously
+        if (!inst->regions.empty() && inst->regions[0].clip) {
+            inst->regions[0].clip->rebuild_overview();
+        }
+
+        with_audio_paused([&]() {
+            ch.kind = ChannelKind::SynthVoice;
+            ch.wav_path.clear();
+            ch.wav_filename.clear();
+            ch.seq->set_live_synth(true, ch.synth_waveform);
+            ch.seq->set_amp_env_enabled(false); // SFZ owns its own per-region AHDSR & One-Shot envelopes!
+            ch.synth->install_sfz_instrument(inst, kSampleRate);
+        });
+
+        if (ch_idx == selected_ch) {
+            sfz_sel_region = 0;
+            sfz_last_followed_region = -1;
+            sample_zoom = 1.0f;
+            sample_scroll = 0.0f;
+            sample_has_sel = false;
+        }
+
+        if (audition_preview) {
+            int preview_midi = kRootMidiNote;
+            if (inst->is_drum_kit && !inst->drum_keys.empty()) {
+                preview_midi = inst->drum_keys[0];
+            } else if (!inst->regions.empty()) {
+                // Pick a region near C3 (48) or C4 (60) if available
+                preview_midi = inst->regions[inst->regions.size() / 2].pitch_keycenter;
+                for (const auto& r : inst->regions) {
+                    if (48 >= r.lokey && 48 <= r.hikey) { preview_midi = 48; break; }
+                }
+            }
+            audition_channel(ch_idx, preview_midi, 0.88f, false);
+        }
+
+        char msg[220];
+        std::snprintf(msg, sizeof(msg), "Loaded SFZ [%s] -> CH%d (%zu reg, %zu files%s%s)",
+                      inst->name.c_str(), ch_idx + 1, inst->regions.size(),
+                      inst->unique_samples_loaded,
+                      inst->is_drum_kit ? ", DRUM KIT" : ", SYNTH",
+                      inst->missing_samples > 0 ? ", partial" : "");
+        status_banner = msg;
+        return true;
+    }
+
+    // Extract a single SFZ region (exact [offset..end] trimmed & reversed if set) into a brand-new Sample Slot track!
+    bool sfz_extract_region_to_new_track(int ch_idx, int region_idx) {
+        if (!is_sfz_channel(ch_idx) || num_channels >= kMaxChannels) {
+            status_banner = (num_channels >= kMaxChannels) ? "Cannot extract: max 16 tracks reached" : "No SFZ loaded";
+            return false;
+        }
+        auto inst = channels[ch_idx].synth->sfz().instrument();
+        if (!inst || region_idx < 0 || static_cast<size_t>(region_idx) >= inst->regions.size()) return false;
+        const auto& r = inst->regions[static_cast<size_t>(region_idx)];
+        if (!r.clip || r.clip->num_frames() == 0) return false;
+
+        const uint32_t nf = r.clip->num_frames();
+        const uint32_t s0 = std::min(r.offset, nf > 16u ? nf - 16u : 0u);
+        const uint32_t s1 = (r.end > s0 + 16u && r.end <= nf) ? r.end : nf;
+        const uint32_t len = s1 - s0;
+        const uint32_t nch = std::max<uint32_t>(1u, r.clip->num_channels());
+        const uint32_t sr = r.clip->sample_rate();
+
+        const std::string stem = std::filesystem::path(r.sample_rel_path).stem().string();
+        auto new_clip = std::make_shared<audio_core::sampling::AudioClip>(stem, sr, nch, len);
+        for (uint32_t ci = 0; ci < nch; ++ci) {
+            const float* src = r.clip->channel(ci);
+            float* dst = new_clip->channel(ci);
+            if (r.reverse) {
+                for (uint32_t k = 0; k < len; ++k) dst[k] = src[s1 - 1u - k];
+            } else {
+                std::memcpy(dst, src + s0, len * sizeof(float));
+            }
+        }
+        new_clip->slices().clear();
+        new_clip->slices().push_back({0, 0, len, 1.0f, 0});
+        new_clip->rebuild_overview();
+
+        const int new_ch = add_track(ChannelKind::SampleSlot);
+        if (new_ch < 0) return false;
+        auto& dst_ch = channels[new_ch];
+        dst_ch.wav_path = r.sample_abs_path;
+        dst_ch.wav_filename = std::filesystem::path(r.sample_rel_path).filename().string();
+        dst_ch.custom_name = sanitize_single_line(stem.empty() ? "SFZ Hit" : stem, 18);
+        dst_ch.seq->set_live_synth(false);
+        dst_ch.seq->set_loop_mode(r.loop_mode == audio_core::sampling::SfzLoopMode::LoopContinuous
+                                  ? audio_core::sequencer::LoopMode::Forward
+                                  : audio_core::sequencer::LoopMode::Off);
+        dst_ch.seq->set_sample_region(0, len);
+        if (r.loop_end > r.loop_start + 16u && r.loop_start >= s0 && r.loop_end <= s1) {
+            dst_ch.seq->set_loop_region(r.loop_start - s0, r.loop_end - s0);
+        } else {
+            dst_ch.seq->set_loop_region(0, len);
+        }
+        dst_ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
+        swap_clip_safely(dst_ch, new_clip);
+
+        selected_ch = new_ch;
+        tracker_ch = new_ch;
+        sample_sel_slice = 0;
+        sample_has_sel = false;
+        sample_zoom = 1.0f;
+        sample_scroll = 0.0f;
+        dst_ch.seq->trigger_slice(0, 0.9f);
+        status_banner = "Extracted SFZ region [" + dst_ch.custom_name + "] -> new Sample Track S" + std::to_string(new_ch + 1);
+        return true;
+    }
+
+    // Copy-on-Write Sample DSP operations directly onto an SFZ region's AudioClip!
+    // op: 0=Normalize, 1=DC Remove, 2=Fade In (60ms), 3=Fade Out (80ms), 4=3ms De-Click, 5=Crop to [offset..end]
+    bool sfz_process_region_clip(int ch_idx, int region_idx, int op) {
+        if (!is_sfz_channel(ch_idx)) return false;
+        auto inst = channels[ch_idx].synth->sfz().instrument();
+        if (!inst || region_idx < 0 || static_cast<size_t>(region_idx) >= inst->regions.size()) return false;
+        auto& r = inst->regions[static_cast<size_t>(region_idx)];
+        if (!r.clip || r.clip->num_frames() == 0) return false;
+
+        const uint32_t nf = r.clip->num_frames();
+        const uint32_t sr = std::max(1u, r.clip->sample_rate());
+        const uint32_t nch = r.clip->num_channels();
+        const uint32_t s0 = std::min(r.offset, nf > 16u ? nf - 16u : 0u);
+        const uint32_t s1 = (r.end > s0 + 16u && r.end <= nf) ? r.end : nf;
+
+        std::shared_ptr<audio_core::sampling::AudioClip> edited;
+        uint32_t new_off = r.offset, new_end = r.end, new_ls = r.loop_start, new_le = r.loop_end;
+
+        if (op == 5) { // Crop to [offset..end]
+            const uint32_t len = s1 - s0;
+            if (len < 32u) return false;
+            edited = std::make_shared<audio_core::sampling::AudioClip>(r.clip->name(), sr, nch, len);
+            for (uint32_t ci = 0; ci < nch; ++ci) {
+                std::memcpy(edited->channel(ci), r.clip->channel(ci) + s0, len * sizeof(float));
+            }
+            new_off = 0;
+            new_end = len;
+            new_ls = (r.loop_start > s0) ? std::min(r.loop_start - s0, len - 1u) : 0u;
+            new_le = (r.loop_end > s0) ? std::clamp(r.loop_end - s0, new_ls, len) : len;
+        } else {
+            edited = std::make_shared<audio_core::sampling::AudioClip>(*r.clip);
+            if (op == 0) { // Normalize to -0.5 dBFS
+                float peak = 0.0f;
+                for (uint32_t ci = 0; ci < nch; ++ci) {
+                    const float* d = edited->channel(ci);
+                    for (uint32_t i = s0; i < s1; ++i) peak = std::max(peak, std::abs(d[i]));
+                }
+                if (peak > 1e-6f) {
+                    const float g = 0.944f / peak;
+                    for (uint32_t ci = 0; ci < nch; ++ci) {
+                        float* d = edited->channel(ci);
+                        for (uint32_t i = s0; i < s1; ++i) d[i] = std::clamp(d[i] * g, -1.0f, 1.0f);
+                    }
+                }
+            } else if (op == 1) { // DC Remove
+                for (uint32_t ci = 0; ci < nch; ++ci) {
+                    float* d = edited->channel(ci);
+                    double sum = 0.0;
+                    for (uint32_t i = s0; i < s1; ++i) sum += d[i];
+                    const float dc = static_cast<float>(sum / static_cast<double>(std::max(1u, s1 - s0)));
+                    for (uint32_t i = s0; i < s1; ++i) d[i] -= dc;
+                }
+            } else if (op == 2) { // Fade In (60ms)
+                const uint32_t flen = std::min(s1 - s0, (sr * 60u) / 1000u);
+                for (uint32_t ci = 0; ci < nch; ++ci) {
+                    float* d = edited->channel(ci);
+                    for (uint32_t k = 0; k < flen; ++k) {
+                        d[s0 + k] *= static_cast<float>(k) / static_cast<float>(std::max(1u, flen));
+                    }
+                }
+            } else if (op == 3) { // Fade Out (80ms)
+                const uint32_t flen = std::min(s1 - s0, (sr * 80u) / 1000u);
+                const uint32_t fs = s1 - flen;
+                for (uint32_t ci = 0; ci < nch; ++ci) {
+                    float* d = edited->channel(ci);
+                    for (uint32_t k = 0; k < flen; ++k) {
+                        d[fs + k] *= 1.0f - (static_cast<float>(k) / static_cast<float>(std::max(1u, flen)));
+                    }
+                }
+            } else if (op == 4) { // 3ms De-Click edges
+                const uint32_t flen = std::min((s1 - s0) / 4u, std::max(16u, (sr * 3u) / 1000u));
+                for (uint32_t ci = 0; ci < nch; ++ci) {
+                    float* d = edited->channel(ci);
+                    for (uint32_t k = 0; k < flen; ++k) {
+                        const float g = static_cast<float>(k) / static_cast<float>(std::max(1u, flen));
+                        d[s0 + k] *= g;
+                        d[s1 - 1u - k] *= g;
+                    }
+                }
+            }
+        }
+        edited->rebuild_overview();
+
+        with_audio_paused([&]() {
+            channels[ch_idx].synth->sfz().panic();
+            r.clip = edited;
+            r.offset = new_off;
+            r.end = new_end;
+            r.loop_start = new_ls;
+            r.loop_end = new_le;
+        });
+        static constexpr const char* kOpNames[6] = {"Normalized", "DC-Removed", "Faded In", "Faded Out", "De-Clicked", "Cropped"};
+        status_banner = std::string("SFZ Region ") + kOpNames[std::clamp(op, 0, 5)] + " (in-memory copy; original WAV untouched)";
+        return true;
+    }
+
+    bool sfz_save_edited(int ch_idx) {
+        if (!is_sfz_channel(ch_idx)) return false;
+        auto inst = channels[ch_idx].synth->sfz().instrument();
+        if (!inst) return false;
+        std::filesystem::path dir = std::filesystem::path(config_dir_path()) / "edited_sfz";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::string safe_nm = inst->name;
+        for (char& c : safe_nm) {
+            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
+        }
+        std::filesystem::path out_p = dir / (safe_nm + "_edited.sfz");
+        std::array<float, 128> live_cc{};
+        for (int i = 0; i < 128; ++i) live_cc[i] = channels[ch_idx].synth->sfz_cc_base(i);
+        if (!inst->save_to_file(out_p.string(), &live_cc)) {
+            status_banner = "Failed to save edited SFZ -> " + out_p.string();
+            return false;
+        }
+        status_banner = "Saved edited SFZ -> " + out_p.string();
+        return true;
+    }
+
     bool load_sample_into_channel(int ch_idx, const std::string& path) {
         if (ch_idx < 0 || ch_idx >= kMaxChannels) return false;
+        std::string ext = std::filesystem::path(path).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (audio_core::sampling::is_sfz_extension(ext)) {
+            return load_sfz_into_channel(ch_idx, path, true);
+        }
         auto clip = load_wav_clip(path);
         if (!clip) {
-            status_banner = "Failed to load WAV: " + path;
+            status_banner = "Failed to load Audio (" + ext + "): " + path;
             return false;
         }
         auto& ch = channels[ch_idx];
@@ -1789,16 +2566,21 @@ struct GrooveApp {
         ch.sample_keys_as_slices = true;
         ch.seq->set_bpm_sync_enabled(false);
         ch.seq->set_beat_sync_bars(0.0f);
+        ch.seq->set_warp_mode(audio_core::sequencer::WarpMode::Repitch);
+        ch.seq->set_loop_crossfade_ms(6.0f);
         ch.undo_clip.reset();
         ch.seq->set_amp_env_enabled(false); // Pure One-Shot by default; user can toggle ENV ON anytime
         ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
         swap_clip_safely(ch, clip);
-        if (clip->num_frames() >= clip->sample_rate()) {
-            sample_detect_base_bpm(ch_idx, true);
-        } else {
-            ch.sample_base_bpm = bpm;
-            ch.seq->set_sample_base_bpm(bpm);
+
+        const auto loop_info = audio_core::sampling::analyze_sample_loop(*clip, path, bpm);
+        sample_set_base_bpm(ch_idx, loop_info.detected_bpm);
+
+        const bool auto_matched = auto_beatmatch_loops && loop_info.looks_like_loop;
+        if (auto_matched) {
+            apply_loop_beatmatch_settings(ch_idx, loop_info, true);
         }
+
         if (ch_idx == selected_ch) {
             sample_has_sel = false;
             sample_sel_slice = 0;
@@ -1806,9 +2588,83 @@ struct GrooveApp {
             sample_zoom = 1.0f;
             sample_scroll = 0.0f;
         }
-        ch.seq->trigger_slice(0, 0.9f);
-        status_banner = "Loaded [" + ch.wav_filename + "] into CH" + std::to_string(ch_idx + 1) + " (Shift+ESC to stop)";
+
+        if (auto_matched) {
+            // If transport is already running, let Step 1 catch the loop cleanly on the next Bar 1 Downbeat!
+            if (!is_playing) {
+                ch.seq->trigger_slice(0, 0.9f);
+            }
+            char bmsg[200];
+            if (loop_info.snapped_bars > 0.0f) {
+                std::snprintf(bmsg, sizeof(bmsg), "Beatmatched Loop [%s] -> %.1f BPM (%.1gB, WSOLA, %s)%s",
+                              ch.wav_filename.c_str(), loop_info.detected_bpm, loop_info.snapped_bars,
+                              loop_info.source_tag.c_str(), is_playing ? " — locks on Bar 1!" : "");
+            } else {
+                std::snprintf(bmsg, sizeof(bmsg), "Beatmatched Loop [%s] -> %.1f BPM (WSOLA, %s)%s",
+                              ch.wav_filename.c_str(), loop_info.detected_bpm, loop_info.source_tag.c_str(),
+                              is_playing ? " — locks on Bar 1!" : "");
+            }
+            status_banner = bmsg;
+        } else {
+            ch.seq->trigger_slice(0, 0.9f);
+            status_banner = "Loaded [" + ch.wav_filename + "] into CH" + std::to_string(ch_idx + 1) + " (Shift+ESC to stop)";
+        }
         return true;
+    }
+
+    void apply_loop_beatmatch_settings(int ch_idx, const audio_core::sampling::LoopAnalysisResult& info,
+                                       bool place_step1_if_empty = true) {
+        if (ch_idx < 0 || ch_idx >= num_channels) return;
+        auto& ch = channels[ch_idx];
+        sample_set_base_bpm(ch_idx, info.detected_bpm);
+        ch.seq->set_warp_mode(audio_core::sequencer::WarpMode::WsolaStretch);
+        ch.seq->set_loop_mode(audio_core::sequencer::LoopMode::Forward);
+        ch.seq->set_loop_crossfade_ms(6.0f);
+        ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Monophonic);
+        if (info.snapped_bars > 0.0f) {
+            ch.sample_bpm_sync = false;
+            ch.seq->set_bpm_sync_enabled(false);
+            ch.seq->set_beat_sync_bars(info.snapped_bars);
+        } else {
+            sample_set_bpm_sync(ch_idx, true);
+        }
+        if (place_step1_if_empty) {
+            auto& pat = ch.seq->pattern(active_pattern);
+            bool any_active = false;
+            for (uint32_t s = 0; s < pat.num_steps && s < audio_core::sequencer::Pattern::kMaxSteps; ++s) {
+                if (pat.steps[s].active) { any_active = true; break; }
+            }
+            if (!any_active) {
+                pat.set_step(0, 0, 0.92f, 1.0f);
+            }
+        }
+    }
+
+    void sample_snap_loop_auto(int ch_idx) {
+        if (ch_idx < 0 || ch_idx >= num_channels) return;
+        auto& ch = channels[ch_idx];
+        auto clip = ch.seq->clip();
+        if (!clip || clip->num_frames() < 1024u) return;
+        auto info = audio_core::sampling::analyze_sample_loop(*clip, ch.wav_path, bpm);
+        if (info.snapped_bars <= 0.0f) {
+            // Force-snap duration to closest musical bar multiple when user clicks Snap Loop explicitly!
+            const double dur = static_cast<double>(clip->num_frames()) / static_cast<double>(std::max(1u, clip->sample_rate()));
+            const double raw_b = (dur * static_cast<double>(info.detected_bpm)) / 240.0;
+            static constexpr float kBars[] = {0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
+            float best = 1.0f;
+            double best_err = 1e9;
+            for (float b : kBars) {
+                const double e = std::abs(raw_b - static_cast<double>(b)) / static_cast<double>(b);
+                if (e < best_err) { best_err = e; best = b; }
+            }
+            info.snapped_bars = best;
+            info.detected_bpm = std::clamp(static_cast<float>((static_cast<double>(best) * 240.0) / std::max(0.05, dur)), 40.0f, 260.0f);
+        }
+        apply_loop_beatmatch_settings(ch_idx, info, true);
+        char bmsg[160];
+        std::snprintf(bmsg, sizeof(bmsg), "Auto-Beatmatched -> %.1f BPM (%.1gB, WSOLA, %s)",
+                      info.detected_bpm, info.snapped_bars, info.source_tag.c_str());
+        status_banner = bmsg;
     }
 
     void set_synth_waveform(int ch_idx, audio_core::dsp::Waveform wf) {
@@ -1841,7 +2697,9 @@ struct GrooveApp {
             ch.synth->drone_midi.store(std::clamp(midi_note, 12, 96), std::memory_order_relaxed);
         }
         const bool is_drone = (ch.kind == ChannelKind::SynthVoice && ch.synth && ch.synth->drone_hold.load(std::memory_order_relaxed));
-        const float auto_decay = (!sustained && !is_drone && ch.kind == ChannelKind::SynthVoice) ? 220.0f : 0.0f;
+        const bool is_drum_sfz = is_sfz_drum_kit(ch_idx);
+        const float auto_decay = (!sustained && !is_drone && !is_drum_sfz && ch.kind == ChannelKind::SynthVoice)
+            ? (is_sfz_channel(ch_idx) ? 380.0f : 220.0f) : 0.0f;
         ch.seq->trigger_slice(0, vel, midi_to_pitch_ratio(midi_note), false, 0.0f, 0,
                               20000.0f, 0.707f, audio_core::dsp::FilterType::Lowpass,
                               auto_decay, 0.0f);
@@ -1966,14 +2824,23 @@ struct GrooveApp {
             a = rs; b = re;
         }
         const uint32_t span = (b > a) ? (b - a) : nf;
-        const float* c0 = clip->channel(0) + a;
-        const float* c1 = ((clip->num_channels() > 1) ? clip->channel(1) : clip->channel(0)) + a;
-        audio_core::analysis::TransientDetector det(clip->sample_rate());
-        const float detected = det.estimate_bpm(c0, c1, span);
+        float detected = ch.sample_base_bpm;
+        std::string src = "Transient";
+        if (a == 0u && b == nf && !ch.wav_path.empty()) {
+            const auto info = audio_core::sampling::analyze_sample_loop(*clip, ch.wav_path, bpm);
+            detected = info.detected_bpm;
+            src = info.source_tag;
+        } else {
+            const float* c0 = clip->channel(0) + a;
+            const float* c1 = ((clip->num_channels() > 1) ? clip->channel(1) : clip->channel(0)) + a;
+            audio_core::analysis::TransientDetector det(clip->sample_rate());
+            detected = det.estimate_bpm(c0, c1, span);
+        }
         sample_set_base_bpm(ch_idx, detected);
         if (!silent) {
-            char bmsg[96];
-            std::snprintf(bmsg, sizeof(bmsg), "Detected Base BPM: %.1f BPM on [%s]", detected, ch.wav_filename.c_str());
+            char bmsg[120];
+            std::snprintf(bmsg, sizeof(bmsg), "Detected Base BPM: %.1f BPM (%s) on [%s]",
+                          detected, src.c_str(), ch.wav_filename.c_str());
             status_banner = bmsg;
         }
         return detected;
@@ -2602,7 +3469,9 @@ struct GrooveApp {
     void init_browser_directory() {
         std::filesystem::path base = user_home_dir();
         std::error_code ec;
-        if (std::filesystem::is_directory(base / "Music" / "sounds", ec)) {
+        if (std::filesystem::is_directory(base / "Music" / "Samples", ec)) {
+            browser_dir = (base / "Music" / "Samples").string();
+        } else if (std::filesystem::is_directory(base / "Music" / "sounds", ec)) {
             browser_dir = (base / "Music" / "sounds").string();
         } else if (std::filesystem::is_directory(base / "Music", ec)) {
             browser_dir = (base / "Music").string();
@@ -2628,13 +3497,85 @@ struct GrooveApp {
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
                     return static_cast<char>(std::tolower(c));
                 });
-                if (ext == ".wav") {
+                if (audio_core::sampling::is_supported_audio_extension(ext) ||
+                    audio_core::sampling::is_sfz_extension(ext)) {
                     browser_wavs.push_back(p);
                 }
             }
         }
         std::sort(browser_dirs.begin(), browser_dirs.end());
         std::sort(browser_wavs.begin(), browser_wavs.end());
+        browser_last_search_dir.clear();
+    }
+
+    void run_browser_search() {
+        std::string q(browser_search);
+        std::transform(q.begin(), q.end(), q.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (q == browser_last_query && browser_dir == browser_last_search_dir) return;
+        browser_last_query = q;
+        browser_last_search_dir = browser_dir;
+        browser_search_results.clear();
+        if (q.size() < 2) return;
+
+        std::vector<std::string> terms;
+        {
+            std::istringstream iss(q);
+            std::string tok;
+            while (iss >> tok) terms.push_back(tok);
+        }
+        if (terms.empty()) return;
+
+        std::vector<std::filesystem::path> sfz_hits;
+        std::vector<std::filesystem::path> audio_hits;
+        std::unordered_set<std::string> visited_dirs;
+        std::error_code ec;
+
+        auto walk = [&](auto&& self, const std::filesystem::path& dir, int depth) -> void {
+            if (depth > 5 || sfz_hits.size() + audio_hits.size() >= 300) return;
+            const auto canon = std::filesystem::canonical(dir, ec);
+            const std::string key = (!ec && !canon.empty()) ? canon.string() : dir.string();
+            if (!visited_dirs.insert(key).second) return;
+
+            for (const auto& entry : std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                if (ec) break;
+                if (sfz_hits.size() + audio_hits.size() >= 300) break;
+                const auto& p = entry.path();
+                const std::string fn = p.filename().string();
+                if (fn.empty() || fn[0] == '.') continue;
+                if (entry.is_directory(ec)) {
+                    self(self, p, depth + 1);
+                } else if (entry.is_regular_file(ec)) {
+                    std::string ext = p.extension().string();
+                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    const bool is_sfz = audio_core::sampling::is_sfz_extension(ext);
+                    if (!is_sfz && !audio_core::sampling::is_supported_audio_extension(ext)) continue;
+
+                    std::string hay = p.parent_path().filename().string() + " " + fn;
+                    std::transform(hay.begin(), hay.end(), hay.begin(), [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    bool all_ok = true;
+                    for (const auto& t : terms) {
+                        if (hay.find(t) == std::string::npos) { all_ok = false; break; }
+                    }
+                    if (all_ok) {
+                        if (is_sfz) sfz_hits.push_back(p);
+                        else audio_hits.push_back(p);
+                    }
+                }
+            }
+        };
+
+        walk(walk, std::filesystem::path(browser_dir), 0);
+        std::sort(sfz_hits.begin(), sfz_hits.end());
+        std::sort(audio_hits.begin(), audio_hits.end());
+        browser_search_results.reserve(sfz_hits.size() + audio_hits.size());
+        browser_search_results.insert(browser_search_results.end(), sfz_hits.begin(), sfz_hits.end());
+        browser_search_results.insert(browser_search_results.end(), audio_hits.begin(), audio_hits.end());
     }
 
     static std::string config_dir_path() {
@@ -2693,6 +3634,42 @@ struct GrooveApp {
         out << "NUM_PAT " << num_patterns << "\n";
         out << "COMP " << master_chain->comp_amount() << "\n";
         out << "LIMITER " << (master_chain->limiter_enabled() ? 1 : 0) << "\n";
+        out << "TWOBUS2 " << console_to_order(console_type) << " "
+            << console_depth << " "
+            << (master_chain->infrasonic_enabled() ? 1 : 0) << " "
+            << (master_chain->ultrasonic_enabled() ? 1 : 0) << " "
+            << (master_chain->chain_bypass() ? 1 : 0) << " "
+            << master_chain->sidepass() << " "
+            << master_chain->stereo_width() << " "
+            << master_chain->bax_bass_db() << " "
+            << master_chain->bax_treble_db() << " "
+            << static_cast<int>(master_chain->comp_mode()) << " "
+            << master_chain->comp_sc_hpf() << " "
+            << master_chain->comp_amount() << " "
+            << master_chain->comp_speed() << " "
+            << master_chain->comp_mix() << " "
+            << master_chain->tube_drive() << " "
+            << master_chain->interstage_blend() << " "
+            << master_chain->sinew_amount() << " "
+            << master_chain->pre_clip_db() << " "
+            << (master_chain->limiter_enabled() ? 1 : 0) << " "
+            << master_chain->clip_softness() << " "
+            << master_chain->output_trim_db() << " "
+            << two_bus_morph << "\n";
+        for (int s = 0; s < kNumTwoBusSnapshots; ++s) {
+            const auto& sn = two_bus_snaps[s];
+            out << "TWOBUS_SNAP2 " << s << " " << console_to_order(sn.console_type) << " "
+                << sn.console_depth << " "
+                << (sn.infrasonic ? 1 : 0) << " " << (sn.ultrasonic ? 1 : 0) << " "
+                << sn.sidepass << " " << sn.width << " "
+                << sn.bax_bass << " " << sn.bax_treble << " "
+                << static_cast<int>(sn.comp_mode) << " " << sn.comp_sc_hpf << " "
+                << sn.comp_amt << " " << sn.comp_speed << " " << sn.comp_mix << " "
+                << sn.tube << " " << sn.interstage << " " << sn.sinew << " "
+                << sn.pre_clip_db << " " << (sn.clip_enabled ? 1 : 0) << " "
+                << sn.clip_softness << " " << sn.output_trim_db << " "
+                << sanitize_single_line(sn.name) << "\n";
+        }
         out << "SCALE " << scale_root << " " << scale_type << "\n";
         out << "SONG " << (song_mode ? 1 : 0) << " " << song_chain.size();
         for (int sp : song_chain) out << " " << sp;
@@ -2822,6 +3799,16 @@ struct GrooveApp {
                     for (int p = 0; p < np; ++p) out << " " << sy.wasm_param(p);
                     out << " " << sy.wasm_path() << "\n";
                 }
+                if (sy.has_sfz() && !sy.sfz_path().empty()) {
+                    auto inst = sy.sfz().instrument();
+                    const int nm = inst ? static_cast<int>(std::min<size_t>(inst->cc_macros.size(), 16)) : 0;
+                    out << "SFZ " << c << " " << (sy.engine_mode() == SynthEngineMode::SfzInstrument ? 1 : 0) << " " << nm;
+                    for (int m = 0; m < nm; ++m) {
+                        const int ccn = inst->cc_macros[static_cast<size_t>(m)].cc_num;
+                        out << " " << ccn << " " << sy.sfz_cc_base(ccn);
+                    }
+                    out << " " << sy.sfz_path() << "\n";
+                }
             }
             if (!ch.wav_path.empty()) {
                 out << "WAV " << c << " " << ch.wav_path << "\n";
@@ -2835,7 +3822,8 @@ struct GrooveApp {
                     << ch.seq->loop_start_frame() << " " << ch.seq->loop_end_frame() << " "
                     << ch.sample_tune_semitones << " " << ch.sample_tune_cents << "\n";
                 out << "SAMPLE_BPM " << c << " " << ch.sample_base_bpm << " "
-                    << (ch.sample_bpm_sync ? 1 : 0) << " " << (ch.sample_keys_as_slices ? 1 : 0) << "\n";
+                    << (ch.sample_bpm_sync ? 1 : 0) << " " << (ch.sample_keys_as_slices ? 1 : 0) << " "
+                    << static_cast<int>(ch.seq->warp_mode()) << " " << ch.seq->loop_crossfade_ms() << "\n";
                 if (auto clip = ch.seq->clip(); clip && !clip->slices().empty()) {
                     const auto& sl = clip->slices();
                     out << "SLICES " << c << " " << sl.size();
@@ -2968,13 +3956,120 @@ struct GrooveApp {
                     num_patterns = std::clamp(np, 1, kMaxPatterns);
                 }
             } else if (tag == "COMP") {
-                float v = 0.25f;
+                float v = 0.0f;
                 iss >> v;
                 master_chain->set_comp_amount(v);
             } else if (tag == "LIMITER") {
                 int en = 1;
                 iss >> en;
                 master_chain->set_limiter_enabled(en != 0);
+            } else if (tag == "TWOBUS2") {
+                int c_ord = 1, inf = 1, ult = 1, byp = 0, cm = 0, cl_en = 1;
+                float c_dep = 0.0f, sp = 0.0f, w = 1.0f, bb = 0.0f, bt = 0.0f;
+                float csc = 0.0f, ca = 0.0f, cs = 0.5f, cmix = 1.0f;
+                float tb = 0.0f, ist = 0.0f, snw = 0.0f, pcd = 0.0f, csoft = 0.0f, trim = 0.0f, morph = 0.0f;
+                if (iss >> c_ord >> c_dep >> inf >> ult >> byp >> sp >> w >> bb >> bt
+                        >> cm >> csc >> ca >> cs >> cmix >> tb >> ist >> snw >> pcd >> cl_en >> csoft >> trim >> morph) {
+                    const auto ct = console_from_order(c_ord);
+                    console_type = (ct == audio_core::dsp::ConsoleType::Bypass) ? audio_core::dsp::ConsoleType::Purest : ct;
+                    console_depth = std::clamp(c_dep, 0.0f, 1.0f);
+                    master_chain->set_infrasonic_enabled(inf != 0);
+                    master_chain->set_ultrasonic_enabled(ult != 0);
+                    master_chain->set_chain_bypass(byp != 0);
+                    master_chain->set_sidepass(sp);
+                    master_chain->set_stereo_width(w);
+                    master_chain->set_bax_bass_db(bb);
+                    master_chain->set_bax_treble_db(bt);
+                    master_chain->set_comp_mode(cm == 1 ? TwoBusCompMode::Pressure5 : TwoBusCompMode::ButterComp2);
+                    master_chain->set_comp_sc_hpf(csc);
+                    master_chain->set_comp_amount(ca);
+                    master_chain->set_comp_speed(cs);
+                    master_chain->set_comp_mix(cmix);
+                    master_chain->set_tube_drive(tb);
+                    master_chain->set_interstage_blend(ist);
+                    master_chain->set_sinew_amount(snw);
+                    master_chain->set_pre_clip_db(pcd);
+                    master_chain->set_limiter_enabled(cl_en != 0);
+                    master_chain->set_clip_softness(csoft);
+                    master_chain->set_output_trim_db(trim);
+                    two_bus_morph = std::clamp(morph, 0.0f, 1.0f);
+                    two_bus_last_morph_zone = std::clamp(static_cast<int>(std::lround(two_bus_morph * 3.0f)), 0, 3);
+                    apply_console_routing();
+                }
+            } else if (tag == "TWOBUS_SNAP2") {
+                int s = -1, c_ord = 1, inf = 1, ult = 1, cm = 0, cl_en = 1;
+                TwoBusSnapshot sn{};
+                if (iss >> s >> c_ord >> sn.console_depth >> inf >> ult >> sn.sidepass >> sn.width
+                        >> sn.bax_bass >> sn.bax_treble >> cm >> sn.comp_sc_hpf
+                        >> sn.comp_amt >> sn.comp_speed >> sn.comp_mix
+                        >> sn.tube >> sn.interstage >> sn.sinew >> sn.pre_clip_db >> cl_en >> sn.clip_softness >> sn.output_trim_db) {
+                    if (s >= 0 && s < kNumTwoBusSnapshots) {
+                        const auto ct = console_from_order(c_ord);
+                        sn.console_type = (ct == audio_core::dsp::ConsoleType::Bypass) ? audio_core::dsp::ConsoleType::Purest : ct;
+                        sn.infrasonic = (inf != 0);
+                        sn.ultrasonic = (ult != 0);
+                        sn.comp_mode = (cm == 1) ? TwoBusCompMode::Pressure5 : TwoBusCompMode::ButterComp2;
+                        sn.clip_enabled = (cl_en != 0);
+                        std::string nm;
+                        std::getline(iss, nm);
+                        if (!nm.empty() && nm[0] == ' ') nm.erase(0, 1);
+                        if (!nm.empty()) sn.name = nm;
+                        two_bus_snaps[s] = sn;
+                    }
+                }
+            } else if (tag == "TWOBUS") {
+                int c_ord = 0, inf = 1, ult = 1, byp = 0, cm = 0, clm = 1;
+                float sp = 0.0f, w = 1.0f, bb = 0.0f, bt = 0.0f;
+                float ca = 0.0f, cs = 0.5f, cmix = 1.0f;
+                float tb = 0.0f, ist = 0.0f, snw = 0.0f, pcd = 0.0f, morph = 0.0f;
+                if (iss >> c_ord >> inf >> ult >> byp >> sp >> w >> bb >> bt
+                        >> cm >> ca >> cs >> cmix >> tb >> ist >> snw >> pcd >> clm >> morph) {
+                    const auto ct = console_from_order(c_ord);
+                    console_type = (ct == audio_core::dsp::ConsoleType::Bypass) ? audio_core::dsp::ConsoleType::Purest : ct;
+                    console_depth = (ct == audio_core::dsp::ConsoleType::Bypass) ? 0.0f : 0.74f;
+                    master_chain->set_infrasonic_enabled(inf != 0);
+                    master_chain->set_ultrasonic_enabled(ult != 0);
+                    master_chain->set_chain_bypass(byp != 0);
+                    master_chain->set_sidepass(sp);
+                    master_chain->set_stereo_width(w);
+                    master_chain->set_bax_bass_db(bb);
+                    master_chain->set_bax_treble_db(bt);
+                    master_chain->set_comp_mode(cm == 1 ? TwoBusCompMode::Pressure5 : TwoBusCompMode::ButterComp2);
+                    master_chain->set_comp_amount(ca);
+                    master_chain->set_comp_speed(cs);
+                    master_chain->set_comp_mix(cmix);
+                    master_chain->set_tube_drive(tb);
+                    master_chain->set_interstage_blend(ist);
+                    master_chain->set_sinew_amount(snw);
+                    master_chain->set_pre_clip_db(pcd);
+                    master_chain->set_clip_mode(static_cast<TwoBusClipMode>(std::clamp(clm, 0, 2)));
+                    two_bus_morph = std::clamp(morph, 0.0f, 1.0f);
+                    two_bus_last_morph_zone = std::clamp(static_cast<int>(std::lround(two_bus_morph * 3.0f)), 0, 3);
+                    apply_console_routing();
+                }
+            } else if (tag == "TWOBUS_SNAP") {
+                int s = -1, c_ord = 0, inf = 1, ult = 1, cm = 0, clm = 1;
+                TwoBusSnapshot sn{};
+                if (iss >> s >> c_ord >> inf >> ult >> sn.sidepass >> sn.width
+                        >> sn.bax_bass >> sn.bax_treble >> cm
+                        >> sn.comp_amt >> sn.comp_speed >> sn.comp_mix
+                        >> sn.tube >> sn.interstage >> sn.sinew >> sn.pre_clip_db >> clm) {
+                    if (s >= 0 && s < kNumTwoBusSnapshots) {
+                        const auto ct = console_from_order(c_ord);
+                        sn.console_type = (ct == audio_core::dsp::ConsoleType::Bypass) ? audio_core::dsp::ConsoleType::Purest : ct;
+                        sn.console_depth = (ct == audio_core::dsp::ConsoleType::Bypass) ? 0.0f : 0.74f;
+                        sn.infrasonic = (inf != 0);
+                        sn.ultrasonic = (ult != 0);
+                        sn.comp_mode = (cm == 1) ? TwoBusCompMode::Pressure5 : TwoBusCompMode::ButterComp2;
+                        sn.clip_enabled = (clm != 0);
+                        sn.clip_softness = (clm == 2) ? 1.0f : 0.0f;
+                        std::string nm;
+                        std::getline(iss, nm);
+                        if (!nm.empty() && nm[0] == ' ') nm.erase(0, 1);
+                        if (!nm.empty()) sn.name = nm;
+                        two_bus_snaps[s] = sn;
+                    }
+                }
             } else if (tag == "SCALE") {
                 int r = 9, t = 0;
                 if (iss >> r >> t) {
@@ -3203,7 +4298,27 @@ struct GrooveApp {
                     sy.pitch_env_semi.store(std::clamp(pe, -24.0f, 24.0f), std::memory_order_relaxed);
                     sy.fm_env_amt.store(std::clamp(fe, 0.0f, 1.0f), std::memory_order_relaxed);
                     if (w1 >= 0 && w1 <= 3) channels[c].synth_waveform = static_cast<audio_core::dsp::Waveform>(w1);
-                    sy.set_engine_mode(em == 1 ? SynthEngineMode::WasmSynth : SynthEngineMode::NativeMultiOsc);
+                    sy.set_engine_mode(em == 2 ? SynthEngineMode::SfzInstrument
+                                     : (em == 1 ? SynthEngineMode::WasmSynth : SynthEngineMode::NativeMultiOsc));
+                }
+            } else if (tag == "SFZ") {
+                int c = 0, active_sfz = 1, nm = 0;
+                if (iss >> c >> active_sfz >> nm && c >= 0 && c < kMaxChannels && channels[c].synth) {
+                    std::vector<std::pair<int, float>> ccs;
+                    for (int m = 0; m < std::clamp(nm, 0, 16); ++m) {
+                        int ccn = 0; float ccv = 0.0f;
+                        if (iss >> ccn >> ccv) ccs.emplace_back(ccn, ccv);
+                    }
+                    std::string sp;
+                    std::getline(iss >> std::ws, sp);
+                    if (!sp.empty() && std::filesystem::exists(sp) && load_sfz_into_channel(c, sp, false)) {
+                        for (const auto& [ccn, ccv] : ccs) {
+                            channels[c].synth->set_sfz_cc_base(ccn, ccv);
+                        }
+                        if (!active_sfz) {
+                            channels[c].synth->set_engine_mode(SynthEngineMode::NativeMultiOsc);
+                        }
+                    }
                 }
             } else if (tag == "WASMSYNTH") {
                 int c = 0, active_wasm = 1, np = 0;
@@ -3252,12 +4367,20 @@ struct GrooveApp {
                     sample_set_tune(c, st, ct);
                 }
             } else if (tag == "SAMPLE_BPM") {
-                int c = 0, sync_on = 0, ks = 1;
-                float sbpm = 120.0f;
+                int c = 0, sync_on = 0, ks = 1, wm = 0;
+                float sbpm = 120.0f, lxf = 6.0f;
                 if (iss >> c >> sbpm >> sync_on >> ks && c >= 0 && c < kMaxChannels) {
                     sample_set_base_bpm(c, sbpm);
                     sample_set_bpm_sync(c, sync_on != 0);
                     channels[c].sample_keys_as_slices = (ks != 0);
+                    if (iss >> wm) {
+                        channels[c].seq->set_warp_mode(wm == 1
+                            ? audio_core::sequencer::WarpMode::WsolaStretch
+                            : audio_core::sequencer::WarpMode::Repitch);
+                    }
+                    if (iss >> lxf) {
+                        channels[c].seq->set_loop_crossfade_ms(lxf);
+                    }
                 }
             } else if (tag == "SLICES") {
                 int c = 0;

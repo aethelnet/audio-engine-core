@@ -1,0 +1,1006 @@
+{
+  "id": "desk_16",
+  "name": "Aethel Desk 16 (DIY Kit Sweet Spot)",
+  "tagline": "16 mechanical step keys, 6 encoders, 3.5\" IPS & open WASM3 FX",
+  "dimensions": {
+    "pcb_w_mm": 170.0,
+    "pcb_h_mm": 149.0,
+    "case_w_mm": 176.0,
+    "case_h_mm": 155.0,
+    "case_z_mm": 19.3,
+    "wall_mm": 2.6,
+    "corner_radius_mm": 4.0
+  },
+  "z_stackup": {
+    "bottom_plate_mm": 1.6,
+    "bottom_cavity_mm": 8.0,
+    "main_pcb_mm": 1.6,
+    "top_cavity_mm": 6.5,
+    "faceplate_mm": 1.6,
+    "total_case_z_mm": 19.3,
+    "total_with_knobs_mm": 30.3
+  },
+  "display": {
+    "id": "ips_3_5",
+    "label": "3.5\" IPS (480x320 ILI9488)",
+    "cx": 51.5,
+    "cy": 43.5,
+    "outer_w": 85.0,
+    "outer_h": 56.0,
+    "active_cx": 50.0,
+    "active_cy": 43.5,
+    "active_w": 73.4,
+    "active_h": 49.0,
+    "softkey_hud": [],
+    "box": {
+      "name": "Display",
+      "kind": "display",
+      "side": "top",
+      "cx": 51.5,
+      "cy": 43.5,
+      "w": 85.0,
+      "h": 56.0,
+      "x0": 9.0,
+      "y0": 15.5,
+      "x1": 94.0,
+      "y1": 71.5
+    }
+  },
+  "encoders": [
+    {
+      "index": 0,
+      "label": "P1",
+      "cx": 111.5,
+      "cy": 33.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "box": {
+        "name": "Enc:P1",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 111.5,
+        "cy": 33.0,
+        "w": 15.0,
+        "h": 15.0,
+        "x0": 104.0,
+        "y0": 25.5,
+        "x1": 119.0,
+        "y1": 40.5
+      }
+    },
+    {
+      "index": 1,
+      "label": "P2",
+      "cx": 132.5,
+      "cy": 33.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "box": {
+        "name": "Enc:P2",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 132.5,
+        "cy": 33.0,
+        "w": 15.0,
+        "h": 15.0,
+        "x0": 125.0,
+        "y0": 25.5,
+        "x1": 140.0,
+        "y1": 40.5
+      }
+    },
+    {
+      "index": 2,
+      "label": "P3",
+      "cx": 153.5,
+      "cy": 33.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "box": {
+        "name": "Enc:P3",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 153.5,
+        "cy": 33.0,
+        "w": 15.0,
+        "h": 15.0,
+        "x0": 146.0,
+        "y0": 25.5,
+        "x1": 161.0,
+        "y1": 40.5
+      }
+    },
+    {
+      "index": 3,
+      "label": "P4",
+      "cx": 111.5,
+      "cy": 54.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "box": {
+        "name": "Enc:P4",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 111.5,
+        "cy": 54.0,
+        "w": 15.0,
+        "h": 15.0,
+        "x0": 104.0,
+        "y0": 46.5,
+        "x1": 119.0,
+        "y1": 61.5
+      }
+    },
+    {
+      "index": 4,
+      "label": "CUT",
+      "cx": 132.5,
+      "cy": 54.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "box": {
+        "name": "Enc:CUT",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 132.5,
+        "cy": 54.0,
+        "w": 15.0,
+        "h": 15.0,
+        "x0": 125.0,
+        "y0": 46.5,
+        "x1": 140.0,
+        "y1": 61.5
+      }
+    },
+    {
+      "index": 5,
+      "label": "MIX",
+      "cx": 153.5,
+      "cy": 54.0,
+      "cutout_dia": 7.4,
+      "knob_dia": 15.0,
+      "box": {
+        "name": "Enc:MIX",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 153.5,
+        "cy": 54.0,
+        "w": 15.0,
+        "h": 15.0,
+        "x0": 146.0,
+        "y0": 46.5,
+        "x1": 161.0,
+        "y1": 61.5
+      }
+    }
+  ],
+  "softkeys": [],
+  "dial_cluster": [],
+  "transport": [
+    {
+      "index": 0,
+      "label": "PLAY",
+      "cx": 55.75,
+      "cy": 88.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Btn:PLAY",
+        "kind": "button",
+        "side": "top",
+        "cx": 55.75,
+        "cy": 88.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 47.0,
+        "y0": 80.5,
+        "x1": 64.5,
+        "y1": 97.0
+      }
+    },
+    {
+      "index": 1,
+      "label": "REC",
+      "cx": 75.25,
+      "cy": 88.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Btn:REC",
+        "kind": "button",
+        "side": "top",
+        "cx": 75.25,
+        "cy": 88.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 66.5,
+        "y0": 80.5,
+        "x1": 84.0,
+        "y1": 97.0
+      }
+    },
+    {
+      "index": 2,
+      "label": "SHIFT",
+      "cx": 94.75,
+      "cy": 88.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Btn:SHIFT",
+        "kind": "button",
+        "side": "top",
+        "cx": 94.75,
+        "cy": 88.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 86.0,
+        "y0": 80.5,
+        "x1": 103.5,
+        "y1": 97.0
+      }
+    },
+    {
+      "index": 3,
+      "label": "WASM",
+      "cx": 114.25,
+      "cy": 88.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Btn:WASM",
+        "kind": "button",
+        "side": "top",
+        "cx": 114.25,
+        "cy": 88.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 105.5,
+        "y0": 80.5,
+        "x1": 123.0,
+        "y1": 97.0
+      }
+    }
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "row": 0,
+      "col": 0,
+      "label": "01",
+      "cx": 20.25,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:01",
+        "kind": "step",
+        "side": "top",
+        "cx": 20.25,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 11.5,
+        "y0": 106.0,
+        "x1": 29.0,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 2,
+      "row": 0,
+      "col": 1,
+      "label": "02",
+      "cx": 38.75,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:02",
+        "kind": "step",
+        "side": "top",
+        "cx": 38.75,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 30.0,
+        "y0": 106.0,
+        "x1": 47.5,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 3,
+      "row": 0,
+      "col": 2,
+      "label": "03",
+      "cx": 57.25,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:03",
+        "kind": "step",
+        "side": "top",
+        "cx": 57.25,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 48.5,
+        "y0": 106.0,
+        "x1": 66.0,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 4,
+      "row": 0,
+      "col": 3,
+      "label": "04",
+      "cx": 75.75,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:04",
+        "kind": "step",
+        "side": "top",
+        "cx": 75.75,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 67.0,
+        "y0": 106.0,
+        "x1": 84.5,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 5,
+      "row": 0,
+      "col": 4,
+      "label": "05",
+      "cx": 94.25,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:05",
+        "kind": "step",
+        "side": "top",
+        "cx": 94.25,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 85.5,
+        "y0": 106.0,
+        "x1": 103.0,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 6,
+      "row": 0,
+      "col": 5,
+      "label": "06",
+      "cx": 112.75,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:06",
+        "kind": "step",
+        "side": "top",
+        "cx": 112.75,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 104.0,
+        "y0": 106.0,
+        "x1": 121.5,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 7,
+      "row": 0,
+      "col": 6,
+      "label": "07",
+      "cx": 131.25,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:07",
+        "kind": "step",
+        "side": "top",
+        "cx": 131.25,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 122.5,
+        "y0": 106.0,
+        "x1": 140.0,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 8,
+      "row": 0,
+      "col": 7,
+      "label": "08",
+      "cx": 149.75,
+      "cy": 114.25,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:08",
+        "kind": "step",
+        "side": "top",
+        "cx": 149.75,
+        "cy": 114.25,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 141.0,
+        "y0": 106.0,
+        "x1": 158.5,
+        "y1": 122.5
+      }
+    },
+    {
+      "step": 9,
+      "row": 1,
+      "col": 0,
+      "label": "09",
+      "cx": 20.25,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:09",
+        "kind": "step",
+        "side": "top",
+        "cx": 20.25,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 11.5,
+        "y0": 123.5,
+        "x1": 29.0,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 10,
+      "row": 1,
+      "col": 1,
+      "label": "10",
+      "cx": 38.75,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:10",
+        "kind": "step",
+        "side": "top",
+        "cx": 38.75,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 30.0,
+        "y0": 123.5,
+        "x1": 47.5,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 11,
+      "row": 1,
+      "col": 2,
+      "label": "11",
+      "cx": 57.25,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:11",
+        "kind": "step",
+        "side": "top",
+        "cx": 57.25,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 48.5,
+        "y0": 123.5,
+        "x1": 66.0,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 12,
+      "row": 1,
+      "col": 3,
+      "label": "12",
+      "cx": 75.75,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:12",
+        "kind": "step",
+        "side": "top",
+        "cx": 75.75,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 67.0,
+        "y0": 123.5,
+        "x1": 84.5,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 13,
+      "row": 1,
+      "col": 4,
+      "label": "13",
+      "cx": 94.25,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:13",
+        "kind": "step",
+        "side": "top",
+        "cx": 94.25,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 85.5,
+        "y0": 123.5,
+        "x1": 103.0,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 14,
+      "row": 1,
+      "col": 5,
+      "label": "14",
+      "cx": 112.75,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:14",
+        "kind": "step",
+        "side": "top",
+        "cx": 112.75,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 104.0,
+        "y0": 123.5,
+        "x1": 121.5,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 15,
+      "row": 1,
+      "col": 6,
+      "label": "15",
+      "cx": 131.25,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:15",
+        "kind": "step",
+        "side": "top",
+        "cx": 131.25,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 122.5,
+        "y0": 123.5,
+        "x1": 140.0,
+        "y1": 140.0
+      }
+    },
+    {
+      "step": 16,
+      "row": 1,
+      "col": 7,
+      "label": "16",
+      "cx": 149.75,
+      "cy": 131.75,
+      "cutout_w": 14.0,
+      "cutout_h": 14.0,
+      "cap_w": 17.5,
+      "cap_h": 16.5,
+      "box": {
+        "name": "Step:16",
+        "kind": "step",
+        "side": "top",
+        "cx": 149.75,
+        "cy": 131.75,
+        "w": 17.5,
+        "h": 16.5,
+        "x0": 141.0,
+        "y0": 123.5,
+        "x1": 158.5,
+        "y1": 140.0
+      }
+    }
+  ],
+  "io_top": [
+    {
+      "id": "usb_c_power",
+      "label": "USB-C",
+      "cx": 40.0,
+      "cy": 4.25,
+      "w": 9.2,
+      "depth": 8.5,
+      "h": 3.4,
+      "box": {
+        "name": "IO:USB-C",
+        "kind": "io",
+        "side": "top",
+        "cx": 40.0,
+        "cy": 4.25,
+        "w": 9.2,
+        "h": 8.5,
+        "x0": 35.4,
+        "y0": 0.0,
+        "x1": 44.6,
+        "y1": 8.5
+      }
+    },
+    {
+      "id": "trs_audio_in",
+      "label": "IN",
+      "cx": 58.0,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:IN",
+        "kind": "io",
+        "side": "top",
+        "cx": 58.0,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 54.75,
+        "y0": 0.0,
+        "x1": 61.25,
+        "y1": 12.5
+      }
+    },
+    {
+      "id": "trs_audio_out",
+      "label": "OUT",
+      "cx": 76.0,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:OUT",
+        "kind": "io",
+        "side": "top",
+        "cx": 76.0,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 72.75,
+        "y0": 0.0,
+        "x1": 79.25,
+        "y1": 12.5
+      }
+    },
+    {
+      "id": "trs_phones",
+      "label": "HP",
+      "cx": 94.0,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:HP",
+        "kind": "io",
+        "side": "top",
+        "cx": 94.0,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 90.75,
+        "y0": 0.0,
+        "x1": 97.25,
+        "y1": 12.5
+      }
+    },
+    {
+      "id": "trs_midi_in",
+      "label": "M-IN",
+      "cx": 112.0,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:M-IN",
+        "kind": "io",
+        "side": "top",
+        "cx": 112.0,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 108.75,
+        "y0": 0.0,
+        "x1": 115.25,
+        "y1": 12.5
+      }
+    },
+    {
+      "id": "trs_midi_out",
+      "label": "M-OUT",
+      "cx": 130.0,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:M-OUT",
+        "kind": "io",
+        "side": "top",
+        "cx": 130.0,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 126.75,
+        "y0": 0.0,
+        "x1": 133.25,
+        "y1": 12.5
+      }
+    }
+  ],
+  "mounts": [
+    {
+      "id": "M1_TL",
+      "cx": 4.5,
+      "cy": 4.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M1_TL",
+        "kind": "mount",
+        "side": "both",
+        "cx": 4.5,
+        "cy": 4.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 1.75,
+        "y0": 1.75,
+        "x1": 7.25,
+        "y1": 7.25
+      }
+    },
+    {
+      "id": "M2_TR",
+      "cx": 165.5,
+      "cy": 4.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M2_TR",
+        "kind": "mount",
+        "side": "both",
+        "cx": 165.5,
+        "cy": 4.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 162.75,
+        "y0": 1.75,
+        "x1": 168.25,
+        "y1": 7.25
+      }
+    },
+    {
+      "id": "M3_BL",
+      "cx": 4.5,
+      "cy": 144.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M3_BL",
+        "kind": "mount",
+        "side": "both",
+        "cx": 4.5,
+        "cy": 144.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 1.75,
+        "y0": 141.75,
+        "x1": 7.25,
+        "y1": 147.25
+      }
+    },
+    {
+      "id": "M4_BR",
+      "cx": 165.5,
+      "cy": 144.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M4_BR",
+        "kind": "mount",
+        "side": "both",
+        "cx": 165.5,
+        "cy": 144.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 162.75,
+        "y0": 141.75,
+        "x1": 168.25,
+        "y1": 147.25
+      }
+    },
+    {
+      "id": "M5_BC",
+      "cx": 85.0,
+      "cy": 144.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M5_BC",
+        "kind": "mount",
+        "side": "both",
+        "cx": 85.0,
+        "cy": 144.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 82.25,
+        "y0": 141.75,
+        "x1": 87.75,
+        "y1": 147.25
+      }
+    },
+    {
+      "id": "M6_TC",
+      "cx": 85.0,
+      "cy": 4.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M6_TC",
+        "kind": "mount",
+        "side": "both",
+        "cx": 85.0,
+        "cy": 4.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 82.25,
+        "y0": 1.75,
+        "x1": 87.75,
+        "y1": 7.25
+      }
+    }
+  ],
+  "compute": {
+    "id": "radxa_zero_3w",
+    "label": "Radxa Zero 3W (RK3566 ARM64)",
+    "cx": 85.0,
+    "cy": 77.75,
+    "w": 65.0,
+    "h": 30.0,
+    "z": 6.0,
+    "box": {
+      "name": "Compute:radxa_zero_3w",
+      "kind": "compute",
+      "side": "bottom",
+      "cx": 85.0,
+      "cy": 77.75,
+      "w": 65.0,
+      "h": 30.0,
+      "x0": 52.5,
+      "y0": 62.75,
+      "x1": 117.5,
+      "y1": 92.75
+    }
+  },
+  "battery": null,
+  "drc": {
+    "passed": true,
+    "conflict_count": 0,
+    "conflicts": [],
+    "notes": []
+  },
+  "economics": {
+    "bom_byo_pi_eur": 77.2,
+    "compute_eur": 26.0,
+    "bom_with_compute_eur": 103.2,
+    "suggested_byo_kit_eur": 169,
+    "suggested_full_kit_eur": 229,
+    "suggested_assembled_eur": 279,
+    "items": [
+      {
+        "item": "Audio I2S DAC/ADC + Amp + MIDI",
+        "eur": 14.5
+      },
+      {
+        "item": "PCB + Faceplate (pcb_sandwich)",
+        "eur": 17.0
+      },
+      {
+        "item": "Display: 3.5\" IPS (480x320 ILI9488)",
+        "eur": 11.5
+      },
+      {
+        "item": "6x EC11 Rotary Encoder (Push)",
+        "eur": 8.7
+      },
+      {
+        "item": "16x Kailh Choc Low-Profile",
+        "eur": 12.48
+      },
+      {
+        "item": "4x Transport (Kailh Choc Low-Profile)",
+        "eur": 3.12
+      },
+      {
+        "item": "6x Top I/O Jacks",
+        "eur": 3.4
+      },
+      {
+        "item": "Standoffs, Knobs, Packaging & QA",
+        "eur": 6.5
+      },
+      {
+        "item": "Compute: Radxa Zero 3W (RK3566 ARM64)",
+        "eur": 26.0
+      }
+    ]
+  }
+}

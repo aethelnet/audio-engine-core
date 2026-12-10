@@ -1,0 +1,553 @@
+{
+  "id": "micro_one",
+  "name": "Aethel One (Minimal 1-Dial)",
+  "tagline": "1 heavy 28mm Hero Dial + 4 display-coupled softkeys + 4 thumb keys \u2014 zero hidden menus",
+  "dimensions": {
+    "pcb_w_mm": 139.0,
+    "pcb_h_mm": 91.0,
+    "case_w_mm": 144.6,
+    "case_h_mm": 96.6,
+    "case_z_mm": 20.1,
+    "wall_mm": 2.4,
+    "corner_radius_mm": 5.0
+  },
+  "z_stackup": {
+    "bottom_plate_mm": 1.6,
+    "bottom_cavity_mm": 8.5,
+    "main_pcb_mm": 1.6,
+    "top_cavity_mm": 6.8,
+    "faceplate_mm": 1.6,
+    "total_case_z_mm": 20.1,
+    "total_with_knobs_mm": 31.1
+  },
+  "display": {
+    "id": "ips_2_8",
+    "label": "2.8\" IPS (320x240 ST7789)",
+    "cx": 50.5,
+    "cy": 40.5,
+    "outer_w": 69.2,
+    "outer_h": 50.0,
+    "active_cx": 49.3,
+    "active_cy": 40.5,
+    "active_w": 57.6,
+    "active_h": 43.2,
+    "softkey_hud": [
+      "SEQ",
+      "SND",
+      "FX",
+      "MOD"
+    ],
+    "box": {
+      "name": "Display",
+      "kind": "display",
+      "side": "top",
+      "cx": 50.5,
+      "cy": 40.5,
+      "w": 69.2,
+      "h": 50.0,
+      "x0": 15.9,
+      "y0": 15.5,
+      "x1": 85.1,
+      "y1": 65.5
+    }
+  },
+  "encoders": [
+    {
+      "index": 0,
+      "label": "DIAL",
+      "cx": 109.1,
+      "cy": 31.25,
+      "cutout_dia": 7.4,
+      "knob_dia": 28.0,
+      "box": {
+        "name": "Enc:DIAL",
+        "kind": "encoder",
+        "side": "top",
+        "cx": 109.1,
+        "cy": 31.25,
+        "w": 28.0,
+        "h": 28.0,
+        "x0": 95.1,
+        "y0": 17.25,
+        "x1": 123.1,
+        "y1": 45.25
+      }
+    }
+  ],
+  "softkeys": [
+    {
+      "index": 0,
+      "label": "SEQ",
+      "shift_label": "UNDO",
+      "cx": 27.7,
+      "cy": 76.0,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Soft:SEQ",
+        "kind": "softkey",
+        "side": "top",
+        "cx": 27.7,
+        "cy": 76.0,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 22.7,
+        "y0": 71.0,
+        "x1": 32.7,
+        "y1": 81.0
+      }
+    },
+    {
+      "index": 1,
+      "label": "SND",
+      "shift_label": "MUTE",
+      "cx": 42.1,
+      "cy": 76.0,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Soft:SND",
+        "kind": "softkey",
+        "side": "top",
+        "cx": 42.1,
+        "cy": 76.0,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 37.1,
+        "y0": 71.0,
+        "x1": 47.1,
+        "y1": 81.0
+      }
+    },
+    {
+      "index": 2,
+      "label": "FX",
+      "shift_label": "SCAN",
+      "cx": 56.5,
+      "cy": 76.0,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Soft:FX",
+        "kind": "softkey",
+        "side": "top",
+        "cx": 56.5,
+        "cy": 76.0,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 51.5,
+        "y0": 71.0,
+        "x1": 61.5,
+        "y1": 81.0
+      }
+    },
+    {
+      "index": 3,
+      "label": "MOD",
+      "shift_label": "SAVE",
+      "cx": 70.9,
+      "cy": 76.0,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Soft:MOD",
+        "kind": "softkey",
+        "side": "top",
+        "cx": 70.9,
+        "cy": 76.0,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 65.9,
+        "y0": 71.0,
+        "x1": 75.9,
+        "y1": 81.0
+      }
+    }
+  ],
+  "dial_cluster": [
+    {
+      "index": 0,
+      "label": "PLAY",
+      "shift_label": "BPM",
+      "cx": 102.1,
+      "cy": 58.25,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Thumb:PLAY",
+        "kind": "button",
+        "side": "top",
+        "cx": 102.1,
+        "cy": 58.25,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 97.1,
+        "y0": 53.25,
+        "x1": 107.1,
+        "y1": 63.25
+      }
+    },
+    {
+      "index": 1,
+      "label": "REC",
+      "shift_label": "CLEAR",
+      "cx": 116.1,
+      "cy": 58.25,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Thumb:REC",
+        "kind": "button",
+        "side": "top",
+        "cx": 116.1,
+        "cy": 58.25,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 111.1,
+        "y0": 53.25,
+        "x1": 121.1,
+        "y1": 63.25
+      }
+    },
+    {
+      "index": 2,
+      "label": "SHIFT",
+      "shift_label": "LOCK",
+      "cx": 102.1,
+      "cy": 74.25,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Thumb:SHIFT",
+        "kind": "button",
+        "side": "top",
+        "cx": 102.1,
+        "cy": 74.25,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 97.1,
+        "y0": 69.25,
+        "x1": 107.1,
+        "y1": 79.25
+      }
+    },
+    {
+      "index": 3,
+      "label": "BACK",
+      "shift_label": "HOME",
+      "cx": 116.1,
+      "cy": 74.25,
+      "cutout_w": 10.6,
+      "cutout_h": 10.6,
+      "cap_w": 10.0,
+      "cap_h": 10.0,
+      "box": {
+        "name": "Thumb:BACK",
+        "kind": "button",
+        "side": "top",
+        "cx": 116.1,
+        "cy": 74.25,
+        "w": 10.0,
+        "h": 10.0,
+        "x0": 111.1,
+        "y0": 69.25,
+        "x1": 121.1,
+        "y1": 79.25
+      }
+    }
+  ],
+  "transport": [],
+  "steps": [],
+  "io_top": [
+    {
+      "id": "usb_c_power",
+      "label": "USB-C",
+      "cx": 42.5,
+      "cy": 4.25,
+      "w": 9.2,
+      "depth": 8.5,
+      "h": 3.4,
+      "box": {
+        "name": "IO:USB-C",
+        "kind": "io",
+        "side": "top",
+        "cx": 42.5,
+        "cy": 4.25,
+        "w": 9.2,
+        "h": 8.5,
+        "x0": 37.9,
+        "y0": 0.0,
+        "x1": 47.1,
+        "y1": 8.5
+      }
+    },
+    {
+      "id": "trs_audio_out",
+      "label": "OUT",
+      "cx": 60.5,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:OUT",
+        "kind": "io",
+        "side": "top",
+        "cx": 60.5,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 57.25,
+        "y0": 0.0,
+        "x1": 63.75,
+        "y1": 12.5
+      }
+    },
+    {
+      "id": "trs_phones",
+      "label": "HP",
+      "cx": 78.5,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:HP",
+        "kind": "io",
+        "side": "top",
+        "cx": 78.5,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 75.25,
+        "y0": 0.0,
+        "x1": 81.75,
+        "y1": 12.5
+      }
+    },
+    {
+      "id": "trs_midi_out",
+      "label": "M-OUT",
+      "cx": 96.5,
+      "cy": 6.25,
+      "w": 6.5,
+      "depth": 12.5,
+      "h": 5.5,
+      "box": {
+        "name": "IO:M-OUT",
+        "kind": "io",
+        "side": "top",
+        "cx": 96.5,
+        "cy": 6.25,
+        "w": 6.5,
+        "h": 12.5,
+        "x0": 93.25,
+        "y0": 0.0,
+        "x1": 99.75,
+        "y1": 12.5
+      }
+    }
+  ],
+  "mounts": [
+    {
+      "id": "M1_TL",
+      "cx": 4.5,
+      "cy": 4.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M1_TL",
+        "kind": "mount",
+        "side": "both",
+        "cx": 4.5,
+        "cy": 4.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 1.75,
+        "y0": 1.75,
+        "x1": 7.25,
+        "y1": 7.25
+      }
+    },
+    {
+      "id": "M2_TR",
+      "cx": 134.5,
+      "cy": 4.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M2_TR",
+        "kind": "mount",
+        "side": "both",
+        "cx": 134.5,
+        "cy": 4.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 131.75,
+        "y0": 1.75,
+        "x1": 137.25,
+        "y1": 7.25
+      }
+    },
+    {
+      "id": "M3_BL",
+      "cx": 4.5,
+      "cy": 86.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M3_BL",
+        "kind": "mount",
+        "side": "both",
+        "cx": 4.5,
+        "cy": 86.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 1.75,
+        "y0": 83.75,
+        "x1": 7.25,
+        "y1": 89.25
+      }
+    },
+    {
+      "id": "M4_BR",
+      "cx": 134.5,
+      "cy": 86.5,
+      "hole_dia": 2.7,
+      "washer_dia": 5.5,
+      "box": {
+        "name": "M4_BR",
+        "kind": "mount",
+        "side": "both",
+        "cx": 134.5,
+        "cy": 86.5,
+        "w": 5.5,
+        "h": 5.5,
+        "x0": 131.75,
+        "y0": 83.75,
+        "x1": 137.25,
+        "y1": 89.25
+      }
+    }
+  ],
+  "compute": {
+    "id": "pi_zero_2w",
+    "label": "Raspberry Pi Zero 2 W",
+    "cx": 42.5,
+    "cy": 48.25,
+    "w": 65.0,
+    "h": 30.0,
+    "z": 5.2,
+    "box": {
+      "name": "Compute:pi_zero_2w",
+      "kind": "compute",
+      "side": "bottom",
+      "cx": 42.5,
+      "cy": 48.25,
+      "w": 65.0,
+      "h": 30.0,
+      "x0": 10.0,
+      "y0": 33.25,
+      "x1": 75.0,
+      "y1": 63.25
+    }
+  },
+  "battery": {
+    "id": "lipo_1500",
+    "label": "LiPo 1500mAh Pocket (48x34x6.5mm)",
+    "cx": 105.0,
+    "cy": 48.25,
+    "w": 48.0,
+    "h": 34.0,
+    "z": 6.5,
+    "box": {
+      "name": "Battery:lipo_1500",
+      "kind": "battery",
+      "side": "bottom",
+      "cx": 105.0,
+      "cy": 48.25,
+      "w": 48.0,
+      "h": 34.0,
+      "x0": 81.0,
+      "y0": 31.25,
+      "x1": 129.0,
+      "y1": 65.25
+    }
+  },
+  "drc": {
+    "passed": true,
+    "conflict_count": 0,
+    "conflicts": [],
+    "notes": [
+      "Auto-widened PCB by +15.8mm to fit bottom compute+battery bay."
+    ]
+  },
+  "economics": {
+    "bom_byo_pi_eur": 55.89,
+    "compute_eur": 18.0,
+    "bom_with_compute_eur": 73.89,
+    "suggested_byo_kit_eur": 119,
+    "suggested_full_kit_eur": 159,
+    "suggested_assembled_eur": 209,
+    "items": [
+      {
+        "item": "Audio I2S DAC/ADC + Amp + MIDI",
+        "eur": 14.5
+      },
+      {
+        "item": "PCB + Faceplate (pcb_sandwich)",
+        "eur": 11.29
+      },
+      {
+        "item": "Display: 2.8\" IPS (320x240 ST7789)",
+        "eur": 8.0
+      },
+      {
+        "item": "1x EC11 Heavy Push + 28mm Alu Dial",
+        "eur": 4.5
+      },
+      {
+        "item": "0x Soft-Tactile 6mm + 10mm Cap",
+        "eur": 0.0
+      },
+      {
+        "item": "4x Softkeys (Soft-Tactile 6mm + 10mm Cap)",
+        "eur": 1.4
+      },
+      {
+        "item": "4x Thumb Keys (Soft-Tactile 6mm + 10mm Cap)",
+        "eur": 1.4
+      },
+      {
+        "item": "4x Top I/O Jacks",
+        "eur": 2.3
+      },
+      {
+        "item": "Battery: LiPo 1500mAh Pocket (48x34x6.5mm)",
+        "eur": 6.0
+      },
+      {
+        "item": "Standoffs, Knobs, Packaging & QA",
+        "eur": 6.5
+      },
+      {
+        "item": "Compute: Raspberry Pi Zero 2 W",
+        "eur": 18.0
+      }
+    ]
+  }
+}

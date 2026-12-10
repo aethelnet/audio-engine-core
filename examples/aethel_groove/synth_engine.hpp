@@ -4,6 +4,7 @@
 
 #include "audio_core/dsp/biquad_filter.hpp"
 #include "audio_core/platform/platform_detect.hpp"
+#include "audio_core/sampling/sfz_engine.hpp"
 #include "audio_core/sequencer/step_sequencer.hpp"
 #include "audio_core/wasm_host.hpp"
 
@@ -21,7 +22,8 @@ namespace aethel_groove {
 
 enum class SynthEngineMode : int {
     NativeMultiOsc = 0,
-    WasmSynth      = 1
+    WasmSynth      = 1,
+    SfzInstrument  = 2
 };
 
 enum class SynthVoiceMode : int {
@@ -89,16 +91,81 @@ public:
         if (m_wasm && m_wasm->is_loaded()) {
             m_wasm->init(m_sr);
         }
+        m_sfz.init(m_sr);
     }
 
     // ------------------------------------------------------------------------
-    // Engine Mode & Sovereign WASM3 Synth Hot-Load (call with audio paused!)
+    // Engine Mode & Sovereign WASM3 / Native SFZ Hot-Load (call with audio paused!)
     // ------------------------------------------------------------------------
     void set_engine_mode(SynthEngineMode m) noexcept {
         m_engine_mode.store(static_cast<int>(m), std::memory_order_release);
     }
     [[nodiscard]] SynthEngineMode engine_mode() const noexcept {
-        return static_cast<SynthEngineMode>(std::clamp(m_engine_mode.load(std::memory_order_acquire), 0, 1));
+        return static_cast<SynthEngineMode>(std::clamp(m_engine_mode.load(std::memory_order_acquire), 0, 2));
+    }
+
+    // Install a pre-parsed SfzInstrument (call inside with_audio_paused!)
+    void install_sfz_instrument(std::shared_ptr<audio_core::sampling::SfzInstrument> inst, uint32_t sample_rate) {
+        m_sr = (sample_rate > 1000u) ? sample_rate : m_sr;
+        m_sfz.init(m_sr);
+        m_sfz.set_instrument(inst);
+        if (inst) {
+            m_sfz_path = inst->filepath;
+            m_sfz_name = inst->name;
+            // Map up to 4 SFZ <control> CC macros -> SynthP0..P3 (defaults: CC74, CC75, CC71, CC72)
+            static constexpr int kDefaultCcs[4] = {74, 75, 71, 72};
+            for (int i = 0; i < 4; ++i) {
+                if (static_cast<size_t>(i) < inst->cc_macros.size()) {
+                    m_sfz_mod_ccs[i] = inst->cc_macros[static_cast<size_t>(i)].cc_num;
+                    m_sfz_mod_labels[i] = inst->cc_macros[static_cast<size_t>(i)].label;
+                } else {
+                    m_sfz_mod_ccs[i] = kDefaultCcs[i];
+                    m_sfz_mod_labels[i] = (i == 0) ? "Filter Open" : (i == 1) ? "Warmth LPF"
+                                        : (i == 2) ? "Resonance"   : "Amp Release";
+                }
+                const float def_v = inst->initial_cc[m_sfz_mod_ccs[i]];
+                m_sfz_base_cc[m_sfz_mod_ccs[i]].store(def_v, std::memory_order_relaxed);
+                m_eff_p[i].store(def_v, std::memory_order_relaxed);
+            }
+            for (int c = 0; c < 128; ++c) {
+                m_sfz_base_cc[c].store(inst->initial_cc[c], std::memory_order_relaxed);
+            }
+            m_engine_mode.store(static_cast<int>(SynthEngineMode::SfzInstrument), std::memory_order_release);
+        } else {
+            m_sfz_path.clear();
+            m_sfz_name.clear();
+            m_engine_mode.store(static_cast<int>(SynthEngineMode::NativeMultiOsc), std::memory_order_release);
+        }
+    }
+
+    void unload_sfz_instrument() noexcept {
+        m_engine_mode.store(static_cast<int>(SynthEngineMode::NativeMultiOsc), std::memory_order_release);
+        m_sfz.set_instrument(nullptr);
+        m_sfz_path.clear();
+        m_sfz_name.clear();
+    }
+
+    [[nodiscard]] bool has_sfz() const noexcept { return m_sfz.has_instrument(); }
+    [[nodiscard]] bool is_sfz_active() const noexcept {
+        return engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument();
+    }
+    [[nodiscard]] bool is_sfz_drum_kit() const noexcept {
+        auto inst = m_sfz.instrument();
+        return is_sfz_active() && inst && inst->is_drum_kit;
+    }
+    [[nodiscard]] const std::string& sfz_name() const noexcept { return m_sfz_name; }
+    [[nodiscard]] const std::string& sfz_path() const noexcept { return m_sfz_path; }
+    [[nodiscard]] audio_core::sampling::SfzPlayer& sfz() noexcept { return m_sfz; }
+    [[nodiscard]] const audio_core::sampling::SfzPlayer& sfz() const noexcept { return m_sfz; }
+    void set_sfz_cc_base(int cc_num, float v) noexcept {
+        if (cc_num >= 0 && cc_num < 128) {
+            const float cv = std::clamp(v, 0.0f, 1.0f);
+            m_sfz_base_cc[cc_num].store(cv, std::memory_order_relaxed);
+            m_sfz.set_cc(cc_num, cv);
+        }
+    }
+    [[nodiscard]] float sfz_cc_base(int cc_num) const noexcept {
+        return (cc_num >= 0 && cc_num < 128) ? m_sfz_base_cc[cc_num].load(std::memory_order_relaxed) : 0.0f;
     }
 
     bool load_wasm_synth(const std::string& filepath, uint32_t sample_rate) {
@@ -154,8 +221,11 @@ public:
     [[nodiscard]] bool wasm_has_fault() const noexcept { return m_wasm_has_fault.load(std::memory_order_relaxed); }
     [[nodiscard]] uint64_t wasm_trap_count() const noexcept { return m_wasm_traps.load(std::memory_order_relaxed); }
 
-    // Universal 0..3 Synth Mod/Auto/Pin Param Labels & Normalized Values (works in BOTH modes!)
+    // Universal 0..3 Synth Mod/Auto/Pin Param Labels & Normalized Values (works in ALL 3 modes!)
     [[nodiscard]] std::string synth_mod_param_label(int sp) const {
+        if (is_sfz_active() && sp >= 0 && sp < 4) {
+            return m_sfz_mod_labels[sp].empty() ? ("SFZ CC" + std::to_string(m_sfz_mod_ccs[sp])) : m_sfz_mod_labels[sp];
+        }
         if (engine_mode() == SynthEngineMode::WasmSynth && has_wasm_synth() && sp >= 0 && sp < m_wasm_num_params) {
             return m_wasm_param_names[sp];
         }
@@ -170,6 +240,9 @@ public:
 
     [[nodiscard]] float synth_mod_param_base(int sp) const noexcept {
         if (sp < 0 || sp >= 4) return 0.0f;
+        if (is_sfz_active()) {
+            return sfz_cc_base(m_sfz_mod_ccs[sp]);
+        }
         if (engine_mode() == SynthEngineMode::WasmSynth && has_wasm_synth()) {
             return m_wasm_params[sp].load(std::memory_order_relaxed);
         }
@@ -185,6 +258,10 @@ public:
     void set_synth_mod_param_base(int sp, float v) noexcept {
         const float cv = std::clamp(v, 0.0f, 1.0f);
         if (sp < 0 || sp >= 4) return;
+        if (is_sfz_active()) {
+            set_sfz_cc_base(m_sfz_mod_ccs[sp], cv);
+            return;
+        }
         if (engine_mode() == SynthEngineMode::WasmSynth && has_wasm_synth()) {
             m_wasm_params[sp].store(cv, std::memory_order_relaxed);
             return;
@@ -341,6 +418,14 @@ public:
         const float safe_v = std::clamp(velocity, 0.02f, 1.0f);
 
         const bool is_drone = drone_hold.load(std::memory_order_relaxed);
+        if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
+            if (is_drone) {
+                m_sfz.note_off();
+            }
+            m_sfz.note_on_freq(safe_f, safe_v, pan, filter_cutoff, filter_res,
+                               is_drone ? 0.0f : decay_ms, m_sr);
+            return;
+        }
         if (engine_mode() == SynthEngineMode::WasmSynth && m_wasm && m_wasm->is_loaded()) {
             if (is_drone) {
                 // In Drone Hold mode: cleanly shift pitch without piling up clashing voices!
@@ -482,6 +567,10 @@ public:
             return; // Drone Hold keeps voice latched across key-up & tab switches!
         }
         m_wasm_gate_rem = 0u;
+        if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
+            m_sfz.note_off();
+            return;
+        }
         if (engine_mode() == SynthEngineMode::WasmSynth && m_wasm && m_wasm->is_loaded()) {
             m_wasm->note_off();
             return;
@@ -497,6 +586,7 @@ public:
     void panic() noexcept override {
         drone_hold.store(false, std::memory_order_relaxed);
         m_wasm_gate_rem = 0u;
+        m_sfz.panic();
         if (m_wasm && m_wasm->is_loaded()) {
             m_wasm->all_notes_off();
         }
@@ -513,6 +603,37 @@ public:
     void render_stereo(audio_core::Sample* out_l, audio_core::Sample* out_r, uint32_t frames) noexcept override {
         if (!out_l || !out_r || frames == 0) return;
         audio_core::platform::ScopedNoDenormals no_denormals;
+
+        if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
+            // Apply Pattern Automation + Channel Modulators to the 4 mapped SFZ CCs!
+            for (int p = 0; p < 4; ++p) {
+                const int cc_num = m_sfz_mod_ccs[p];
+                const float base = (m_mod_source && m_mod_source->is_auto_synth_active(p))
+                    ? m_mod_source->auto_synth_val(p)
+                    : m_sfz_base_cc[cc_num].load(std::memory_order_relaxed);
+                const float mod = m_mod_source ? m_mod_source->synth_mod_offset(p) : 0.0f;
+                const float eff = std::clamp(base + mod, 0.0f, 1.0f);
+                m_eff_p[p].store(eff, std::memory_order_relaxed);
+                m_sfz.set_cc(cc_num, eff);
+            }
+
+            m_sfz.render_stereo(out_l, out_r, frames);
+
+            uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
+            for (uint32_t i = 0; i < frames; ++i) {
+                float l = out_l[i], r = out_r[i];
+                if (!std::isfinite(l)) l = 0.0f;
+                if (!std::isfinite(r)) r = 0.0f;
+                out_l[i] = l;
+                out_r[i] = r;
+                m_scope[wr & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
+                ++wr;
+            }
+            m_scope_wr.store(wr, std::memory_order_relaxed);
+            m_amp_env_tel.store(m_sfz.amp_env_level(), std::memory_order_relaxed);
+            m_active_voice_cnt.store(m_sfz.active_voice_count(), std::memory_order_relaxed);
+            return;
+        }
 
         if (engine_mode() == SynthEngineMode::WasmSynth && m_wasm && m_wasm->is_loaded()) {
             // Auto-release timed audition/step gates in WASM Synth mode (prevents stuck drones!)
@@ -932,6 +1053,14 @@ private:
     uint32_t m_wasm_gate_rem{0};
     std::atomic<bool> m_wasm_has_fault{false};
     std::atomic<uint64_t> m_wasm_traps{0};
+
+    // Native SFZ Polyphonic Multisample Host
+    audio_core::sampling::SfzPlayer m_sfz;
+    std::string m_sfz_name;
+    std::string m_sfz_path;
+    std::array<int, 4> m_sfz_mod_ccs{74, 75, 71, 72};
+    std::array<std::string, 4> m_sfz_mod_labels{"Filter Open", "Warmth LPF", "Resonance", "Amp Release"};
+    std::array<std::atomic<float>, 128> m_sfz_base_cc{};
 
     // Lock-free Scope & Telemetry
     std::atomic<float> m_amp_env_tel{0.0f};

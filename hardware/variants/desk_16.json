@@ -1,0 +1,41 @@
+{
+  "id": "desk_16",
+  "name": "Aethel Desk 16 (DIY Kit Sweet Spot)",
+  "tagline": "16 mechanical step keys, 6 encoders, 3.5\" IPS & open WASM3 FX",
+  "compute": "radxa_zero_3w",
+  "display": "ips_3_5",
+  "battery": "none",
+  "enclosure": {
+    "style": "pcb_sandwich",
+    "wall_mm": 2.6,
+    "corner_radius_mm": 4.0,
+    "pcb_thickness_mm": 1.6,
+    "faceplate_thickness_mm": 1.6,
+    "bottom_thickness_mm": 1.6,
+    "margin_x_mm": 9.0,
+    "margin_top_mm": 15.0,
+    "margin_bottom_mm": 9.0
+  },
+  "encoders": {
+    "model": "ec11_push",
+    "count": 6,
+    "placement": "right_of_display",
+    "cols": 3,
+    "labels": ["P1", "P2", "P3", "P4", "CUT", "MIX"]
+  },
+  "transport": {
+    "model": "kailh_choc",
+    "labels": ["PLAY", "REC", "SHIFT", "WASM"]
+  },
+  "step_grid": {
+    "model": "kailh_choc",
+    "rows": 2,
+    "cols": 8
+  },
+  "io_top": ["usb_c_power", "trs_audio_in", "trs_audio_out", "trs_phones", "trs_midi_in", "trs_midi_out"],
+  "constraints": {
+    "min_clearance_mm": 1.2,
+    "max_width_mm": null,
+    "max_height_mm": null
+  }
+}

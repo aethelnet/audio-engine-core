@@ -3,13 +3,16 @@
 #include "audio_core/clock/timeline_clock.hpp"
 #include "audio_core/dsp/buttercomp2.hpp"
 #include "audio_core/dsp/clip_only2.hpp"
+#include "audio_core/dsp/interstage.hpp"
 #include "audio_core/dsp/liquid_ode.hpp"
 #include "audio_core/dsp/liquid_vactrol.hpp"
 #include "audio_core/dsp/oscillator.hpp"
 #include "audio_core/dsp/purest_drive.hpp"
+#include "audio_core/dsp/two_bus_airwindows.hpp"
 #include "audio_core/insert_slot.hpp"
 #include "audio_core/platform/platform_detect.hpp"
 #include "audio_core/sampling/audio_clip.hpp"
+#include "audio_core/sampling/audio_file_loader.hpp"
 #include "audio_core/sampling/wav_reader.hpp"
 #include "audio_core/sequencer/step_sequencer.hpp"
 #include "audio_core/wasm_host.hpp"
@@ -1846,13 +1849,38 @@ private:
 };
 
 // ============================================================================
-// MasterChainInsert: ButterComp2 -> Optional ClipOnly2 -> Lock-Free Scope Tap
+// MasterChainInsert: Authentic Airwindows + Textbook Mastering 2-Bus Console
+//
+// Signal-Flow Order (Console Buss decode runs right before Slot 0 in MixerGraph):
+//   1. Infrasonic     (0-knob 20 Hz 10th-order Butterworth HPF, DEFAULT ON)
+//   2. Sidepass       (M/S Bass-Mono elliptical HPF, DEFAULT 0% = bypass)
+//   3. Stereo Width   (M/S width 0%..150%, DEFAULT 100% = unchanged)
+//   4. Baxandall3     (2nd-order Bessel shelving EQ ±6 dB, DEFAULT 0/0 dB = bypass)
+//   5. Bus Comp       (Stereo-linked ButterComp2 <-> Pressure5, DEFAULT 0% = bypass)
+//   6. Tube v1        (Symmetrical push-pull fatness, DEFAULT 0% = bypass)
+//   7. Interstage     (Analog transformer slew coupling blend, DEFAULT 0% = bypass)
+//   8. Sinew          (Peak-dependent tape-head slew limiter, DEFAULT 0% = bypass)
+//   9. UltrasonicLite (0-knob 21/24 kHz Butterworth anti-aliasing guard, DEFAULT ON)
+//  10. Pre-Clip Drive (0..+12 dB ceiling drive, DEFAULT 0 dB = unity)
+//  11. Final Clipper  (ClipOnly2 / ClipSoftly / Off, DEFAULT ClipOnly2 = pure bypass < -0.4 dBFS)
+//  12. Live Peak/RMS/GR Telemetry + Lock-Free Oscilloscope Tap
 // ============================================================================
+enum class TwoBusCompMode : int {
+    ButterComp2 = 0, // Transparent Quad-Interleaved Bipolar-RMS Glue
+    Pressure5   = 1  // Stereo-Linked Vari-Mu Punch
+};
+
+enum class TwoBusClipMode : int {
+    Off        = 0,  // Unclipped 32-bit float output
+    ClipOnly2  = 1,  // 1-sample-at-44.1k lookahead slew clipper (-0.4 dBFS)
+    ClipSoftly = 2   // Soft sine-knee slew clipper (-0.4 dBFS)
+};
+
 class MasterChainInsert : public audio_core::IProcessor {
 public:
     static constexpr size_t kScopeSize = 512;
 
-    [[nodiscard]] const char* name() const noexcept override { return "Master Chain"; }
+    [[nodiscard]] const char* name() const noexcept override { return "Master 2-Bus Chain"; }
 
     void set_parameter(uint32_t index, float value) noexcept override {
         if (index == 0) set_comp_amount(value);
@@ -1866,22 +1894,143 @@ public:
     }
 
     void init(uint32_t sample_rate) noexcept override {
-        m_comp.init(sample_rate);
+        m_sample_rate = sample_rate > 0 ? sample_rate : 48000;
+        m_infrasonic.init(m_sample_rate);
+        m_sidepass.init(m_sample_rate);
+        m_bax3.init(m_sample_rate);
+        m_comp_sc_hpf_biquad.reset();
+        m_last_sc_hpf_norm = -1.0f;
+        m_comp.init(m_sample_rate);
+        m_comp.set_stereo_link(true);
         m_comp.set_parameter(0, m_comp_amount.load(std::memory_order_relaxed));
         m_comp.set_parameter(1, 1.0f);
-        m_clipper.init(sample_rate);
+        m_comp.set_parameter(2, m_comp_mix.load(std::memory_order_relaxed));
+        m_comp.set_speed(m_comp_speed.load(std::memory_order_relaxed));
+        m_pressure5.init(m_sample_rate);
+        m_tube.init(m_sample_rate);
+        m_interstage.init(m_sample_rate);
+        m_sinew.init(m_sample_rate);
+        m_ultrasonic.init(m_sample_rate);
+        m_clipper.init(m_sample_rate);
+        m_clip_soft.init(m_sample_rate);
     }
 
-    void reset() noexcept override { m_comp.reset(); m_clipper.reset(); }
+    void reset() noexcept override {
+        m_infrasonic.reset();
+        m_sidepass.reset();
+        m_bax3.reset();
+        m_comp_sc_hpf_biquad.reset();
+        m_comp.reset();
+        m_pressure5.reset();
+        m_tube.reset();
+        m_interstage.reset();
+        m_sinew.reset();
+        m_ultrasonic.reset();
+        m_clipper.reset();
+        m_clip_soft.reset();
+        m_comp_gr_db.store(0.0f, std::memory_order_relaxed);
+    }
+
+    // Helper: map normalized [0..1] Comp Sidechain HPF -> 0 Hz (Off) or 20..250 Hz log sweep
+    [[nodiscard]] static float comp_sc_hpf_hz(float norm) noexcept {
+        const float n = std::clamp(norm, 0.0f, 1.0f);
+        if (n <= 0.001f) return 0.0f;
+        return 20.0f * std::pow(250.0f / 20.0f, n);
+    }
+
+    // --- 0-Knob Silent Hygiene Guards (Default ON) ---
+    void set_infrasonic_enabled(bool en) noexcept { m_infrasonic_en.store(en, std::memory_order_relaxed); }
+    [[nodiscard]] bool infrasonic_enabled() const noexcept { return m_infrasonic_en.load(std::memory_order_relaxed); }
+
+    void set_ultrasonic_enabled(bool en) noexcept { m_ultrasonic_en.store(en, std::memory_order_relaxed); }
+    [[nodiscard]] bool ultrasonic_enabled() const noexcept { return m_ultrasonic_en.load(std::memory_order_relaxed); }
+
+    // --- 2-Bus A/B Bypass (Default OFF = Active) ---
+    void set_chain_bypass(bool byp) noexcept { m_chain_bypass.store(byp, std::memory_order_relaxed); }
+    [[nodiscard]] bool chain_bypass() const noexcept { return m_chain_bypass.load(std::memory_order_relaxed); }
+
+    // --- Stage 2: Sidepass Bass-Mono & M/S Stereo Width ---
+    void set_sidepass(float amt) noexcept { m_sidepass_amt.store(std::clamp(amt, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float sidepass() const noexcept { return m_sidepass_amt.load(std::memory_order_relaxed); }
+
+    void set_stereo_width(float w) noexcept { m_stereo_width.store(std::clamp(w, 0.0f, 1.5f), std::memory_order_relaxed); }
+    [[nodiscard]] float stereo_width() const noexcept { return m_stereo_width.load(std::memory_order_relaxed); }
+
+    // --- Stage 3: Baxandall3 Bessel Mastering EQ (±6 dB, Default 0.0 dB) ---
+    void set_bax_bass_db(float db) noexcept { m_bax_bass_db.store(std::clamp(db, -6.0f, 6.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float bax_bass_db() const noexcept { return m_bax_bass_db.load(std::memory_order_relaxed); }
+
+    void set_bax_treble_db(float db) noexcept { m_bax_treble_db.store(std::clamp(db, -6.0f, 6.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float bax_treble_db() const noexcept { return m_bax_treble_db.load(std::memory_order_relaxed); }
+
+    // --- Stage 4: Stereo-Linked Bus Compressor (ButterComp2 <-> Pressure5, K9 SC-HPF .. K12 Mix) ---
+    void set_comp_mode(TwoBusCompMode m) noexcept { m_comp_mode.store(static_cast<int>(m), std::memory_order_relaxed); }
+    [[nodiscard]] TwoBusCompMode comp_mode() const noexcept {
+        return static_cast<TwoBusCompMode>(std::clamp(m_comp_mode.load(std::memory_order_relaxed), 0, 1));
+    }
+
+    void set_comp_sc_hpf(float norm) noexcept { m_comp_sc_hpf.store(std::clamp(norm, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float comp_sc_hpf() const noexcept { return m_comp_sc_hpf.load(std::memory_order_relaxed); }
 
     void set_comp_amount(float amt) noexcept { m_comp_amount.store(std::clamp(amt, 0.0f, 1.0f), std::memory_order_relaxed); }
     [[nodiscard]] float comp_amount() const noexcept { return m_comp_amount.load(std::memory_order_relaxed); }
 
-    void set_limiter_enabled(bool enabled) noexcept { m_limiter_enabled.store(enabled, std::memory_order_relaxed); }
-    [[nodiscard]] bool limiter_enabled() const noexcept { return m_limiter_enabled.load(std::memory_order_relaxed); }
+    void set_comp_speed(float sp) noexcept { m_comp_speed.store(std::clamp(sp, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float comp_speed() const noexcept { return m_comp_speed.load(std::memory_order_relaxed); }
 
+    void set_comp_mix(float mix) noexcept { m_comp_mix.store(std::clamp(mix, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float comp_mix() const noexcept { return m_comp_mix.load(std::memory_order_relaxed); }
+
+    // --- Stage 5: Analog Color (Tube v1 -> Interstage -> Sinew) ---
+    void set_tube_drive(float v) noexcept { m_tube_drive.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float tube_drive() const noexcept { return m_tube_drive.load(std::memory_order_relaxed); }
+
+    void set_interstage_blend(float v) noexcept { m_interstage_blend.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float interstage_blend() const noexcept { return m_interstage_blend.load(std::memory_order_relaxed); }
+
+    void set_sinew_amount(float v) noexcept { m_sinew_amount.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float sinew_amount() const noexcept { return m_sinew_amount.load(std::memory_order_relaxed); }
+
+    // --- Stage 7: Pre-Clip Drive (K13), Continuous Clip Softness (K14), Output Trim (K15) ---
+    void set_pre_clip_db(float db) noexcept { m_pre_clip_db.store(std::clamp(db, 0.0f, 12.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float pre_clip_db() const noexcept { return m_pre_clip_db.load(std::memory_order_relaxed); }
+
+    // Continuous Clip Knee/Softness: 0.0 = 100% transparent ClipOnly2 <-> 1.0 = 100% soft-knee ClipSoftly
+    void set_clip_softness(float s) noexcept { m_clip_softness.store(std::clamp(s, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float clip_softness() const noexcept { return m_clip_softness.load(std::memory_order_relaxed); }
+
+    // Phase-pure post-clipper Output Trim (-12..+6 dB, Default 0.0 dB) for honest loudness-matched A/B!
+    void set_output_trim_db(float db) noexcept { m_output_trim_db.store(std::clamp(db, -12.0f, 6.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float output_trim_db() const noexcept { return m_output_trim_db.load(std::memory_order_relaxed); }
+
+    void set_clip_mode(TwoBusClipMode m) noexcept {
+        if (m == TwoBusClipMode::Off) {
+            m_clip_enabled.store(false, std::memory_order_relaxed);
+        } else {
+            m_clip_enabled.store(true, std::memory_order_relaxed);
+            set_clip_softness(m == TwoBusClipMode::ClipSoftly ? 1.0f : 0.0f);
+        }
+    }
+    [[nodiscard]] TwoBusClipMode clip_mode() const noexcept {
+        if (!m_clip_enabled.load(std::memory_order_relaxed)) return TwoBusClipMode::Off;
+        return (clip_softness() >= 0.5f) ? TwoBusClipMode::ClipSoftly : TwoBusClipMode::ClipOnly2;
+    }
+
+    // Legacy compatibility helpers (enable/disable final safety clipper)
+    void set_limiter_enabled(bool enabled) noexcept {
+        m_clip_enabled.store(enabled, std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool limiter_enabled() const noexcept {
+        return m_clip_enabled.load(std::memory_order_relaxed);
+    }
+
+    // --- Live Metering Telemetry ---
     [[nodiscard]] float peak_l() const noexcept { return m_peak_l.load(std::memory_order_relaxed); }
     [[nodiscard]] float peak_r() const noexcept { return m_peak_r.load(std::memory_order_relaxed); }
+    [[nodiscard]] float rms_l() const noexcept { return m_rms_l.load(std::memory_order_relaxed); }
+    [[nodiscard]] float rms_r() const noexcept { return m_rms_r.load(std::memory_order_relaxed); }
+    [[nodiscard]] float comp_gr_db() const noexcept { return m_comp_gr_db.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool clip_active() const noexcept { return m_clip_active.load(std::memory_order_relaxed); }
 
     void copy_scope(std::array<float, kScopeSize>& out) const noexcept {
         const uint32_t wr = m_scope_write.load(std::memory_order_relaxed);
@@ -1894,12 +2043,214 @@ public:
         if (!left || !right || frames == 0) return;
         audio_core::platform::ScopedNoDenormals no_denormals;
 
-        const float comp = m_comp_amount.load(std::memory_order_relaxed);
-        if (comp > 0.001f) { m_comp.set_parameter(0, comp); m_comp.process_stereo(left, right, frames); }
-        if (m_limiter_enabled.load(std::memory_order_relaxed)) m_clipper.process_stereo(left, right, frames);
+        const bool bypassed = m_chain_bypass.load(std::memory_order_relaxed);
+        bool clipped_now = false;
+        float gr_db = 0.0f;
 
+        if (!bypassed) {
+            // 1. Infrasonic 20 Hz 10th-order Butterworth sub-hygiene (default ON)
+            if (m_infrasonic_en.load(std::memory_order_relaxed)) {
+                m_infrasonic.process_stereo(left, right, frames);
+            }
+
+            // 2. Sidepass Bass-Mono (default 0% = pure bypass) + M/S Stereo Width (default 100%)
+            const float sp = m_sidepass_amt.load(std::memory_order_relaxed);
+            if (sp > 0.001f) {
+                m_sidepass.process_stereo(left, right, frames, sp);
+            }
+            const float width = m_stereo_width.load(std::memory_order_relaxed);
+            if (std::abs(width - 1.0f) > 0.001f) {
+                for (uint32_t i = 0; i < frames; ++i) {
+                    const float mid  = 0.5f * (left[i] + right[i]);
+                    const float side = 0.5f * (left[i] - right[i]) * width;
+                    left[i]  = mid + side;
+                    right[i] = mid - side;
+                }
+            }
+
+            // 3. Baxandall3 2nd-order Bessel Mastering EQ (default 0/0 dB = pure bypass)
+            const float bass_db   = m_bax_bass_db.load(std::memory_order_relaxed);
+            const float treble_db = m_bax_treble_db.load(std::memory_order_relaxed);
+            if (std::abs(bass_db) >= 0.01f || std::abs(treble_db) >= 0.01f) {
+                m_bax3.process_stereo(left, right, frames, bass_db, treble_db);
+            }
+
+            // 4. Stereo-Linked Bus Compressor with Sidechain-HPF (ButterComp2 <-> Pressure5, default 0% = bypass)
+            const float comp_amt    = m_comp_amount.load(std::memory_order_relaxed);
+            const float comp_speed  = m_comp_speed.load(std::memory_order_relaxed);
+            const float comp_mix    = m_comp_mix.load(std::memory_order_relaxed);
+            const float comp_sc_hpf = m_comp_sc_hpf.load(std::memory_order_relaxed);
+            if (comp_amt > 0.001f) {
+                const bool use_sc_hpf = (comp_sc_hpf > 0.001f);
+                if (use_sc_hpf && std::abs(comp_sc_hpf - m_last_sc_hpf_norm) > 1e-4f) {
+                    const double fc = static_cast<double>(comp_sc_hpf_hz(comp_sc_hpf));
+                    m_comp_sc_hpf_biquad.set_highpass(fc / static_cast<double>(m_sample_rate), 0.70710678);
+                    m_last_sc_hpf_norm = comp_sc_hpf;
+                }
+                if (comp_mode() == TwoBusCompMode::ButterComp2) {
+                    m_comp.set_stereo_link(true);
+                    m_comp.set_parameter(0, comp_amt);
+                    m_comp.set_speed(comp_speed);
+                    m_comp.set_parameter(1, 1.0f);
+                    m_comp.set_parameter(2, comp_mix);
+                    if (!use_sc_hpf) {
+                        m_comp.process_stereo(left, right, frames);
+                    } else {
+                        constexpr uint32_t kChunk = 256;
+                        std::array<audio_core::Sample, kChunk> sc_l{};
+                        std::array<audio_core::Sample, kChunk> sc_r{};
+                        uint32_t offset = 0;
+                        while (offset < frames) {
+                            const uint32_t n = std::min(kChunk, frames - offset);
+                            for (uint32_t k = 0; k < n; ++k) {
+                                double dl = static_cast<double>(left[offset + k]);
+                                double dr = static_cast<double>(right[offset + k]);
+                                m_comp_sc_hpf_biquad.process_sample(dl, dr);
+                                sc_l[k] = static_cast<audio_core::Sample>(dl);
+                                sc_r[k] = static_cast<audio_core::Sample>(dr);
+                            }
+                            m_comp.process_stereo_sidechain(left + offset, right + offset, sc_l.data(), sc_r.data(), n);
+                            offset += n;
+                        }
+                    }
+                    gr_db = m_comp.gain_reduction_db();
+                } else {
+                    if (!use_sc_hpf) {
+                        m_pressure5.process_stereo(left, right, frames, comp_amt, comp_speed, comp_mix);
+                    } else {
+                        constexpr uint32_t kChunk = 256;
+                        std::array<audio_core::Sample, kChunk> sc_l{};
+                        std::array<audio_core::Sample, kChunk> sc_r{};
+                        uint32_t offset = 0;
+                        while (offset < frames) {
+                            const uint32_t n = std::min(kChunk, frames - offset);
+                            for (uint32_t k = 0; k < n; ++k) {
+                                double dl = static_cast<double>(left[offset + k]);
+                                double dr = static_cast<double>(right[offset + k]);
+                                m_comp_sc_hpf_biquad.process_sample(dl, dr);
+                                sc_l[k] = static_cast<audio_core::Sample>(dl);
+                                sc_r[k] = static_cast<audio_core::Sample>(dr);
+                            }
+                            m_pressure5.process_stereo_sidechain(left + offset, right + offset, sc_l.data(), sc_r.data(),
+                                                                 n, comp_amt, comp_speed, comp_mix);
+                            offset += n;
+                        }
+                    }
+                    gr_db = m_pressure5.gain_reduction_db();
+                }
+            }
+
+            // 5. Analog Color: Symmetrical Tube v1 -> Interstage Transformer -> Sinew Tape-Slew
+            const float tube = m_tube_drive.load(std::memory_order_relaxed);
+            if (tube > 0.001f) {
+                m_tube.process_stereo(left, right, frames, tube);
+            }
+
+            const float istg = m_interstage_blend.load(std::memory_order_relaxed);
+            if (istg > 0.001f) {
+                if (istg >= 0.999f) {
+                    m_interstage.process_stereo(left, right, frames);
+                } else {
+                    // Zero-allocation stack-chunked parallel blend (Interstage is 0-sample latency!)
+                    constexpr uint32_t kChunk = 256;
+                    std::array<audio_core::Sample, kChunk> tmp_l{};
+                    std::array<audio_core::Sample, kChunk> tmp_r{};
+                    const float dry = 1.0f - istg;
+                    uint32_t offset = 0;
+                    while (offset < frames) {
+                        const uint32_t n = std::min(kChunk, frames - offset);
+                        for (uint32_t k = 0; k < n; ++k) {
+                            tmp_l[k] = left[offset + k];
+                            tmp_r[k] = right[offset + k];
+                        }
+                        m_interstage.process_stereo(tmp_l.data(), tmp_r.data(), n);
+                        for (uint32_t k = 0; k < n; ++k) {
+                            left[offset + k]  = left[offset + k]  * dry + tmp_l[k] * istg;
+                            right[offset + k] = right[offset + k] * dry + tmp_r[k] * istg;
+                        }
+                        offset += n;
+                    }
+                }
+            }
+
+            const float sinew = m_sinew_amount.load(std::memory_order_relaxed);
+            if (sinew > 0.001f) {
+                m_sinew.process_stereo(left, right, frames, sinew);
+            }
+
+            // 6. UltrasonicLite 21/24 kHz Butterworth anti-aliasing guard (default ON)
+            if (m_ultrasonic_en.load(std::memory_order_relaxed)) {
+                m_ultrasonic.process_stereo(left, right, frames);
+            }
+
+            // 7. Pre-Clip Drive -> Continuous Phase-Aligned Clipper (ClipOnly2 <-> ClipSoftly) -> Output Trim
+            const float drive_db = m_pre_clip_db.load(std::memory_order_relaxed);
+            if (drive_db > 0.01f) {
+                const float lin = std::pow(10.0f, drive_db / 20.0f);
+                for (uint32_t i = 0; i < frames; ++i) {
+                    left[i]  *= lin;
+                    right[i] *= lin;
+                }
+            }
+
+            if (m_clip_enabled.load(std::memory_order_relaxed)) {
+                const float soft = m_clip_softness.load(std::memory_order_relaxed);
+                if (soft <= 0.001f) {
+                    m_clipper.process_stereo(left, right, frames);
+                    m_clip_soft.prime_state(left[frames - 1], right[frames - 1]);
+                    clipped_now = m_clipper.clipped_last_block();
+                } else if (soft >= 0.999f) {
+                    for (uint32_t i = 0; i < frames; ++i) {
+                        if (std::abs(left[i]) > 0.955f || std::abs(right[i]) > 0.955f) {
+                            clipped_now = true;
+                            break;
+                        }
+                    }
+                    m_clip_soft.process_stereo(left, right, frames);
+                } else {
+                    // Exact latency-matched (1-sample-at-44.1k) & ceiling-matched (-0.4 dBFS) blend!
+                    constexpr uint32_t kChunk = 256;
+                    std::array<audio_core::Sample, kChunk> soft_l{};
+                    std::array<audio_core::Sample, kChunk> soft_r{};
+                    const float hard = 1.0f - soft;
+                    uint32_t offset = 0;
+                    while (offset < frames) {
+                        const uint32_t n = std::min(kChunk, frames - offset);
+                        for (uint32_t k = 0; k < n; ++k) {
+                            soft_l[k] = left[offset + k];
+                            soft_r[k] = right[offset + k];
+                        }
+                        m_clipper.process_stereo(left + offset, right + offset, n);
+                        m_clip_soft.process_stereo(soft_l.data(), soft_r.data(), n);
+                        if (m_clipper.clipped_last_block()) clipped_now = true;
+                        for (uint32_t k = 0; k < n; ++k) {
+                            left[offset + k]  = left[offset + k]  * hard + soft_l[k] * soft;
+                            right[offset + k] = right[offset + k] * hard + soft_r[k] * soft;
+                        }
+                        offset += n;
+                    }
+                }
+            }
+
+            // 8. Phase-Pure Post-Clipper Output Trim (-12..+6 dB, Default 0.0 dB)
+            const float trim_db = m_output_trim_db.load(std::memory_order_relaxed);
+            if (std::abs(trim_db) > 0.01f) {
+                const float trim_lin = std::pow(10.0f, trim_db / 20.0f);
+                for (uint32_t i = 0; i < frames; ++i) {
+                    left[i]  *= trim_lin;
+                    right[i] *= trim_lin;
+                }
+            }
+        }
+
+        m_comp_gr_db.store(gr_db, std::memory_order_relaxed);
+        m_clip_active.store(clipped_now, std::memory_order_relaxed);
+
+        // Live Peak, True RMS, NaN Guard & Lock-Free Oscilloscope Tap
         float pk_l = m_peak_l.load(std::memory_order_relaxed) * 0.92f;
         float pk_r = m_peak_r.load(std::memory_order_relaxed) * 0.92f;
+        double sum_sq_l = 0.0;
+        double sum_sq_r = 0.0;
         uint32_t wr = m_scope_write.load(std::memory_order_relaxed);
         for (uint32_t i = 0; i < frames; ++i) {
             float l = left[i], r = right[i];
@@ -1908,21 +2259,65 @@ public:
             left[i] = l; right[i] = r;
             pk_l = std::max(pk_l, std::abs(l));
             pk_r = std::max(pk_r, std::abs(r));
+            sum_sq_l += static_cast<double>(l) * static_cast<double>(l);
+            sum_sq_r += static_cast<double>(r) * static_cast<double>(r);
             m_scope[wr & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
             ++wr;
         }
+        const float block_rms_l = static_cast<float>(std::sqrt(sum_sq_l / static_cast<double>(frames)));
+        const float block_rms_r = static_cast<float>(std::sqrt(sum_sq_r / static_cast<double>(frames)));
+        const float prev_rms_l = m_rms_l.load(std::memory_order_relaxed);
+        const float prev_rms_r = m_rms_r.load(std::memory_order_relaxed);
+        m_rms_l.store(prev_rms_l * 0.80f + block_rms_l * 0.20f, std::memory_order_relaxed);
+        m_rms_r.store(prev_rms_r * 0.80f + block_rms_r * 0.20f, std::memory_order_relaxed);
         m_scope_write.store(wr, std::memory_order_relaxed);
         m_peak_l.store(pk_l, std::memory_order_relaxed);
         m_peak_r.store(pk_r, std::memory_order_relaxed);
     }
 
 private:
+    uint32_t m_sample_rate{48000};
+    audio_core::dsp::Infrasonic m_infrasonic;
+    audio_core::dsp::Sidepass m_sidepass;
+    audio_core::dsp::Baxandall3 m_bax3;
+    audio_core::dsp::DoubleBiquadDF1 m_comp_sc_hpf_biquad{};
+    float m_last_sc_hpf_norm{-1.0f};
     audio_core::dsp::ButterComp2 m_comp;
+    audio_core::dsp::Pressure5 m_pressure5;
+    audio_core::dsp::TubeV1 m_tube;
+    audio_core::dsp::Interstage m_interstage;
+    audio_core::dsp::Sinew m_sinew;
+    audio_core::dsp::UltrasonicLite m_ultrasonic;
     audio_core::dsp::ClipOnly2 m_clipper;
-    std::atomic<float> m_comp_amount{0.25f};
-    std::atomic<bool> m_limiter_enabled{true};
+    audio_core::dsp::ClipSoftly m_clip_soft;
+
+    // Strict Neutral Defaults: Hygiene guards ON, all continuous controls transparent!
+    std::atomic<bool>  m_infrasonic_en{true};
+    std::atomic<bool>  m_ultrasonic_en{true};
+    std::atomic<bool>  m_chain_bypass{false};
+    std::atomic<float> m_sidepass_amt{0.0f};
+    std::atomic<float> m_stereo_width{1.0f};
+    std::atomic<float> m_bax_bass_db{0.0f};
+    std::atomic<float> m_bax_treble_db{0.0f};
+    std::atomic<int>   m_comp_mode{static_cast<int>(TwoBusCompMode::ButterComp2)};
+    std::atomic<float> m_comp_sc_hpf{0.0f};
+    std::atomic<float> m_comp_amount{0.0f};
+    std::atomic<float> m_comp_speed{0.5f};
+    std::atomic<float> m_comp_mix{1.0f};
+    std::atomic<float> m_tube_drive{0.0f};
+    std::atomic<float> m_interstage_blend{0.0f};
+    std::atomic<float> m_sinew_amount{0.0f};
+    std::atomic<float> m_pre_clip_db{0.0f};
+    std::atomic<bool>  m_clip_enabled{true};
+    std::atomic<float> m_clip_softness{0.0f};
+    std::atomic<float> m_output_trim_db{0.0f};
+
     std::atomic<float> m_peak_l{0.0f};
     std::atomic<float> m_peak_r{0.0f};
+    std::atomic<float> m_rms_l{0.0f};
+    std::atomic<float> m_rms_r{0.0f};
+    std::atomic<float> m_comp_gr_db{0.0f};
+    std::atomic<bool>  m_clip_active{false};
     std::array<std::atomic<float>, kScopeSize> m_scope{};
     std::atomic<uint32_t> m_scope_write{0};
 };
@@ -1954,20 +2349,7 @@ inline std::shared_ptr<audio_core::sampling::AudioClip> make_polyblep_voice_clip
 }
 
 inline std::shared_ptr<audio_core::sampling::AudioClip> load_wav_clip(const std::string& filepath) {
-    std::vector<std::vector<float>> channels;
-    uint32_t sr = 48000;
-    if (!audio_core::sampling::WavReader::load_wav(filepath, channels, sr) || channels.empty()) return nullptr;
-    const uint32_t frames = static_cast<uint32_t>(channels[0].size());
-    if (frames == 0) return nullptr;
-
-    std::string label = std::filesystem::path(filepath).filename().string();
-    auto clip = std::make_shared<audio_core::sampling::AudioClip>(label, sr, 2, frames);
-    std::copy(channels[0].begin(), channels[0].end(), clip->channel(0));
-    const auto& src_r = (channels.size() > 1) ? channels[1] : channels[0];
-    std::copy(src_r.begin(), src_r.end(), clip->channel(1));
-    clip->slices().clear();
-    clip->slices().push_back({0, 0, frames, 1.0f, 0});
-    return clip;
+    return audio_core::sampling::load_audio_clip(filepath, true);
 }
 
 } // namespace aethel_groove

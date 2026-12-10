@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="144.60mm" height="96.60mm" viewBox="0 0 144.60 96.60">
+  <title>Aethel One (Minimal 1-Dial) — 1:1 Faceplate Cutout Template</title>
+  <rect x="0" y="0" width="144.60" height="96.60" rx="5.00" fill="#141416" stroke="#ffffff" stroke-width="0.25"/>
+  <rect x="2.80" y="2.80" width="139.00" height="91.00" rx="3.50" fill="none" stroke="#444" stroke-dasharray="1.5 1.5" stroke-width="0.2"/>
+  <rect x="23.30" y="21.70" width="57.60" height="43.20" rx="1.2" fill="#090b0f" stroke="#50fa7b" stroke-width="0.35"/>
+  <text x="52.10" y="43.30" fill="#888" font-family="monospace" font-size="3.2" text-anchor="middle">2.8" IPS (320x240 ST7789)</text>
+  <circle cx="111.90" cy="34.05" r="14.00" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="111.90" cy="34.05" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="111.90" y="51.05" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">DIAL</text>
+  <rect x="25.50" y="73.80" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="25.20" y="73.50" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#50fa7b" stroke-width="0.3"/>
+  <text x="30.50" y="79.80" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">SEQ</text>
+  <text x="30.50" y="86.30" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">UNDO</text>
+  <rect x="39.90" y="73.80" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="39.60" y="73.50" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#50fa7b" stroke-width="0.3"/>
+  <text x="44.90" y="79.80" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">SND</text>
+  <text x="44.90" y="86.30" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">MUTE</text>
+  <rect x="54.30" y="73.80" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="54.00" y="73.50" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#50fa7b" stroke-width="0.3"/>
+  <text x="59.30" y="79.80" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">FX</text>
+  <text x="59.30" y="86.30" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">SCAN</text>
+  <rect x="68.70" y="73.80" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="68.40" y="73.50" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#50fa7b" stroke-width="0.3"/>
+  <text x="73.70" y="79.80" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">MOD</text>
+  <text x="73.70" y="86.30" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">SAVE</text>
+  <rect x="99.90" y="56.05" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="99.60" y="55.75" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#bd93f9" stroke-width="0.3"/>
+  <text x="104.90" y="62.05" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">PLAY</text>
+  <text x="104.90" y="68.55" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">BPM</text>
+  <rect x="113.90" y="56.05" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="113.60" y="55.75" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#bd93f9" stroke-width="0.3"/>
+  <text x="118.90" y="62.05" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">REC</text>
+  <text x="118.90" y="68.55" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">CLEAR</text>
+  <rect x="99.90" y="72.05" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="99.60" y="71.75" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#bd93f9" stroke-width="0.3"/>
+  <text x="104.90" y="78.05" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">SHIFT</text>
+  <text x="104.90" y="84.55" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">LOCK</text>
+  <rect x="113.90" y="72.05" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="113.60" y="71.75" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#bd93f9" stroke-width="0.3"/>
+  <text x="118.90" y="78.05" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">BACK</text>
+  <text x="118.90" y="84.55" fill="#ff9e64" font-family="monospace" font-size="1.8" text-anchor="middle">HOME</text>
+  <circle cx="7.30" cy="7.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="137.30" cy="7.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="7.30" cy="89.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="137.30" cy="89.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <text x="45.30" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">USB-C</text>
+  <text x="63.30" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">OUT</text>
+  <text x="81.30" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">HP</text>
+  <text x="99.30" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">M-OUT</text>
+  <text x="5.80" y="94.10" fill="#999" font-family="monospace" font-size="2.5">AETHEL ONE (MINIMAL 1-DIAL) · 144.6x96.6x20.1mm · 1:1</text>
+  <line x1="89.60" y1="93.60" x2="139.60" y2="93.60" stroke="#fff" stroke-width="0.35"/>
+  <text x="114.60" y="92.60" fill="#aaa" font-family="monospace" font-size="2.1" text-anchor="middle">50.0 mm SCALE CHECK</text>
+</svg>

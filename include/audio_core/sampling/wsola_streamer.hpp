@@ -113,6 +113,15 @@ public:
         return m_effective_stretch;
     }
 
+    [[nodiscard]] bool is_finished() const noexcept {
+        if (!m_clip || m_clip->num_frames() == 0) return true;
+        if (m_loop.load(std::memory_order_relaxed)) return false;
+        const uint32_t total = m_clip->num_frames();
+        uint32_t l_end = m_loop_end.load(std::memory_order_relaxed);
+        if (l_end == 0 || l_end > total) l_end = total;
+        return m_ana_pos >= static_cast<double>(l_end) + static_cast<double>(kWindowSize);
+    }
+
     // Render with timeline clock
     void render(Sample* dst_l, Sample* dst_r, uint32_t frames, const clock::TimelineClock& clock) noexcept {
         render(dst_l, dst_r, frames, clock.sample_rate(), clock.bpm(), clock.is_playing());
@@ -175,15 +184,15 @@ private:
         }
 
         double manual_stretch = static_cast<double>(m_stretch_factor.load(std::memory_order_relaxed));
-        double target_time_stretch = sr_factor * tempo_stretch * manual_stretch;
-        target_time_stretch = std::clamp(target_time_stretch, 0.05, 16.0);
+        double target_time_stretch = std::clamp(tempo_stretch * manual_stretch, 0.05, 16.0);
 
-        // 2. Decoupled Pitch Shift
+        // 2. Decoupled Pitch Shift (incorporates sr_factor into read_rate so 44.1kHz clips keep exact pitch @ 48kHz!)
         float semitones = m_pitch_semitones.load(std::memory_order_relaxed);
-        double pitch_ratio = std::pow(2.0, static_cast<double>(semitones) / 12.0);
-        pitch_ratio = std::clamp(pitch_ratio, 0.05, 16.0);
+        double pitch_ratio = std::clamp(std::pow(2.0, static_cast<double>(semitones) / 12.0), 0.05, 16.0);
+        double read_rate = std::clamp(pitch_ratio * sr_factor, 0.05, 16.0);
 
         // WSOLA overlap-add dilation factor:
+        // source_frames_per_output = read_rate * (hop_a_ideal / kHopSize) = sr_factor / target_time_stretch
         double wsola_stretch = std::clamp(target_time_stretch * pitch_ratio, 0.05, 16.0);
         m_effective_stretch = static_cast<float>(target_time_stretch);
 
@@ -202,7 +211,7 @@ private:
         };
 
         // 3. WSOLA Synthesis: Ensure ring buffer has enough grains for this sub-chunk
-        const double required_synth_samples = static_cast<double>(chunk_frames) * pitch_ratio + static_cast<double>(kWindowSize);
+        const double required_synth_samples = static_cast<double>(chunk_frames) * read_rate + static_cast<double>(kWindowSize);
 
         while (static_cast<double>(m_write_idx) - m_read_pos < required_synth_samples) {
             int64_t nom_cand = static_cast<int64_t>(std::round(m_ana_pos));
@@ -301,7 +310,7 @@ private:
                 m_last_cleared_idx = clear_idx;
             }
 
-            m_read_pos += pitch_ratio;
+            m_read_pos += read_rate;
         }
     }
 

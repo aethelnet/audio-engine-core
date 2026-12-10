@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="131.60mm" height="121.60mm" viewBox="0 0 131.60 121.60">
+  <title>Aethel Pocket 8 — 1:1 Faceplate Cutout Template</title>
+  <rect x="0" y="0" width="131.60" height="121.60" rx="4.00" fill="#141416" stroke="#ffffff" stroke-width="0.25"/>
+  <rect x="2.80" y="2.80" width="126.00" height="116.00" rx="2.50" fill="none" stroke="#444" stroke-dasharray="1.5 1.5" stroke-width="0.2"/>
+  <rect x="15.80" y="21.70" width="57.60" height="43.20" rx="1.2" fill="#090b0f" stroke="#50fa7b" stroke-width="0.35"/>
+  <text x="44.60" y="43.30" fill="#888" font-family="monospace" font-size="3.2" text-anchor="middle">2.8" IPS (320x240 ST7789)</text>
+  <circle cx="96.40" cy="34.30" r="6.00" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="96.40" cy="34.30" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="96.40" y="43.30" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P1</text>
+  <circle cx="114.40" cy="34.30" r="6.00" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="114.40" cy="34.30" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="114.40" y="43.30" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P2</text>
+  <circle cx="96.40" cy="52.30" r="6.00" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="96.40" cy="52.30" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="96.40" y="61.30" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P3</text>
+  <circle cx="114.40" cy="52.30" r="6.00" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="114.40" cy="52.30" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="114.40" y="61.30" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P4</text>
+  <rect x="39.80" y="77.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="39.50" y="77.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="44.80" y="83.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">PLAY</text>
+  <rect x="53.80" y="77.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="53.50" y="77.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="58.80" y="83.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">REC</text>
+  <rect x="67.80" y="77.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="67.50" y="77.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="72.80" y="83.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">SHIFT</text>
+  <rect x="81.80" y="77.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="81.50" y="77.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="86.80" y="83.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">FX</text>
+  <rect x="11.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="11.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="16.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">01</text>
+  <rect x="25.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="25.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="30.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">02</text>
+  <rect x="39.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="39.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="44.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">03</text>
+  <rect x="53.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="53.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="58.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">04</text>
+  <rect x="67.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="67.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="72.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">05</text>
+  <rect x="81.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="81.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="86.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">06</text>
+  <rect x="95.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="95.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="100.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">07</text>
+  <rect x="109.80" y="96.30" width="10.00" height="10.00" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="109.50" y="96.00" width="10.60" height="10.60" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="114.80" y="102.30" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">08</text>
+  <circle cx="7.30" cy="7.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="124.30" cy="7.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="7.30" cy="114.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="124.30" cy="114.30" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <text x="38.80" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">USB-C</text>
+  <text x="56.80" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">OUT</text>
+  <text x="74.80" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">HP</text>
+  <text x="92.80" y="6.00" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">M-OUT</text>
+  <text x="5.80" y="119.10" fill="#999" font-family="monospace" font-size="2.5">AETHEL POCKET 8 · 131.6x121.6x19.8mm · 1:1</text>
+  <line x1="76.60" y1="118.60" x2="126.60" y2="118.60" stroke="#fff" stroke-width="0.35"/>
+  <text x="101.60" y="117.60" fill="#aaa" font-family="monospace" font-size="2.1" text-anchor="middle">50.0 mm SCALE CHECK</text>
+</svg>

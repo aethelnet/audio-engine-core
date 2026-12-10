@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="176.00mm" height="155.00mm" viewBox="0 0 176.00 155.00">
+  <title>Aethel Desk 16 (DIY Kit Sweet Spot) — 1:1 Faceplate Cutout Template</title>
+  <rect x="0" y="0" width="176.00" height="155.00" rx="4.00" fill="#141416" stroke="#ffffff" stroke-width="0.25"/>
+  <rect x="3.00" y="3.00" width="170.00" height="149.00" rx="2.50" fill="none" stroke="#444" stroke-dasharray="1.5 1.5" stroke-width="0.2"/>
+  <rect x="16.30" y="22.00" width="73.40" height="49.00" rx="1.2" fill="#090b0f" stroke="#50fa7b" stroke-width="0.35"/>
+  <text x="53.00" y="46.50" fill="#888" font-family="monospace" font-size="3.2" text-anchor="middle">3.5" IPS (480x320 ILI9488)</text>
+  <circle cx="114.50" cy="36.00" r="7.50" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="114.50" cy="36.00" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="114.50" y="46.50" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P1</text>
+  <circle cx="135.50" cy="36.00" r="7.50" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="135.50" cy="36.00" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="135.50" y="46.50" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P2</text>
+  <circle cx="156.50" cy="36.00" r="7.50" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="156.50" cy="36.00" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="156.50" y="46.50" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P3</text>
+  <circle cx="114.50" cy="57.00" r="7.50" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="114.50" cy="57.00" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="114.50" y="67.50" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">P4</text>
+  <circle cx="135.50" cy="57.00" r="7.50" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="135.50" cy="57.00" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="135.50" y="67.50" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">CUT</text>
+  <circle cx="156.50" cy="57.00" r="7.50" fill="none" stroke="#666" stroke-dasharray="1 1" stroke-width="0.25"/>
+  <circle cx="156.50" cy="57.00" r="3.70" fill="#090b0f" stroke="#ff79c6" stroke-width="0.35"/>
+  <text x="156.50" y="67.50" fill="#eaeaea" font-family="monospace" font-size="2.4" text-anchor="middle">MIX</text>
+  <rect x="50.00" y="83.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="51.75" y="84.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="58.75" y="92.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">PLAY</text>
+  <rect x="69.50" y="83.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="71.25" y="84.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="78.25" y="92.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">REC</text>
+  <rect x="89.00" y="83.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="90.75" y="84.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="97.75" y="92.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">SHIFT</text>
+  <rect x="108.50" y="83.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="110.25" y="84.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#8be9fd" stroke-width="0.3"/>
+  <text x="117.25" y="92.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">WASM</text>
+  <rect x="14.50" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="16.25" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="23.25" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">01</text>
+  <rect x="33.00" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="34.75" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="41.75" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">02</text>
+  <rect x="51.50" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="53.25" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="60.25" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">03</text>
+  <rect x="70.00" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="71.75" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="78.75" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">04</text>
+  <rect x="88.50" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="90.25" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="97.25" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">05</text>
+  <rect x="107.00" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="108.75" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="115.75" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">06</text>
+  <rect x="125.50" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="127.25" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="134.25" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">07</text>
+  <rect x="144.00" y="109.00" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="145.75" y="110.25" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="152.75" y="118.25" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">08</text>
+  <rect x="14.50" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="16.25" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="23.25" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">09</text>
+  <rect x="33.00" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="34.75" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="41.75" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">10</text>
+  <rect x="51.50" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="53.25" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="60.25" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">11</text>
+  <rect x="70.00" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="71.75" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="78.75" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">12</text>
+  <rect x="88.50" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="90.25" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="97.25" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">13</text>
+  <rect x="107.00" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="108.75" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="115.75" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">14</text>
+  <rect x="125.50" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="127.25" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="134.25" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">15</text>
+  <rect x="144.00" y="126.50" width="17.50" height="16.50" rx="1.0" fill="none" stroke="#555" stroke-width="0.2"/>
+  <rect x="145.75" y="127.75" width="14.00" height="14.00" rx="0.4" fill="#090b0f" stroke="#f1fa8c" stroke-width="0.3"/>
+  <text x="152.75" y="135.75" fill="#eaeaea" font-family="monospace" font-size="2.3" text-anchor="middle">16</text>
+  <circle cx="7.50" cy="7.50" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="168.50" cy="7.50" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="7.50" cy="147.50" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="168.50" cy="147.50" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="88.00" cy="147.50" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <circle cx="88.00" cy="7.50" r="1.35" fill="#000" stroke="#ffb86c" stroke-width="0.3"/>
+  <text x="43.00" y="6.20" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">USB-C</text>
+  <text x="61.00" y="6.20" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">IN</text>
+  <text x="79.00" y="6.20" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">OUT</text>
+  <text x="97.00" y="6.20" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">HP</text>
+  <text x="115.00" y="6.20" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">M-IN</text>
+  <text x="133.00" y="6.20" fill="#ccc" font-family="monospace" font-size="2.3" text-anchor="middle">M-OUT</text>
+  <text x="6.00" y="152.50" fill="#999" font-family="monospace" font-size="2.5">AETHEL DESK 16 (DIY KIT SWEET SPOT) · 176.0x155.0x19.3mm · 1:1</text>
+  <line x1="121.00" y1="152.00" x2="171.00" y2="152.00" stroke="#fff" stroke-width="0.35"/>
+  <text x="146.00" y="151.00" fill="#aaa" font-family="monospace" font-size="2.1" text-anchor="middle">50.0 mm SCALE CHECK</text>
+</svg>

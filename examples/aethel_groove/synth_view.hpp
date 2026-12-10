@@ -141,10 +141,12 @@ inline void render_synth_editor_view(GrooveApp& app) {
     }
 
     // ========================================================================
-    // ENGINE SWITCHER: [ NATIVE MULTI-OSC ] | [ WASM3 SYNTH (.wasm) ] + PRESETS
+    // ENGINE SWITCHER: [ NATIVE MULTI-OSC ] | [ WASM3 SYNTH ] | [ SFZ ] + PRESETS
     // ========================================================================
     const bool is_wasm = (sy.engine_mode() == SynthEngineMode::WasmSynth);
-    if (!is_wasm) {
+    const bool is_sfz  = (sy.engine_mode() == SynthEngineMode::SfzInstrument);
+    const bool is_native = (!is_wasm && !is_sfz);
+    if (is_native) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.94f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
     }
@@ -153,7 +155,7 @@ inline void render_synth_editor_view(GrooveApp& app) {
             sy.set_engine_mode(SynthEngineMode::NativeMultiOsc);
         });
     }
-    if (!is_wasm) ImGui::PopStyleColor(2);
+    if (is_native) ImGui::PopStyleColor(2);
 
     ImGui::SameLine(0.0f, app.sc(4.0f));
     if (is_wasm) {
@@ -177,7 +179,28 @@ inline void render_synth_editor_view(GrooveApp& app) {
     }
     if (is_wasm) ImGui::PopStyleColor(2);
 
-    if (!is_wasm) {
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    if (is_sfz) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    char sbtn[52];
+    if (sy.has_sfz()) {
+        std::snprintf(sbtn, sizeof(sbtn), "SFZ: %.16s", sy.sfz_name().c_str());
+    } else {
+        std::snprintf(sbtn, sizeof(sbtn), "SFZ (.sfz)");
+    }
+    if (ImGui::Button(sbtn, ImVec2(0.0f, bh))) {
+        if (sy.has_sfz()) {
+            app.with_audio_paused([&]() { sy.set_engine_mode(SynthEngineMode::SfzInstrument); });
+        } else {
+            app.show_browser = true;
+            app.show_matrix = false;
+        }
+    }
+    if (is_sfz) ImGui::PopStyleColor(2);
+
+    if (is_native) {
         // Factory Preset Picker
         ImGui::SameLine(0.0f, app.sc(10.0f));
         ImGui::SetNextItemWidth(app.sc(168.0f));
@@ -213,6 +236,14 @@ inline void render_synth_editor_view(GrooveApp& app) {
         }
         ImGui::SameLine(0.0f, app.sc(10.0f));
         ImGui::TextDisabled("Voices: %d/8", sy.active_voices());
+    } else if (is_sfz) {
+        ImGui::SameLine(0.0f, app.sc(10.0f));
+        if (ImGui::Button("Edit SFZ Regions in SAMPLE ->", ImVec2(0.0f, bh))) {
+            app.view = Perspective::SampleEditor;
+            app.last_inst_view = Perspective::SampleEditor;
+        }
+        ImGui::SameLine(0.0f, app.sc(8.0f));
+        ImGui::TextDisabled("Voices: %d/32", sy.active_voices());
     } else {
         ImGui::SameLine(0.0f, app.sc(10.0f));
         if (ImGui::Button("Scan .wasm", ImVec2(0.0f, bh))) app.refresh_wasm_catalog();
@@ -300,7 +331,52 @@ inline void render_synth_editor_view(GrooveApp& app) {
     ImGui::BeginChild("##SynthColsScroll", ImVec2(0.0f, body_h), false, ImGuiWindowFlags_HorizontalScrollbar);
     const float inner_bh = std::max(app.sc(200.0f), ImGui::GetContentRegionAvail().y - 2.0f);
 
-    if (!is_wasm) {
+    if (is_sfz) {
+        auto inst = sy.sfz().instrument();
+        ImGui::BeginChild("##SfzSynthOverview", ImVec2(0.0f, inner_bh), true);
+        if (!inst) {
+            ImGui::Text("No .sfz instrument loaded on CH%d.", app.selected_ch + 1);
+            ImGui::TextDisabled("Open the Browser (or drop any .sfz file onto the window) to load Drum Kits or Chromatic Synths.");
+            if (ImGui::Button("Browse .SFZ Vault...", ImVec2(0.0f, bh))) {
+                app.show_browser = true;
+                app.show_matrix = false;
+            }
+        } else {
+            ImGui::TextColored(ImVec4(0.08f, 0.56f, 0.50f, 1.0f), "SFZ INSTRUMENT: %s  [%s | %zu regions | %zu audio files]",
+                               inst->name.c_str(), inst->is_drum_kit ? "GM DRUM KIT" : "CHROMATIC SYNTH",
+                               inst->regions.size(), inst->unique_samples_loaded);
+            ImGui::SameLine(0.0f, app.sc(12.0f));
+            if (ImGui::Button("Deep-Edit Regions & Waveforms (F2 SAMPLE) ->", ImVec2(0.0f, sh))) {
+                app.view = Perspective::SampleEditor;
+                app.last_inst_view = Perspective::SampleEditor;
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled("SFZ <control> Live CC Macros (First 4 also routed to Mod Matrix / Automation / BeatStep! Right-click resets):");
+            const float mw = std::max(app.sc(200.0f), (ImGui::GetContentRegionAvail().x - app.sc(12.0f)) * 0.5f);
+            for (size_t mi = 0; mi < inst->cc_macros.size(); ++mi) {
+                const auto& m = inst->cc_macros[mi];
+                if (mi % 2 == 1) ImGui::SameLine(0.0f, app.sc(12.0f));
+                ImGui::BeginGroup();
+                float v = sy.sfz_cc_base(m.cc_num) * 100.0f;
+                char clbl[96];
+                std::snprintf(clbl, sizeof(clbl), "CC%d %s: %%.0f%%%%", m.cc_num, m.label.c_str());
+                char cid[32];
+                std::snprintf(cid, sizeof(cid), "##sfzsycc%zu", mi);
+                ImGui::SetNextItemWidth(mw);
+                if (ImGui::SliderFloat(cid, &v, 0.0f, 100.0f, clbl)) {
+                    sy.set_sfz_cc_base(m.cc_num, v * 0.01f);
+                }
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    sy.set_sfz_cc_base(m.cc_num, m.default_val);
+                }
+                ImGui::EndGroup();
+            }
+            if (inst->cc_macros.empty()) {
+                ImGui::TextDisabled("This SFZ has no <control> CC macros. Use F2 SAMPLE for region loops, trims, pitch, pan & DSP!");
+            }
+        }
+        ImGui::EndChild();
+    } else if (is_native) {
         const float col_w = std::max(app.sc(245.0f), (ImGui::GetContentRegionAvail().x - app.sc(12.0f)) / 3.0f);
 
         // --- COLUMN 1: OSC 1, SUB & NOISE ---
@@ -668,12 +744,14 @@ inline void render_synth_editor_view(GrooveApp& app) {
 
         if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hover_midi >= 0) {
             s_mouse_midi = hover_midi;
+            app.set_brush_midi(s_mouse_midi);
             app.audition_channel(app.selected_ch, s_mouse_midi, 0.90f, true);
         }
         if (s_mouse_midi >= 0) {
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 if (hover_midi >= 0 && hover_midi != s_mouse_midi) {
                     s_mouse_midi = hover_midi;
+                    app.set_brush_midi(s_mouse_midi);
                     app.audition_channel(app.selected_ch, s_mouse_midi, 0.88f, true);
                 }
             } else {

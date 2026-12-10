@@ -20,6 +20,541 @@ inline ImU32 transient_band_color(uint8_t band) noexcept {
     }
 }
 
+// ============================================================================
+// SFZ MULTISAMPLE REGION & WAVEFORM WORKBENCH (Inside F2 SAMPLE!)
+// Lets the user inspect, audition, loop-edit, tune, pan, level, DSP-process
+// (copy-on-write), extract to standalone track, or export an edited .sfz
+// directly on any loaded SFZ Drum Kit or Chromatic Hardware Synth!
+// ============================================================================
+inline void render_sfz_sample_workbench(GrooveApp& app) {
+    auto& ch = app.channels[app.selected_ch];
+    auto& sy = *ch.synth;
+    auto& sfz_player = sy.sfz();
+    auto inst = sfz_player.instrument();
+    const float sh = app.sm_btn_h();
+    const float bh = app.btn_h();
+
+    if (!inst || inst->regions.empty()) {
+        ImGui::TextDisabled("SFZ has no playable regions.");
+        return;
+    }
+
+    const int num_reg = static_cast<int>(inst->regions.size());
+
+    // Live Auto-Follow: automatically jumps to whichever region/vel-layer/RR was just triggered!
+    if (app.sfz_auto_follow) {
+        const int live_r = sfz_player.last_region_idx();
+        if (live_r >= 0 && live_r < num_reg && live_r != app.sfz_last_followed_region) {
+            app.sfz_sel_region = live_r;
+            app.sfz_last_followed_region = live_r;
+        }
+    }
+    app.sfz_sel_region = std::clamp(app.sfz_sel_region, 0, num_reg - 1);
+    sfz_player.set_inspected_region(app.sfz_sel_region);
+
+    auto& reg = inst->regions[static_cast<size_t>(app.sfz_sel_region)];
+    auto clip = reg.clip;
+
+    // Keyboard shortcuts: Enter = Audition exact region, Left/Right = Step Region
+    {
+        const ImGuiIO& kio = ImGui::GetIO();
+        if (!kio.WantTextInput && !kio.KeyCtrl && !kio.KeyAlt) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+                sfz_player.request_audition_region(app.sfz_sel_region, 0.92f);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+                app.sfz_auto_follow = false;
+                app.sfz_sel_region = (app.sfz_sel_region - 1 + num_reg) % num_reg;
+                sfz_player.request_audition_region(app.sfz_sel_region, 0.90f);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+                app.sfz_auto_follow = false;
+                app.sfz_sel_region = (app.sfz_sel_region + 1) % num_reg;
+                sfz_player.request_audition_region(app.sfz_sel_region, 0.90f);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // ROW 1: SFZ REGION SELECTOR + AUTO-FOLLOW + PLAY + EXTRACT + SAVE .SFZ
+    // ------------------------------------------------------------------------
+    if (app.sfz_auto_follow) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    if (ImGui::Button(app.sfz_auto_follow ? "Auto-Follow: ON" : "Auto-Follow: OFF", ImVec2(0.0f, sh))) {
+        app.sfz_auto_follow = !app.sfz_auto_follow;
+    }
+    if (app.sfz_auto_follow) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatically jumps waveform to whichever SFZ region/velocity/RR you play live!");
+
+    ImGui::SameLine(0.0f, app.sc(5.0f));
+    if (ImGui::Button("<##sfz_prev", ImVec2(app.sc(26.0f), sh))) {
+        app.sfz_auto_follow = false;
+        app.sfz_sel_region = (app.sfz_sel_region - 1 + num_reg) % num_reg;
+        app.sample_zoom = 1.0f; app.sample_scroll = 0.0f;
+        sfz_player.request_audition_region(app.sfz_sel_region, 0.90f);
+    }
+    ImGui::SameLine(0.0f, app.sc(3.0f));
+    char reg_preview[128];
+    std::snprintf(reg_preview, sizeof(reg_preview), "[%d/%d] %s",
+                  app.sfz_sel_region + 1, num_reg, reg.label.c_str());
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x * 0.34f, app.sc(190.0f), app.sc(360.0f)));
+    if (ImGui::BeginCombo("##SfzRegionCombo", reg_preview)) {
+        for (int i = 0; i < num_reg; ++i) {
+            char it_lbl[128];
+            std::snprintf(it_lbl, sizeof(it_lbl), "[%d] %s##sfzr%d",
+                          i + 1, inst->regions[static_cast<size_t>(i)].label.c_str(), i);
+            const bool is_cur = (i == app.sfz_sel_region);
+            if (ImGui::Selectable(it_lbl, is_cur)) {
+                app.sfz_auto_follow = false;
+                app.sfz_sel_region = i;
+                app.sample_zoom = 1.0f; app.sample_scroll = 0.0f;
+                sfz_player.request_audition_region(i, 0.90f);
+            }
+            if (is_cur) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine(0.0f, app.sc(3.0f));
+    if (ImGui::Button(">##sfz_next", ImVec2(app.sc(26.0f), sh))) {
+        app.sfz_auto_follow = false;
+        app.sfz_sel_region = (app.sfz_sel_region + 1) % num_reg;
+        app.sample_zoom = 1.0f; app.sample_scroll = 0.0f;
+        sfz_player.request_audition_region(app.sfz_sel_region, 0.90f);
+    }
+
+    ImGui::SameLine(0.0f, app.sc(6.0f));
+    if (ImGui::Button("Play Region [Enter]", ImVec2(0.0f, sh))) {
+        sfz_player.request_audition_region(app.sfz_sel_region, 0.92f);
+    }
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    if (ImGui::Button("Extract -> Track", ImVec2(0.0f, sh))) {
+        app.sfz_extract_region_to_new_track(app.selected_ch, app.sfz_sel_region);
+        return;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Copies this exact SFZ region [Start..End] into a brand-new standalone Sample Track for slicing/beat-sync!");
+    }
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    if (ImGui::Button("Save Edited .sfz", ImVec2(0.0f, sh))) {
+        app.sfz_save_edited(app.selected_ch);
+    }
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Saves all loop/trim/gain/pan/tune/CC edits to ~/.config/aethel_groove/edited_sfz/ (never modifies originals!)");
+    }
+
+    // ------------------------------------------------------------------------
+    // ROW 2: LIVE SFZ <control> CC MACRO STRIP (Filter Open / Warmth / Res / Atk / Rel / Vib)
+    // ------------------------------------------------------------------------
+    if (!inst->cc_macros.empty()) {
+        const int nm = static_cast<int>(std::min<size_t>(inst->cc_macros.size(), 6));
+        const float sw = std::max(app.sc(92.0f), (ImGui::GetContentRegionAvail().x - app.sc(4.0f) * static_cast<float>(nm - 1)) / static_cast<float>(nm));
+        for (int mi = 0; mi < nm; ++mi) {
+            if (mi > 0) ImGui::SameLine(0.0f, app.sc(4.0f));
+            const auto& m = inst->cc_macros[static_cast<size_t>(mi)];
+            float pct = sy.sfz_cc_base(m.cc_num) * 100.0f;
+            char fmt[64];
+            std::snprintf(fmt, sizeof(fmt), "%s %%.0f%%%%", m.label.substr(0, 14).c_str());
+            char cid[24];
+            std::snprintf(cid, sizeof(cid), "##sfzcc%d", m.cc_num);
+            ImGui::SetNextItemWidth(sw);
+            if (ImGui::SliderFloat(cid, &pct, 0.0f, 100.0f, fmt)) {
+                sy.set_sfz_cc_base(m.cc_num, pct * 0.01f);
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                sy.set_sfz_cc_base(m.cc_num, m.default_val);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("SFZ CC%d: %s (Right-click resets to default %.0f%%)", m.cc_num, m.label.c_str(), m.default_val * 100.0f);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // ROW 3: INTERACTIVE CAD WAVEFORM CANVAS FOR SELECTED SFZ REGION
+    // ------------------------------------------------------------------------
+    if (!clip || clip->num_frames() == 0) {
+        ImGui::TextColored(ImVec4(0.84f, 0.24f, 0.16f, 1.0f), "Missing audio file: %s", reg.sample_rel_path.c_str());
+        return;
+    }
+
+    const uint32_t total_frames = clip->num_frames();
+    const uint32_t sr = std::max(1u, clip->sample_rate());
+    uint32_t r_start = std::min(reg.offset, total_frames > 64u ? total_frames - 64u : 0u);
+    uint32_t r_end   = (reg.end > r_start + 32u && reg.end <= total_frames) ? reg.end : total_frames;
+    const bool loop_active = (reg.loop_mode == audio_core::sampling::SfzLoopMode::LoopContinuous ||
+                              reg.loop_mode == audio_core::sampling::SfzLoopMode::LoopSustain);
+    uint32_t lp_start = std::clamp(reg.loop_start, r_start, r_end > 32u ? r_end - 32u : r_start);
+    uint32_t lp_end   = (reg.loop_end > lp_start + 32u && reg.loop_end <= r_end) ? reg.loop_end : r_end;
+
+    const float avail_h = ImGui::GetContentRegionAvail().y;
+    const float wave_h = std::clamp(avail_h * 0.42f, 160.0f, 290.0f);
+    const float w = std::max(320.0f, ImGui::GetContentRegionAvail().x);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 p1(p0.x + w, p0.y + wave_h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    ImGui::InvisibleButton("##CadSfzWaveCanvas", ImVec2(w, wave_h));
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 mp = ImGui::GetMousePos();
+    const ImGuiIO& io = ImGui::GetIO();
+
+    app.sample_zoom = std::clamp(app.sample_zoom, 1.0f, 64.0f);
+    const float vis_frac = 1.0f / app.sample_zoom;
+    const float max_scroll = std::max(0.0f, 1.0f - vis_frac);
+    app.sample_scroll = std::clamp(app.sample_scroll, 0.0f, max_scroll);
+
+    const float pad_x = 10.0f, pad_top = 24.0f, pad_bot = 18.0f;
+    const float iw = std::max(100.0f, w - pad_x * 2.0f);
+    const float ih = std::max(60.0f, wave_h - pad_top - pad_bot);
+    const float y_mid = p0.y + pad_top + ih * 0.5f;
+
+    if (hovered && std::abs(io.MouseWheel) > 0.01f) {
+        if (io.KeyShift) {
+            app.sample_scroll = std::clamp(app.sample_scroll - io.MouseWheel * vis_frac * 0.15f, 0.0f, max_scroll);
+        } else {
+            const float cu = std::clamp((mp.x - (p0.x + pad_x)) / iw, 0.0f, 1.0f);
+            const float cnorm = app.sample_scroll + cu * vis_frac;
+            const float fac = (io.MouseWheel > 0.0f) ? 1.32f : (1.0f / 1.32f);
+            app.sample_zoom = std::clamp(app.sample_zoom * fac, 1.0f, 64.0f);
+            const float nv = 1.0f / app.sample_zoom;
+            app.sample_scroll = std::clamp(cnorm - cu * nv, 0.0f, std::max(0.0f, 1.0f - nv));
+        }
+    }
+    if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+        const float dxn = -io.MouseDelta.x / iw * (1.0f / app.sample_zoom);
+        app.sample_scroll = std::clamp(app.sample_scroll + dxn, 0.0f, std::max(0.0f, 1.0f - 1.0f / app.sample_zoom));
+    }
+
+    const double v_start_f = static_cast<double>(app.sample_scroll) * static_cast<double>(total_frames);
+    const double v_end_f   = static_cast<double>(std::min(1.0f, app.sample_scroll + 1.0f / app.sample_zoom)) * static_cast<double>(total_frames);
+    const double v_span_f  = std::max(1.0, v_end_f - v_start_f);
+
+    auto f2x = [&](double fr) -> float {
+        return p0.x + pad_x + static_cast<float>((fr - v_start_f) / v_span_f) * iw;
+    };
+    auto x2f = [&](float x) -> uint32_t {
+        const double u = std::clamp(static_cast<double>(x - (p0.x + pad_x)) / static_cast<double>(iw), 0.0, 1.0);
+        return static_cast<uint32_t>(std::clamp(std::llround(v_start_f + u * v_span_f), 0LL, static_cast<long long>(total_frames)));
+    };
+
+    dl->AddRectFilled(p0, p1, cad_col::kPaperBg, 2.0f);
+    dl->AddRect(p0, p1, cad_col::kPaperBorder, 2.0f);
+    dl->AddLine(ImVec2(p0.x + pad_x, y_mid), ImVec2(p0.x + pad_x + iw, y_mid), cad_col::kGridMajor, 1.0f);
+
+    // Hit-test & drag S (offset), E (end), LS (loop_start), LE (loop_end) with Zero-Crossing Snap!
+    const float xs = f2x(static_cast<double>(r_start));
+    const float xe = f2x(static_cast<double>(r_end));
+    const float xls = f2x(static_cast<double>(lp_start));
+    const float xle = f2x(static_cast<double>(lp_end));
+
+    int hover_h = 0;
+    if (hovered) {
+        const bool top_b = (mp.y <= p0.y + pad_top + 12.0f);
+        const bool bot_b = (mp.y >= p1.y - pad_bot - 14.0f);
+        if (std::abs(mp.x - xs) < (top_b ? 14.0f : 7.0f)) hover_h = 1;
+        else if (std::abs(mp.x - xe) < (top_b ? 14.0f : 7.0f)) hover_h = 2;
+        else if (loop_active && std::abs(mp.x - xls) < (bot_b ? 14.0f : 7.0f)) hover_h = 3;
+        else if (loop_active && std::abs(mp.x - xle) < (bot_b ? 14.0f : 7.0f)) hover_h = 4;
+    }
+    if (hover_h != 0 || app.sfz_drag_handle != 0) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (hover_h != 0) {
+            app.sfz_drag_handle = hover_h;
+        } else {
+            // Single click waveform = audition exact region!
+            sfz_player.request_audition_region(app.sfz_sel_region, 0.92f);
+        }
+    }
+    if (app.sfz_drag_handle != 0) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            uint32_t target = x2f(mp.x);
+            auto snap_zc = [&](uint32_t fr, uint32_t lo, uint32_t hi) -> uint32_t {
+                if (io.KeyShift) return std::clamp(fr, lo, hi);
+                uint32_t z = audio_core::analysis::TransientDetector::find_nearest_zero_crossing(
+                    clip->channel(0), fr, 48, total_frames);
+                return std::clamp(z, lo, hi);
+            };
+            if (app.sfz_drag_handle == 1) {
+                r_start = snap_zc(target, 0u, r_end > 64u ? r_end - 64u : 0u);
+                reg.offset = r_start;
+                if (reg.loop_start < r_start) reg.loop_start = r_start;
+            } else if (app.sfz_drag_handle == 2) {
+                r_end = snap_zc(target, std::min(total_frames, r_start + 64u), total_frames);
+                reg.end = r_end;
+                if (reg.loop_end > r_end) reg.loop_end = r_end;
+            } else if (app.sfz_drag_handle == 3) {
+                lp_start = snap_zc(target, r_start, lp_end > r_start + 64u ? lp_end - 64u : r_start);
+                reg.loop_start = lp_start;
+            } else if (app.sfz_drag_handle == 4) {
+                lp_end = snap_zc(target, std::min(r_end, lp_start + 64u), r_end);
+                reg.loop_end = lp_end;
+            }
+        } else {
+            app.sfz_drag_handle = 0;
+        }
+    }
+
+    // Shade trimmed-out regions + active sustain loop + loop crossfade zone!
+    const float wx0 = p0.x + pad_x, wx1 = p0.x + pad_x + iw;
+    const float wy0 = p0.y + pad_top, wy1 = p1.y - pad_bot;
+    if (xs > wx0) dl->AddRectFilled(ImVec2(wx0, wy0), ImVec2(std::min(xs, wx1), wy1), IM_COL32(30, 38, 52, 34));
+    if (xe < wx1) dl->AddRectFilled(ImVec2(std::max(xe, wx0), wy0), ImVec2(wx1, wy1), IM_COL32(30, 38, 52, 34));
+    if (loop_active) {
+        const float lx0 = std::clamp(xls, wx0, wx1);
+        const float lx1 = std::clamp(xle, wx0, wx1);
+        if (lx1 > lx0) {
+            dl->AddRectFilled(ImVec2(lx0, wy0), ImVec2(lx1, wy1), IM_COL32(18, 138, 126, 28));
+            // Visualize exact loop_crossfade band right before loop_end!
+            if (reg.loop_crossfade_sec > 0.0002f) {
+                const double xf_f = std::min(static_cast<double>(reg.loop_crossfade_sec) * static_cast<double>(sr),
+                                             static_cast<double>(lp_end - lp_start) * 0.48);
+                const float xxf = std::clamp(f2x(static_cast<double>(lp_end) - xf_f), lx0, lx1);
+                if (lx1 > xxf) {
+                    dl->AddRectFilled(ImVec2(xxf, wy0), ImVec2(lx1, wy1), IM_COL32(217, 92, 23, 52));
+                }
+            }
+        }
+    }
+
+    // Draw real-time peak waveform directly from AudioClip buffer (works instantaneously even for lazy-loaded SFZ clips!)
+    const float* ch0 = clip->channel(0);
+    const float* ch1 = (clip->num_channels() > 1) ? clip->channel(1) : ch0;
+    const int px_cols = std::max(1, static_cast<int>(iw));
+    const float half_h = ih * 0.46f;
+    for (int px = 0; px < px_cols; ++px) {
+        const double f0 = v_start_f + (static_cast<double>(px) / static_cast<double>(px_cols)) * v_span_f;
+        const double f1 = v_start_f + (static_cast<double>(px + 1) / static_cast<double>(px_cols)) * v_span_f;
+        const uint32_t i0 = static_cast<uint32_t>(std::clamp<int64_t>(static_cast<int64_t>(f0), 0, static_cast<int64_t>(total_frames - 1)));
+        const uint32_t i1 = static_cast<uint32_t>(std::clamp<int64_t>(static_cast<int64_t>(std::ceil(f1)), static_cast<int64_t>(i0 + 1), static_cast<int64_t>(total_frames)));
+        const uint32_t stride = std::max<uint32_t>(1u, (i1 - i0) / 32u);
+        float mn = 0.0f, mx = 0.0f;
+        for (uint32_t k = i0; k < i1; k += stride) {
+            const float s = 0.5f * (ch0[k] + ch1[k]);
+            if (s < mn) mn = s;
+            if (s > mx) mx = s;
+        }
+        const float x = wx0 + static_cast<float>(px);
+        const float y_hi = y_mid - std::clamp(mx, -1.0f, 1.0f) * half_h;
+        const float y_lo = y_mid - std::clamp(mn, -1.0f, 1.0f) * half_h;
+        const bool in_active = (i0 >= r_start && i0 <= r_end);
+        const ImU32 col = in_active
+            ? (reg.reverse ? IM_COL32(180, 74, 34, 215) : IM_COL32(18, 128, 118, 220))
+            : IM_COL32(130, 140, 155, 110);
+        dl->AddLine(ImVec2(x, y_hi), ImVec2(x, std::max(y_lo, y_hi + 1.0f)), col, 1.0f);
+    }
+
+    // Draw Start [S] / End [E] / Loop [LS..LE] handles
+    auto draw_flag = [&](float fx, bool is_top, ImU32 col, const char* tag) {
+        if (fx < wx0 - 2.0f || fx > wx1 + 2.0f) return;
+        dl->AddLine(ImVec2(fx, wy0), ImVec2(fx, wy1), col, 2.0f);
+        const float fy = is_top ? (p0.y + 4.0f) : (p1.y - 16.0f);
+        dl->AddRectFilled(ImVec2(fx - 10.0f, fy), ImVec2(fx + 10.0f, fy + 14.0f), col, 2.0f);
+        dl->AddText(ImVec2(fx - 7.0f, fy + 1.0f), IM_COL32(255, 255, 255, 255), tag);
+    };
+    draw_flag(xs, true, IM_COL32(31, 97, 217, 240), "S");
+    draw_flag(xe, true, IM_COL32(204, 62, 46, 240), "E");
+    if (loop_active) {
+        draw_flag(xls, false, IM_COL32(18, 138, 126, 240), "LS");
+        draw_flag(xle, false, IM_COL32(217, 110, 23, 240), "LE");
+    }
+
+    // Live SFZ Playhead Line!
+    const float sfz_ph = sfz_player.last_playhead_norm();
+    if (sfz_ph >= 0.0f && sfz_ph <= 1.0f) {
+        const float px_ph = f2x(static_cast<double>(sfz_ph) * static_cast<double>(total_frames));
+        if (px_ph >= wx0 && px_ph <= wx1) {
+            dl->AddLine(ImVec2(px_ph, wy0), ImVec2(px_ph, wy1), IM_COL32(235, 84, 24, 245), 2.0f);
+        }
+    }
+
+    // Top-right filename & zoom readout
+    {
+        char info[140];
+        const float dur_ms = 1000.0f * static_cast<float>(r_end - r_start) / static_cast<float>(sr);
+        std::snprintf(info, sizeof(info), "%s | %uHz %.0fms | Zoom %.1fx (Shift=NoSnap)",
+                      std::filesystem::path(reg.sample_rel_path).filename().string().c_str(),
+                      sr, dur_ms, app.sample_zoom);
+        const ImVec2 tsz = ImGui::CalcTextSize(info);
+        dl->AddText(ImVec2(p1.x - tsz.x - 10.0f, p0.y + 4.0f), IM_COL32(92, 102, 118, 225), info);
+    }
+
+    // ------------------------------------------------------------------------
+    // ROW 4: 3-COLUMN DEEP SFZ REGION EDITOR (Loop/Mapping | Level/Pitch/Filter | Region DSP)
+    // ------------------------------------------------------------------------
+    const float bottom_h = app.sc(52.0f);
+    const float cols_h = std::max(app.sc(155.0f), ImGui::GetContentRegionAvail().y - bottom_h - app.sc(6.0f));
+    ImGui::BeginChild("##SfzColsScroll", ImVec2(0.0f, cols_h), false, ImGuiWindowFlags_HorizontalScrollbar);
+    const float col_w = std::max(app.sc(230.0f), (ImGui::GetContentRegionAvail().x - app.sc(12.0f)) / 3.0f);
+    const float inner_h = std::max(app.sc(148.0f), ImGui::GetContentRegionAvail().y - 2.0f);
+
+    // COL 1: MAPPING, LOOP MODE & CROSSFADE
+    ImGui::BeginChild("##SfzCol1", ImVec2(col_w, inner_h), true);
+    ImGui::TextDisabled("01 // REGION MAPPING & LOOP");
+    ImGui::Separator();
+    ImGui::Text("Key: %d..%d (Root %d) | Vel: %d..%d",
+                reg.lokey, reg.hikey, reg.pitch_keycenter, reg.lovel, reg.hivel);
+    ImGui::TextDisabled("RR: %d/%d | Group: %d | OffBy: %d | Poly: %d",
+                        reg.seq_position, reg.seq_length, reg.group, reg.off_by, reg.note_polyphony);
+
+    int lm = static_cast<int>(reg.loop_mode);
+    const char* lm_names[4] = {"No Loop", "One-Shot", "Loop Cont", "Loop Sust"};
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::Combo("##sfz_lm", &lm, lm_names, 4)) {
+        reg.loop_mode = static_cast<audio_core::sampling::SfzLoopMode>(std::clamp(lm, 0, 3));
+        if ((reg.loop_mode == audio_core::sampling::SfzLoopMode::LoopContinuous ||
+             reg.loop_mode == audio_core::sampling::SfzLoopMode::LoopSustain) &&
+            reg.loop_end <= reg.loop_start + 32u) {
+            reg.loop_start = r_start + (r_end - r_start) / 4u;
+            reg.loop_end = r_end;
+        }
+    }
+
+    float xf_ms = reg.loop_crossfade_sec * 1000.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##sfz_xf", &xf_ms, 0.0f, 100.0f, "Loop XFade: %.1f ms")) {
+        reg.loop_crossfade_sec = xf_ms * 0.001f;
+    }
+
+    const float hw1 = (ImGui::GetContentRegionAvail().x - 4.0f) * 0.5f;
+    if (ImGui::Button("Reset S/E", ImVec2(hw1, sh))) {
+        reg.offset = 0;
+        reg.end = total_frames;
+        app.sample_zoom = 1.0f;
+        app.sample_scroll = 0.0f;
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ImGui::Button("XFade -> All", ImVec2(hw1, sh))) {
+        for (auto& rr : inst->regions) {
+            if (rr.loop_mode == audio_core::sampling::SfzLoopMode::LoopContinuous ||
+                rr.loop_mode == audio_core::sampling::SfzLoopMode::LoopSustain) {
+                rr.loop_crossfade_sec = reg.loop_crossfade_sec;
+            }
+        }
+        app.status_banner = "Applied Loop Crossfade to all looped SFZ regions!";
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Applies this Loop XFade duration to every looped region in this SFZ");
+    ImGui::EndChild();
+
+    ImGui::SameLine(0.0f, app.sc(6.0f));
+
+    // COL 2: LEVEL, PAN, PITCH & FILTER (PER-REGION!)
+    ImGui::BeginChild("##SfzCol2", ImVec2(col_w, inner_h), true);
+    ImGui::TextDisabled("02 // LEVEL, PAN & PITCH (REGION)");
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SliderFloat("##sfz_vol", &reg.volume_db, -24.0f, 12.0f, "Volume: %+.1f dB");
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) reg.volume_db = 0.0f;
+
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SliderFloat("##sfz_pan", &reg.pan, -100.0f, 100.0f, "Pan: %+.0f%%");
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) reg.pan = 0.0f;
+
+    const float hw2 = (ImGui::GetContentRegionAvail().x - 4.0f) * 0.5f;
+    ImGui::SetNextItemWidth(hw2);
+    ImGui::SliderInt("##sfz_tr", &reg.transpose, -24, 24, "Semi: %+d");
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) reg.transpose = 0;
+    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::SetNextItemWidth(hw2);
+    ImGui::SliderFloat("##sfz_ct", &reg.tune_cents, -100.0f, 100.0f, "Fine: %+.0fct");
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) reg.tune_cents = 0.0f;
+
+    ImGui::SetNextItemWidth(hw2);
+    ImGui::SliderFloat("##sfz_cut", &reg.cutoff_hz, 80.0f, 20000.0f, "Cut: %.0fHz", ImGuiSliderFlags_Logarithmic);
+    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::Checkbox("Reverse", &reg.reverse);
+    ImGui::EndChild();
+
+    ImGui::SameLine(0.0f, app.sc(6.0f));
+
+    // COL 3: DIRECT SAMPLE DSP ON THIS SFZ REGION (COPY-ON-WRITE!)
+    ImGui::BeginChild("##SfzCol3", ImVec2(col_w, inner_h), true);
+    ImGui::TextDisabled("03 // REGION SAMPLE DSP (SAFE COPY)");
+    ImGui::Separator();
+    const float bw3 = (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f;
+    if (ImGui::Button("Normalize", ImVec2(bw3, bh))) app.sfz_process_region_clip(app.selected_ch, app.sfz_sel_region, 0);
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ImGui::Button("Fade In", ImVec2(bw3, bh)))   app.sfz_process_region_clip(app.selected_ch, app.sfz_sel_region, 2);
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ImGui::Button("Fade Out", ImVec2(bw3, bh)))  app.sfz_process_region_clip(app.selected_ch, app.sfz_sel_region, 3);
+
+    if (ImGui::Button("Crop [S..E]", ImVec2(bw3, bh))) app.sfz_process_region_clip(app.selected_ch, app.sfz_sel_region, 5);
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ImGui::Button("DC Remove", ImVec2(bw3, bh)))   app.sfz_process_region_clip(app.selected_ch, app.sfz_sel_region, 1);
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ImGui::Button("De-Click", ImVec2(bw3, bh)))    app.sfz_process_region_clip(app.selected_ch, app.sfz_sel_region, 4);
+
+    if (ImGui::Button("Extract Region -> New Choppable Track", ImVec2(-1.0f, bh))) {
+        app.sfz_extract_region_to_new_track(app.selected_ch, app.sfz_sel_region);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Spawns a clean standalone Sample Track from this SFZ region so you can transient-slice, beat-sync & mangle it!");
+    }
+    ImGui::EndChild();
+    ImGui::EndChild(); // ##SfzColsScroll
+
+    // ------------------------------------------------------------------------
+    // ROW 5: BOTTOM QUICK-PLAY STRIP (GM DRUM PADS OR VELOCITY-TEST CHROMATIC KEYS)
+    // ------------------------------------------------------------------------
+    ImGui::BeginChild("##SfzQuickStrip", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
+    if (inst->is_drum_kit && !inst->drum_keys.empty()) {
+        ImGui::TextDisabled("GM KIT (BeatStep RED / Z..U):");
+        for (size_t di = 0; di < inst->drum_keys.size(); ++di) {
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            const int dk = inst->drum_keys[di];
+            const bool is_cur_k = (dk >= reg.lokey && dk <= reg.hikey);
+            if (is_cur_k) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            char dlbl[48];
+            const std::string& dn = (di < inst->drum_key_names.size()) ? inst->drum_key_names[di] : midi_to_note_name(dk);
+            std::snprintf(dlbl, sizeof(dlbl), "%d %s##sfzdk%zu", dk, dn.substr(0, 10).c_str(), di);
+            if (ImGui::Button(dlbl, ImVec2(0.0f, app.sc(30.0f)))) {
+                app.audition_channel(app.selected_ch, dk, 0.92f, false);
+            }
+            if (is_cur_k) ImGui::PopStyleColor(2);
+        }
+    } else {
+        static float s_test_vel = 0.85f;
+        ImGui::TextDisabled("AUDITION VEL:");
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        const float vels[3] = {0.28f, 0.62f, 0.96f};
+        const char* vlbls[3] = {"Soft", "Mid", "Hard"};
+        for (int vi = 0; vi < 3; ++vi) {
+            if (vi > 0) ImGui::SameLine(0.0f, app.sc(2.0f));
+            const bool sel_v = (std::abs(s_test_vel - vels[vi]) < 0.1f);
+            if (sel_v) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button(vlbls[vi], ImVec2(0.0f, app.sc(30.0f)))) s_test_vel = vels[vi];
+            if (sel_v) ImGui::PopStyleColor(2);
+        }
+        const int base_oct = std::clamp(reg.pitch_keycenter / 12, 2, 5) * 12;
+        for (int s = 0; s <= 12; ++s) {
+            ImGui::SameLine(0.0f, app.sc(3.0f));
+            const int m = std::clamp(base_oct + s, 12, 96);
+            const bool is_cur = (m >= reg.lokey && m <= reg.hikey);
+            if (is_cur) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            char klbl[24];
+            std::snprintf(klbl, sizeof(klbl), "%s##sfzk%d", midi_to_note_name(m).c_str(), m);
+            if (ImGui::Button(klbl, ImVec2(app.sc(42.0f), app.sc(30.0f)))) {
+                app.audition_channel(app.selected_ch, m, s_test_vel, false);
+            }
+            if (is_cur) ImGui::PopStyleColor(2);
+        }
+    }
+    ImGui::EndChild();
+}
+
 inline void render_sample_editor_view(GrooveApp& app) {
     ImGui::BeginChild("##CadSampleEditorRoot", ImVec2(0, 0), true);
 
@@ -47,6 +582,7 @@ inline void render_sample_editor_view(GrooveApp& app) {
         ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool sel = (app.selected_ch == c);
         const bool has_wav = (app.channels[c].kind == ChannelKind::SampleSlot && app.channels[c].seq->clip() != nullptr);
+        const bool has_sfz = app.is_sfz_channel(c);
         const auto& pch = app.channels[c];
         const ImVec2 bp0 = ImGui::GetCursorScreenPos();
         if (sel) {
@@ -73,17 +609,31 @@ inline void render_sample_editor_view(GrooveApp& app) {
                 ImGui::ColorConvertFloat4ToU32(ImVec4(pch.accent_rgb[0], pch.accent_rgb[1], pch.accent_rgb[2], 0.85f)), 1.0f);
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", app.channel_display_name(c, true, true).c_str());
-        if (has_wav) {
+        if (has_wav || has_sfz) {
             ImGui::GetWindowDrawList()->AddCircleFilled(
                 ImVec2(bp0.x + bsz.x - 3.5f, bp0.y + 3.5f), 2.5f,
-                sel ? IM_COL32(255, 255, 255, 235) : cad_col::kSignal);
+                sel ? IM_COL32(255, 255, 255, 235) : (has_sfz ? IM_COL32(18, 150, 136, 240) : cad_col::kSignal));
         }
     }
 
     ImGui::SameLine(0.0f, app.sc(10.0f));
-    if (ImGui::Button("Browse .WAV...", ImVec2(0.0f, sh))) {
+    if (ImGui::Button("Browse Audio/SFZ...", ImVec2(0.0f, sh))) {
         app.show_browser = true;
         app.show_matrix = false;
+    }
+
+    if (app.is_sfz_channel(app.selected_ch)) {
+        auto inst = ch.synth->sfz().instrument();
+        if (inst) {
+            ImGui::SameLine(0.0f, app.sc(10.0f));
+            ImGui::TextColored(ImVec4(0.08f, 0.56f, 0.50f, 1.0f), "SFZ: %s  [%s | %zu reg | %zu files]",
+                               inst->name.c_str(), inst->is_drum_kit ? "DRUM KIT" : "SYNTH",
+                               inst->regions.size(), inst->unique_samples_loaded);
+        }
+        ImGui::Separator();
+        render_sfz_sample_workbench(app);
+        ImGui::EndChild();
+        return;
     }
 
     auto clip = (ch.kind == ChannelKind::SampleSlot) ? ch.seq->clip() : nullptr;
@@ -757,6 +1307,38 @@ inline void render_sample_editor_view(GrooveApp& app) {
         ImGui::SetTooltip("Locks sample playback speed to Song BPM / Base BPM (works on ANY sample length without bar-trimming!)");
     }
 
+    // --- WARP ENGINE MODE: REPITCH (TAPE) vs WSOLA TIME-STRETCH (PITCH-PRESERVING!) ---
+    {
+        const bool is_wsola = (ch.seq->warp_mode() == audio_core::sequencer::WarpMode::WsolaStretch);
+        const float wbw3 = (ImGui::GetContentRegionAvail().x - 8.0f) / 3.0f;
+        if (!is_wsola) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button("Repitch", ImVec2(wbw3, sh))) {
+            ch.seq->set_warp_mode(audio_core::sequencer::WarpMode::Repitch);
+        }
+        if (!is_wsola) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Classic tape/vinyl vari-speed: tempo changes shift pitch");
+
+        ImGui::SameLine(0.0f, 4.0f);
+        if (is_wsola) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button("WSOLA Warp", ImVec2(wbw3, sh))) {
+            ch.seq->set_warp_mode(audio_core::sequencer::WarpMode::WsolaStretch);
+        }
+        if (is_wsola) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Real-time WSOLA Time-Stretch: beatmatches to Song BPM while keeping original pitch (Tune works independently!)");
+
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::Button("Auto-Snap", ImVec2(wbw3, sh))) {
+            app.sample_snap_loop_auto(app.selected_ch);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto-detect BPM (ACID/Filename/Bars), snap to exact Bar count, enable WSOLA Warp & seamless loop!");
+    }
+
     ImGui::Spacing();
     ImGui::TextDisabled("Loop Mode:");
     const char* lm_lbls[3] = {"Off", "Forward", "Ping-Pong"};
@@ -773,6 +1355,14 @@ inline void render_sample_editor_view(GrooveApp& app) {
             ch.seq->set_loop_mode(static_cast<audio_core::sequencer::LoopMode>(m));
         }
         if (act_m) ImGui::PopStyleColor(2);
+    }
+    if (loop_mode == audio_core::sequencer::LoopMode::Forward) {
+        float lxf = ch.seq->loop_crossfade_ms();
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderFloat("##lxf", &lxf, 0.0f, 50.0f, "Loop Seam XFade: %.1f ms")) {
+            ch.seq->set_loop_crossfade_ms(lxf);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Equal-power crossfade at Forward loop wrap boundary (0ms = hard wrap, 6ms = click-free seam)");
     }
     if (app.sample_has_sel) {
         if (ImGui::Button("Set Loop Region = Selection", ImVec2(-1.0f, sh))) {

@@ -1,0 +1,41 @@
+{
+  "id": "pocket_8",
+  "name": "Aethel Pocket 8",
+  "tagline": "Ultra-compact pocket WASM groovebox for trains & couches",
+  "compute": "pi_zero_2w",
+  "display": "ips_2_8",
+  "battery": "lipo_2500",
+  "enclosure": {
+    "style": "pcb_sandwich",
+    "wall_mm": 2.4,
+    "corner_radius_mm": 4.0,
+    "pcb_thickness_mm": 1.6,
+    "faceplate_thickness_mm": 1.6,
+    "bottom_thickness_mm": 1.6,
+    "margin_x_mm": 8.0,
+    "margin_top_mm": 14.0,
+    "margin_bottom_mm": 8.0
+  },
+  "encoders": {
+    "model": "ec11_compact",
+    "count": 4,
+    "placement": "right_of_display",
+    "cols": 2,
+    "labels": ["P1", "P2", "P3", "P4"]
+  },
+  "transport": {
+    "model": "tact_pocket",
+    "labels": ["PLAY", "REC", "SHIFT", "FX"]
+  },
+  "step_grid": {
+    "model": "tact_pocket",
+    "rows": 1,
+    "cols": 8
+  },
+  "io_top": ["usb_c_power", "trs_audio_out", "trs_phones", "trs_midi_out"],
+  "constraints": {
+    "min_clearance_mm": 1.2,
+    "max_width_mm": null,
+    "max_height_mm": null
+  }
+}

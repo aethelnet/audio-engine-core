@@ -29,30 +29,136 @@ inline void render_sample_browser(GrooveApp& app) {
             app.refresh_browser();
         }
     }
-    ImGui::SameLine(0.0f, app.sc(4.0f));
+    ImGui::SameLine(0.0f, app.sc(3.0f));
+    if (ImGui::Button("Home", ImVec2(0.0f, sh))) {
+        app.init_browser_directory();
+    }
+    ImGui::SameLine(0.0f, app.sc(3.0f));
     if (ImGui::Button("Refresh", ImVec2(0.0f, sh))) app.refresh_browser();
-    ImGui::SameLine(0.0f, app.sc(4.0f));
+    ImGui::SameLine(0.0f, app.sc(3.0f));
     if (ImGui::Button("Stop", ImVec2(0.0f, sh))) app.panic_stop_all_voices(false);
+    {
+        const std::filesystem::path home = app.user_home_dir();
+        const std::array<std::filesystem::path, 3> vault_candidates = {
+            std::filesystem::path("/run/media/nhrlyn/Travel/Input/Samples/04_SFZ_Instruments"),
+            home / "Music" / "Samples" / "04_SFZ_Instruments",
+            home / "Music" / "SFZ_Instruments",
+        };
+        const std::array<std::filesystem::path, 2> root_candidates = {
+            std::filesystem::path("/run/media/nhrlyn/Travel/Input/Samples"),
+            home / "Music" / "Samples",
+        };
+        std::error_code ec;
+        std::filesystem::path sfz_vault_path;
+        for (const auto& c : vault_candidates) {
+            if (std::filesystem::is_directory(c, ec)) { sfz_vault_path = c; break; }
+        }
+        std::filesystem::path samples_root;
+        for (const auto& c : root_candidates) {
+            if (std::filesystem::is_directory(c, ec)) { samples_root = c; break; }
+        }
+        const bool has_vault = !sfz_vault_path.empty();
+        const bool has_root  = !samples_root.empty();
+        if (has_vault || has_root) {
+            if (has_vault) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.54f, 0.50f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                if (ImGui::Button("SFZ Vault (812)", ImVec2(0.0f, sh))) {
+                    app.browser_dir = sfz_vault_path.string();
+                    app.refresh_browser();
+                }
+                ImGui::PopStyleColor(2);
+                if (has_root) ImGui::SameLine(0.0f, app.sc(4.0f));
+            }
+            if (has_root) {
+                if (ImGui::Button("Samples Drive", ImVec2(0.0f, sh))) {
+                    app.browser_dir = samples_root.string();
+                    app.refresh_browser();
+                }
+            }
+        }
+    }
+    ImGui::Checkbox("Auto-Beatmatch Loops (WSOLA)", &app.auto_beatmatch_loops);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("ON: Loops automatically detect BPM (ACID/Filename/Bars), enable pitch-preserving WSOLA time-stretch, seamless crossfade loop, and lock on Bar 1!");
+    }
+
+    // Live recursive search across current folder + symlinks (e.g. "808", "303", "oberheim")!
+    {
+        const bool has_q = (app.browser_search[0] != '\0');
+        ImGui::SetNextItemWidth(has_q ? (ImGui::GetContentRegionAvail().x - app.sc(26.0f)) : -1.0f);
+        if (ImGui::InputTextWithHint("##BrSearch", "Search SFZ / WAV (e.g. 808, 303)...", app.browser_search, sizeof(app.browser_search))) {
+            app.run_browser_search();
+        }
+        if (has_q) {
+            ImGui::SameLine(0.0f, app.sc(3.0f));
+            if (ImGui::Button("x##clr_brs", ImVec2(app.sc(22.0f), sh))) {
+                app.browser_search[0] = '\0';
+                app.browser_last_query.clear();
+                app.browser_search_results.clear();
+            }
+        }
+        app.run_browser_search();
+    }
     ImGui::TextWrapped("%s", app.browser_dir.c_str());
     ImGui::Separator();
 
     ImGui::BeginChild("##BrowserList", ImVec2(0, 0), false);
-    for (const auto& d : app.browser_dirs) {
-        std::string lbl = "[DIR] " + d.filename().string();
-        if (ImGui::Selectable(lbl.c_str(), false, 0, ImVec2(0.0f, app.sc(22.0f)))) {
-            app.browser_dir = d.string();
-            app.refresh_browser();
-            break;
+    const bool searching = (std::strlen(app.browser_search) >= 2);
+    if (searching) {
+        ImGui::TextDisabled("Matches (%zu):", app.browser_search_results.size());
+        for (const auto& w : app.browser_search_results) {
+            std::string ext = w.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            const bool is_sfz = (ext == ".sfz");
+            const char* badge = is_sfz ? "SFZ  "
+                              : (ext == ".flac") ? "FLAC "
+                              : (ext == ".mp3")  ? "MP3  "
+                              : (ext == ".aif" || ext == ".aiff") ? "AIFF "
+                              : "WAV  ";
+            std::string lbl = std::string(badge) + w.filename().string() + "##srch_" + w.string();
+            if (is_sfz) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.52f, 0.48f, 1.0f));
+            if (ImGui::Selectable(lbl.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, app.sc(22.0f)))) {
+                app.load_sample_into_channel(app.selected_ch, w.string());
+            }
+            if (is_sfz) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", w.string().c_str());
         }
-    }
-    for (const auto& w : app.browser_wavs) {
-        std::string lbl = "WAV  " + w.filename().string();
-        if (ImGui::Selectable(lbl.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, app.sc(22.0f)))) {
-            app.load_sample_into_channel(app.selected_ch, w.string());
+        if (app.browser_search_results.empty()) {
+            ImGui::TextDisabled("No matches for '%s'.", app.browser_search);
         }
-    }
-    if (app.browser_dirs.empty() && app.browser_wavs.empty()) {
-        ImGui::TextDisabled("No .wav files here.\nDrop .wav files onto the window.");
+    } else {
+        for (const auto& d : app.browser_dirs) {
+            std::string lbl = "[DIR] " + d.filename().string();
+            if (ImGui::Selectable(lbl.c_str(), false, 0, ImVec2(0.0f, app.sc(22.0f)))) {
+                app.browser_dir = d.string();
+                app.refresh_browser();
+                break;
+            }
+        }
+        for (const auto& w : app.browser_wavs) {
+            std::string ext = w.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            const bool is_sfz = (ext == ".sfz");
+            const char* badge = is_sfz ? "SFZ  "
+                              : (ext == ".flac") ? "FLAC "
+                              : (ext == ".mp3")  ? "MP3  "
+                              : (ext == ".aif" || ext == ".aiff") ? "AIFF "
+                              : "WAV  ";
+            std::string lbl = std::string(badge) + w.filename().string();
+            if (is_sfz) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.52f, 0.48f, 1.0f));
+            if (ImGui::Selectable(lbl.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, app.sc(22.0f)))) {
+                app.load_sample_into_channel(app.selected_ch, w.string());
+            }
+            if (is_sfz) ImGui::PopStyleColor();
+        }
+        if (app.browser_dirs.empty() && app.browser_wavs.empty()) {
+            ImGui::TextDisabled("No .sfz/.wav/.flac/.mp3/.aif files here.\nDrop audio or .sfz files onto the window.");
+        }
     }
     ImGui::EndChild();
     ImGui::EndChild();
@@ -66,7 +172,8 @@ inline void render_right_inspector(GrooveApp& app) {
 
     auto& ch = app.channels[app.selected_ch];
     auto& pat = ch.seq->pattern(app.active_pattern);
-    const int step_idx = std::clamp(app.selected_step, 0, app.num_steps - 1);
+    const int max_s = std::max(1, std::max(app.num_steps, static_cast<int>(pat.num_steps)));
+    const int step_idx = std::clamp(app.selected_step, 0, max_s - 1);
     auto& st = pat.steps[step_idx];
     const float sh = app.sm_btn_h();
     const float bh = app.btn_h();
@@ -123,8 +230,8 @@ inline void render_right_inspector(GrooveApp& app) {
         if (!is_sample) ImGui::PopStyleColor(2);
 
         if (ch.kind == ChannelKind::SampleSlot) {
-            ImGui::TextWrapped("%s", ch.wav_filename.empty() ? "(empty slot — drop .wav or Browse)" : ch.wav_filename.c_str());
-            if (ImGui::Button("Browse .WAV...", ImVec2(ch.seq->clip() ? half_w : -1.0f, bh))) {
+            ImGui::TextWrapped("%s", ch.wav_filename.empty() ? "(empty slot — drop .sfz/.wav/.flac/.mp3 or Browse)" : ch.wav_filename.c_str());
+            if (ImGui::Button("Browse Audio/SFZ...", ImVec2(ch.seq->clip() ? half_w : -1.0f, bh))) {
                 app.show_browser = true;
                 app.show_matrix = false;
             }
@@ -139,9 +246,36 @@ inline void render_right_inspector(GrooveApp& app) {
                 }
             }
         } else {
-            const bool is_wasm_sy = (ch.synth && ch.synth->engine_mode() == SynthEngineMode::WasmSynth && ch.synth->has_wasm_synth());
-            if (is_wasm_sy) {
+            const bool is_sfz_sy  = (ch.synth && ch.synth->is_sfz_active());
+            const bool is_wasm_sy = (!is_sfz_sy && ch.synth && ch.synth->engine_mode() == SynthEngineMode::WasmSynth && ch.synth->has_wasm_synth());
+            if (is_sfz_sy) {
+                auto inst = ch.synth->sfz().instrument();
+                ImGui::TextColored(ImVec4(0.08f, 0.56f, 0.50f, 1.0f), "SFZ (%s): %s",
+                                   (inst && inst->is_drum_kit) ? "DRUM KIT" : "SYNTH",
+                                   ch.synth->sfz_name().c_str());
+                if (inst) {
+                    ImGui::TextDisabled("%zu regions · %zu samples", inst->regions.size(), inst->unique_samples_loaded);
+                }
+                if (ImGui::Button("Edit SFZ Regions (F2) ->", ImVec2(-1.0f, bh))) {
+                    if (app.view == Perspective::FlRack || app.view == Perspective::RenoiseTracker) {
+                        app.last_seq_view = app.view;
+                    }
+                    app.view = Perspective::SampleEditor;
+                    app.last_inst_view = Perspective::SampleEditor;
+                }
+                if (ImGui::Button("Browse .SFZ / Audio...", ImVec2(-1.0f, sh))) {
+                    app.show_browser = true;
+                    app.show_matrix = false;
+                }
+            } else if (is_wasm_sy) {
                 ImGui::TextColored(ImVec4(0.85f, 0.36f, 0.09f, 1.0f), "WASM3 Synth: %s.wasm", ch.synth->wasm_name().c_str());
+                if (ImGui::Button("Edit Synth / WASM Synths ->", ImVec2(-1.0f, bh))) {
+                    if (app.view == Perspective::FlRack || app.view == Perspective::RenoiseTracker) {
+                        app.last_seq_view = app.view;
+                    }
+                    app.view = Perspective::SynthEditor;
+                    app.last_inst_view = Perspective::SynthEditor;
+                }
             } else {
                 const audio_core::dsp::Waveform wfs[4] = {
                     audio_core::dsp::Waveform::Saw, audio_core::dsp::Waveform::Square,
@@ -162,13 +296,13 @@ inline void render_right_inspector(GrooveApp& app) {
                     }
                     if (active_wf) ImGui::PopStyleColor(2);
                 }
-            }
-            if (ImGui::Button("Edit Synth / WASM Synths ->", ImVec2(-1.0f, bh))) {
-                if (app.view == Perspective::FlRack || app.view == Perspective::RenoiseTracker) {
-                    app.last_seq_view = app.view;
+                if (ImGui::Button("Edit Synth / WASM Synths ->", ImVec2(-1.0f, bh))) {
+                    if (app.view == Perspective::FlRack || app.view == Perspective::RenoiseTracker) {
+                        app.last_seq_view = app.view;
+                    }
+                    app.view = Perspective::SynthEditor;
+                    app.last_inst_view = Perspective::SynthEditor;
                 }
-                app.view = Perspective::SynthEditor;
-                app.last_inst_view = Perspective::SynthEditor;
             }
         }
 
@@ -207,6 +341,18 @@ inline void render_right_inspector(GrooveApp& app) {
         if (ImGui::SliderFloat("##insp_cut", &fc, 40.0f, 16000.0f, "%.0f Hz", ImGuiSliderFlags_Logarithmic)) {
             ch.ode_lpg->set_cutoff_hz(fc);
         }
+        if (ImGui::IsItemHovered()) {
+            const int target_ch = app.selected_ch;
+            app.set_hover_dial("ODE Cutoff", [target_ch](GrooveApp& a, int d) -> std::string {
+                auto& c = a.channels[target_ch];
+                const float cur = std::clamp(c.ode_lpg->cutoff_hz(), 40.0f, 16000.0f);
+                float norm = std::log(cur / 40.0f) / std::log(16000.0f / 40.0f);
+                norm = std::clamp(norm + 0.025f * static_cast<float>(d), 0.0f, 1.0f);
+                const float nxt = 40.0f * std::pow(16000.0f / 40.0f, norm);
+                c.ode_lpg->set_cutoff_hz(nxt);
+                char b[48]; std::snprintf(b, sizeof(b), "Cutoff %.0f Hz", nxt); return b;
+            });
+        }
         const float fc_bn = std::log(std::max(40.0f, fc) / 40.0f) / std::log(16000.0f / 40.0f);
         const float fc_en = std::log(std::max(40.0f, ch.ode_lpg->eff_cutoff_hz()) / 40.0f) / std::log(16000.0f / 40.0f);
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::OdeCutoff), fc_bn, fc_en, "##mod_cut");
@@ -219,6 +365,15 @@ inline void render_right_inspector(GrooveApp& app) {
             ode_drv = ode_drv_pct * 0.01f;
             ch.ode_lpg->set_drive(ode_drv);
         }
+        if (ImGui::IsItemHovered()) {
+            const int target_ch = app.selected_ch;
+            app.set_hover_dial("ODE Drive", [target_ch](GrooveApp& a, int d) -> std::string {
+                auto& c = a.channels[target_ch];
+                const float v = std::clamp(c.ode_lpg->drive() + 0.025f * static_cast<float>(d), 0.0f, 1.0f);
+                c.ode_lpg->set_drive(v);
+                char b[48]; std::snprintf(b, sizeof(b), "ODE Drive %.0f%%", v * 100.0f); return b;
+            });
+        }
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::OdeDrive), ode_drv, ch.ode_lpg->eff_drive(), "##mod_drv");
 
         ImGui::TextDisabled("Buchla Vactrol Dark Memory");
@@ -228,6 +383,15 @@ inline void render_right_inspector(GrooveApp& app) {
         if (ImGui::SliderFloat("##insp_mem", &mem_pct, 0.0f, 100.0f, "%.0f%%")) {
             mem = mem_pct * 0.01f;
             ch.ode_lpg->set_memory_depth(mem);
+        }
+        if (ImGui::IsItemHovered()) {
+            const int target_ch = app.selected_ch;
+            app.set_hover_dial("Dark Memory", [target_ch](GrooveApp& a, int d) -> std::string {
+                auto& c = a.channels[target_ch];
+                const float v = std::clamp(c.ode_lpg->memory_depth() + 0.025f * static_cast<float>(d), 0.0f, 1.0f);
+                c.ode_lpg->set_memory_depth(v);
+                char b[48]; std::snprintf(b, sizeof(b), "Dark Memory %.0f%%", v * 100.0f); return b;
+            });
         }
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::DarkMemory), mem, ch.ode_lpg->eff_memory(), "##mod_mem");
 
@@ -248,6 +412,15 @@ inline void render_right_inspector(GrooveApp& app) {
         if (ImGui::SliderFloat("##insp_pdrv", &pdrv_pct, 0.0f, 100.0f, "Saturation %.0f%%")) {
             pdrv = pdrv_pct * 0.01f;
             ch.ode_lpg->set_purest_drive(pdrv);
+        }
+        if (ImGui::IsItemHovered()) {
+            const int target_ch = app.selected_ch;
+            app.set_hover_dial("PurestDrive", [target_ch](GrooveApp& a, int d) -> std::string {
+                auto& c = a.channels[target_ch];
+                const float v = std::clamp(c.ode_lpg->purest_drive() + 0.025f * static_cast<float>(d), 0.0f, 1.0f);
+                c.ode_lpg->set_purest_drive(v);
+                char b[48]; std::snprintf(b, sizeof(b), "PurestDrive %.0f%%", v * 100.0f); return b;
+            });
         }
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::PurestDrive), pdrv, ch.ode_lpg->eff_purest_drive(), "##mod_pdrv");
         ImGui::Spacing();
@@ -321,6 +494,21 @@ inline void render_right_inspector(GrooveApp& app) {
                     if (ImGui::SliderFloat(s_id, &v_pct, 0.0f, 100.0f, fmt)) {
                         v = v_pct * 0.01f;
                         ch.wasm_fx->set_parameter(static_cast<uint32_t>(p), v);
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        const int target_ch = app.selected_ch;
+                        const int target_p = p;
+                        app.set_hover_dial(ch.wasm_fx->param_label(p), [target_ch, target_p](GrooveApp& a, int d) -> std::string {
+                            auto& c = a.channels[target_ch];
+                            if (!c.wasm_fx || target_p >= c.wasm_fx->num_params()) return "WASM FX";
+                            const float cur = c.wasm_fx->get_parameter(static_cast<uint32_t>(target_p));
+                            const float nxt = std::clamp(cur + 0.025f * static_cast<float>(d), 0.0f, 1.0f);
+                            c.wasm_fx->set_parameter(static_cast<uint32_t>(target_p), nxt);
+                            char b[64];
+                            std::snprintf(b, sizeof(b), "%s: %s %.0f%%",
+                                          c.wasm_fx->plugin_name().c_str(), c.wasm_fx->param_label(target_p).c_str(), nxt * 100.0f);
+                            return b;
+                        });
                     }
                     if (p < 4) {
                         char m_id[24];
@@ -408,17 +596,22 @@ inline void render_right_inspector(GrooveApp& app) {
         dl->AddPolyline(spts.data(), kDraw, cad_col::kCobalt, ImDrawFlags_None, 1.6f);
 
         float mvol = app.mixer.master_volume();
-        ImGui::SetNextItemWidth(142.0f);
-        if (ImGui::SliderFloat("##mvol", &mvol, 0.0f, 1.5f, "Master %.2f")) app.mixer.set_master_volume(mvol);
+        ImGui::SetNextItemWidth(136.0f);
+        if (ImGui::SliderFloat("##mvol", &mvol, 0.0f, 1.4f, "Master %.2f")) app.mixer.set_master_volume(mvol);
         ImGui::SameLine(0.0f, 4.0f);
-        float comp_pct = app.master_chain->comp_amount() * 100.0f;
+        float morph_pct = app.two_bus_morph * 100.0f;
+        const int mz = std::clamp(static_cast<int>(std::lround(app.two_bus_morph * 3.0f)), 0, 3);
+        char mfmt[32];
+        std::snprintf(mfmt, sizeof(mfmt), "2-Bus %c %%.0f%%%%", 'A' + mz);
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::SliderFloat("##mcomp", &comp_pct, 0.0f, 100.0f, "Comp %.0f%%")) {
-            app.master_chain->set_comp_amount(comp_pct * 0.01f);
+        if (ImGui::SliderFloat("##mmorph", &morph_pct, 0.0f, 100.0f, mfmt)) {
+            app.apply_two_bus_morph(morph_pct * 0.01f);
         }
 
-        bool lim = app.master_chain->limiter_enabled();
-        if (ImGui::Checkbox("ClipOnly2", &lim)) app.master_chain->set_limiter_enabled(lim);
+        const bool bus_byp = app.master_chain->chain_bypass();
+        if (ImGui::SmallButton(bus_byp ? "2-Bus BYP" : "2-Bus ON")) app.set_two_bus_bypass(!bus_byp);
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::SmallButton("F4 2-Bus ->")) app.view = Perspective::Mixer;
         if (app.list_output_sinks && app.get_active_sink_display && app.set_output_sink) {
             ImGui::SameLine();
             std::string cur_sink = app.get_active_sink_display();
@@ -431,7 +624,7 @@ inline void render_right_inspector(GrooveApp& app) {
                 ImGui::EndCombo();
             }
         }
-        if (ImGui::Button("Bounce / Export .WAV", ImVec2(-1.0f, bh))) {
+        if (ImGui::Button("Bounce / Export .WAV (TPDF 16-bit)", ImVec2(-1.0f, bh))) {
             app.export_song_wav();
         }
         if (ImGui::IsItemHovered()) {

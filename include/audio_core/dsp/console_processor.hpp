@@ -43,19 +43,31 @@ public:
         m_out_trim = std::clamp(trim, 0.0f, 4.0f);
     }
 
+    // Continuous Console Depth/Drive (0.0 = exact bypass, 1.0 = native Airwindows Console, up to 1.5 = hot console).
+    // Uses unity-preserving conjugate scaling `f(d*x)/d` <-> `f^-1(d*y)/d` so single-track gain stays 1.000 at every depth!
+    void set_depth(float depth) noexcept {
+        m_depth = std::clamp(depth, 0.0f, 1.5f);
+    }
+
     [[nodiscard]] ConsoleType type() const noexcept { return m_type; }
     [[nodiscard]] ConsoleMode mode() const noexcept { return m_mode; }
     [[nodiscard]] float in_trim() const noexcept { return m_in_trim; }
     [[nodiscard]] float out_trim() const noexcept { return m_out_trim; }
+    [[nodiscard]] float depth() const noexcept { return m_depth; }
 
     inline void process_sample(Sample& left, Sample& right) noexcept {
-        if (m_type == ConsoleType::Bypass) {
+        if (m_type == ConsoleType::Bypass || m_depth <= 0.001f) {
             return;
         }
 
-        if (m_in_trim != 1.0f) {
-            left *= m_in_trim;
-            right *= m_in_trim;
+        const bool use_depth = (std::abs(m_depth - 1.0f) > 1e-4f);
+        const float d = use_depth ? std::max(0.02f, m_depth) : 1.0f;
+        const float inv_d = use_depth ? (1.0f / d) : 1.0f;
+
+        if (m_in_trim != 1.0f || use_depth) {
+            const float pre = m_in_trim * d;
+            left *= pre;
+            right *= pre;
         }
 
         if (m_mode == ConsoleMode::Channel) {
@@ -66,14 +78,15 @@ public:
             right = decode_sample(right);
         }
 
-        if (m_out_trim != 1.0f) {
-            left *= m_out_trim;
-            right *= m_out_trim;
+        if (m_out_trim != 1.0f || use_depth) {
+            const float post = m_out_trim * inv_d;
+            left *= post;
+            right *= post;
         }
     }
 
     void process_stereo(Sample* left, Sample* right, uint32_t num_frames) noexcept {
-        if (m_type == ConsoleType::Bypass || !left) {
+        if (m_type == ConsoleType::Bypass || m_depth <= 0.001f || !left) {
             return;
         }
 
@@ -200,6 +213,7 @@ private:
     ConsoleMode m_mode{ConsoleMode::Channel};
     float m_in_trim{1.0f};
     float m_out_trim{1.0f};
+    float m_depth{1.0f};
 };
 
 } // namespace audio_core::dsp

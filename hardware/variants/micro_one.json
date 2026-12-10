@@ -1,0 +1,43 @@
+{
+  "id": "micro_one",
+  "name": "Aethel One (Minimal 1-Dial)",
+  "tagline": "1 heavy 28mm Hero Dial + 4 display-coupled softkeys + 4 thumb keys — zero hidden menus",
+  "compute": "pi_zero_2w",
+  "display": "ips_2_8",
+  "battery": "lipo_1500",
+  "enclosure": {
+    "style": "pcb_sandwich",
+    "wall_mm": 2.4,
+    "corner_radius_mm": 5.0,
+    "pcb_thickness_mm": 1.6,
+    "faceplate_thickness_mm": 1.6,
+    "bottom_thickness_mm": 1.6,
+    "margin_x_mm": 8.0,
+    "margin_top_mm": 14.0,
+    "margin_bottom_mm": 10.0
+  },
+  "encoders": {
+    "model": "dial_hero_28",
+    "count": 1,
+    "placement": "right_of_display",
+    "cols": 1,
+    "labels": ["DIAL"]
+  },
+  "softkeys": {
+    "model": "tact_pocket",
+    "labels": ["SEQ", "SND", "FX", "MOD"],
+    "shift_labels": ["UNDO", "MUTE", "SCAN", "SAVE"]
+  },
+  "dial_cluster": {
+    "model": "tact_pocket",
+    "cols": 2,
+    "labels": ["PLAY", "REC", "SHIFT", "BACK"],
+    "shift_labels": ["BPM", "CLEAR", "LOCK", "HOME"]
+  },
+  "io_top": ["usb_c_power", "trs_audio_out", "trs_phones", "trs_midi_out"],
+  "constraints": {
+    "min_clearance_mm": 1.2,
+    "max_width_mm": null,
+    "max_height_mm": null
+  }
+}

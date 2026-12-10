@@ -81,6 +81,12 @@ public:
     [[nodiscard]] std::string active_master_sink_node_name() const;
     [[nodiscard]] std::string active_master_sink_display_name() const;
 
+    // Independent Cue / Headphone Monitor Output Device Selection (Pre-Fader Listen!)
+    bool connect_cue_to_sink(const std::string& sink_node_name);
+    bool disconnect_cue_output();
+    [[nodiscard]] std::string active_cue_sink_node_name() const;
+    [[nodiscard]] std::string active_cue_sink_display_name() const;
+
     // AoIP Network Receiver Integration
     void set_aoip_receiver(network::AoipReceiver* receiver) noexcept;
     [[nodiscard]] network::AoipReceiver* aoip_receiver() const noexcept;

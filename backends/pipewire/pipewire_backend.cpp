@@ -51,9 +51,11 @@ struct PipeWireBackend::Impl {
     struct spa_hook metadata_listener{};
     std::string default_audio_sink_name;
 
-    // Output ports (Master Out L / R)
+    // Output ports (Master Out L/R + Independent Headphone Cue Out L/R)
     void* port_out_l{nullptr};
     void* port_out_r{nullptr};
+    void* port_cue_out_l{nullptr};
+    void* port_cue_out_r{nullptr};
 
     // Virtual Input Sink ports per track (Track 1..32)
     struct TrackPortPair {
@@ -68,6 +70,8 @@ struct PipeWireBackend::Impl {
     uint32_t our_node_id{0};
     uint32_t our_master_out_l_id{0};
     uint32_t our_master_out_r_id{0};
+    uint32_t our_cue_out_l_id{0};
+    uint32_t our_cue_out_r_id{0};
     std::array<uint32_t, MixerGraph::kMaxTracks> our_track_in_l_ids{};
     std::array<uint32_t, MixerGraph::kMaxTracks> our_track_in_r_ids{};
 
@@ -107,6 +111,9 @@ struct PipeWireBackend::Impl {
     std::vector<struct pw_proxy*> master_links;
     std::string active_master_sink_node;
     std::string active_master_sink_display;
+    std::vector<struct pw_proxy*> cue_links;
+    std::string active_cue_sink_node;
+    std::string active_cue_sink_display;
     std::unordered_map<uint32_t, DiscoveredStreamPair> active_track_sources;
 
     // Discovered Streams Snapshot
@@ -150,10 +157,18 @@ struct PipeWireBackend::Impl {
         float* dst_r = self->port_out_r
             ? static_cast<float*>(pw_filter_get_dsp_buffer(self->port_out_r, n_samples))
             : nullptr;
+        float* cue_dst_l = self->port_cue_out_l
+            ? static_cast<float*>(pw_filter_get_dsp_buffer(self->port_cue_out_l, n_samples))
+            : nullptr;
+        float* cue_dst_r = self->port_cue_out_r
+            ? static_cast<float*>(pw_filter_get_dsp_buffer(self->port_cue_out_r, n_samples))
+            : nullptr;
 
         if (self->render_paused.load(std::memory_order_acquire)) {
             if (dst_l) std::memset(dst_l, 0, n_samples * sizeof(float));
             if (dst_r) std::memset(dst_r, 0, n_samples * sizeof(float));
+            if (cue_dst_l) std::memset(cue_dst_l, 0, n_samples * sizeof(float));
+            if (cue_dst_r) std::memset(cue_dst_r, 0, n_samples * sizeof(float));
             return;
         }
         self->in_process_cb.store(true, std::memory_order_release);
@@ -164,6 +179,8 @@ struct PipeWireBackend::Impl {
         if (self->render_paused.load(std::memory_order_acquire)) {
             if (dst_l) std::memset(dst_l, 0, n_samples * sizeof(float));
             if (dst_r) std::memset(dst_r, 0, n_samples * sizeof(float));
+            if (cue_dst_l) std::memset(cue_dst_l, 0, n_samples * sizeof(float));
+            if (cue_dst_r) std::memset(cue_dst_r, 0, n_samples * sizeof(float));
             return;
         }
 
@@ -224,7 +241,7 @@ struct PipeWireBackend::Impl {
             auto master_view = self->master_buffer.view_frames(chunk);
             self->mixer.render(master_view);
 
-            // 3. Push sub-block Master Output to PipeWire Master Out Ports
+            // 3. Push sub-block Master & Independent Cue Outputs to PipeWire Ports
             const Sample* m_l = master_view.channel(0);
             const Sample* m_r = master_view.channel(1);
             if (dst_l) {
@@ -232,6 +249,14 @@ struct PipeWireBackend::Impl {
             }
             if (dst_r) {
                 std::memcpy(dst_r + offset, m_r, chunk * sizeof(float));
+            }
+            const Sample* c_l = self->mixer.cue_buffer().channel(0);
+            const Sample* c_r = self->mixer.cue_buffer().channel(1);
+            if (cue_dst_l) {
+                std::memcpy(cue_dst_l + offset, c_l, chunk * sizeof(float));
+            }
+            if (cue_dst_r) {
+                std::memcpy(cue_dst_r + offset, c_r, chunk * sizeof(float));
             }
 
             offset += chunk;
@@ -322,6 +347,8 @@ struct PipeWireBackend::Impl {
             if (self->our_node_id != 0 && port.node_id == self->our_node_id) {
                 if (port.name == "Master Out L") self->our_master_out_l_id = id;
                 else if (port.name == "Master Out R") self->our_master_out_r_id = id;
+                else if (port.name == "Cue Out L") self->our_cue_out_l_id = id;
+                else if (port.name == "Cue Out R") self->our_cue_out_r_id = id;
                 else {
                     for (size_t t = 0; t < MixerGraph::kMaxTracks; ++t) {
                         std::string exp_l = "Track " + std::to_string(t + 1) + " In L";
@@ -421,43 +448,41 @@ struct PipeWireBackend::Impl {
         return link;
     }
 
-    bool connect_sink_internal(const std::string& sink_name_or_id) {
-        if (!core || our_node_id == 0 || our_master_out_l_id == 0 || our_master_out_r_id == 0) {
+    bool connect_output_pair_internal(const std::string& sink_name_or_id,
+                                      uint32_t out_port_l_id, uint32_t out_port_r_id,
+                                      std::vector<struct pw_proxy*>& out_links,
+                                      std::string& active_node, std::string& active_display) {
+        if (!core || our_node_id == 0 || out_port_l_id == 0 || out_port_r_id == 0) {
             return false;
         }
 
-        // Snapshot ANY existing graph links coming out of our Master Out L/R ports
-        // (including any external/WirePlumber links) BEFORE acquiring pw_thread_loop_lock
-        // to preserve strict lock ordering (never hold registry_mutex across loop lock).
-        std::vector<uint32_t> external_master_link_ids;
+        // Snapshot ANY existing graph links coming out of this stereo output port pair
+        std::vector<uint32_t> external_link_ids;
         {
             std::lock_guard<std::mutex> lock(registry_mutex);
             for (const auto& [lid, linfo] : links) {
                 if (linfo.out_node == our_node_id &&
-                    (linfo.out_port == our_master_out_l_id || linfo.out_port == our_master_out_r_id)) {
-                    external_master_link_ids.push_back(lid);
+                    (linfo.out_port == out_port_l_id || linfo.out_port == out_port_r_id)) {
+                    external_link_ids.push_back(lid);
                 }
             }
-            active_master_sink_node.clear();
-            active_master_sink_display.clear();
+            active_node.clear();
+            active_display.clear();
         }
 
         if (loop) pw_thread_loop_lock(loop);
         std::unordered_set<uint32_t> destroyed_own_ids;
-        for (auto* proxy : master_links) {
+        for (auto* proxy : out_links) {
             if (proxy) {
                 const uint32_t bound_id = pw_proxy_get_bound_id(proxy);
                 if (bound_id != SPA_ID_INVALID) destroyed_own_ids.insert(bound_id);
                 pw_proxy_destroy(proxy);
             }
         }
-        master_links.clear();
+        out_links.clear();
 
-        // Explicitly destroy any remaining outgoing Master links in PipeWire
-        // (e.g., created externally by WirePlumber or a patchbay) so audio ONLY
-        // plays through the newly selected sink.
         if (registry) {
-            for (uint32_t lid : external_master_link_ids) {
+            for (uint32_t lid : external_link_ids) {
                 if (destroyed_own_ids.find(lid) == destroyed_own_ids.end()) {
                     pw_registry_destroy(registry, lid);
                 }
@@ -522,22 +547,32 @@ struct PipeWireBackend::Impl {
             if (sink_port_r == 0) sink_port_r = sink_port_l;
         }
 
-        if (sink_port_l != 0 && our_master_out_l_id != 0) {
-            auto* link_l = create_native_link(our_node_id, our_master_out_l_id, sink_node_id, sink_port_l);
-            if (link_l) master_links.push_back(link_l);
+        if (sink_port_l != 0) {
+            auto* link_l = create_native_link(our_node_id, out_port_l_id, sink_node_id, sink_port_l);
+            if (link_l) out_links.push_back(link_l);
         }
 
-        if (sink_port_r != 0 && our_master_out_r_id != 0) {
-            auto* link_r = create_native_link(our_node_id, our_master_out_r_id, sink_node_id, sink_port_r);
-            if (link_r) master_links.push_back(link_r);
+        if (sink_port_r != 0) {
+            auto* link_r = create_native_link(our_node_id, out_port_r_id, sink_node_id, sink_port_r);
+            if (link_r) out_links.push_back(link_r);
         }
 
         {
             std::lock_guard<std::mutex> lock(registry_mutex);
-            active_master_sink_node = sink_name_or_id;
-            active_master_sink_display = display_name;
+            active_node = sink_name_or_id;
+            active_display = display_name;
         }
-        return !master_links.empty();
+        return !out_links.empty();
+    }
+
+    bool connect_sink_internal(const std::string& sink_name_or_id) {
+        return connect_output_pair_internal(sink_name_or_id, our_master_out_l_id, our_master_out_r_id,
+                                            master_links, active_master_sink_node, active_master_sink_display);
+    }
+
+    bool connect_cue_sink_internal(const std::string& sink_name_or_id) {
+        return connect_output_pair_internal(sink_name_or_id, our_cue_out_l_id, our_cue_out_r_id,
+                                            cue_links, active_cue_sink_node, active_cue_sink_display);
     }
 
     void auto_connect_master_output() {
@@ -694,6 +729,23 @@ bool PipeWireBackend::init(const std::string& node_name, uint32_t sample_rate) {
     m_impl->port_out_r = pw_filter_add_port(m_impl->filter, PW_DIRECTION_OUTPUT,
                                              PW_FILTER_PORT_FLAG_MAP_BUFFERS, 0, p_out_r, params, 1);
 
+    // 1b. Create Independent Headphone Cue / PFL Monitor Output Ports (unpatched until selected!)
+    struct pw_properties* p_cue_l = pw_properties_new(
+        PW_KEY_PORT_NAME, "Cue Out L",
+        PW_KEY_PORT_DIRECTION, "out",
+        PW_KEY_AUDIO_CHANNEL, "FL",
+        nullptr);
+    m_impl->port_cue_out_l = pw_filter_add_port(m_impl->filter, PW_DIRECTION_OUTPUT,
+                                                PW_FILTER_PORT_FLAG_MAP_BUFFERS, 0, p_cue_l, params, 1);
+
+    struct pw_properties* p_cue_r = pw_properties_new(
+        PW_KEY_PORT_NAME, "Cue Out R",
+        PW_KEY_PORT_DIRECTION, "out",
+        PW_KEY_AUDIO_CHANNEL, "FR",
+        nullptr);
+    m_impl->port_cue_out_r = pw_filter_add_port(m_impl->filter, PW_DIRECTION_OUTPUT,
+                                                PW_FILTER_PORT_FLAG_MAP_BUFFERS, 0, p_cue_r, params, 1);
+
     // 2. Create Virtual Input Sinks for Mixer Tracks (external apps can patch into any track)
     for (size_t i = 0; i < MixerGraph::kMaxTracks; ++i) {
         uint32_t trk_num = static_cast<uint32_t>(i + 1);
@@ -769,11 +821,15 @@ void PipeWireBackend::stop() {
 
     pw_thread_loop_lock(m_impl->loop);
 
-    // 1. Destroy active native master links
+    // 1. Destroy active native master & cue links
     for (auto* proxy : m_impl->master_links) {
         if (proxy) pw_proxy_destroy(proxy);
     }
     m_impl->master_links.clear();
+    for (auto* proxy : m_impl->cue_links) {
+        if (proxy) pw_proxy_destroy(proxy);
+    }
+    m_impl->cue_links.clear();
 
     // 2. Destroy active native track links
     for (auto& [tid, proxies] : m_impl->track_links) {
@@ -1102,6 +1158,26 @@ std::string PipeWireBackend::active_master_sink_display_name() const {
     if (!m_impl) return "";
     std::lock_guard<std::mutex> lock(m_impl->registry_mutex);
     return m_impl->active_master_sink_display;
+}
+
+bool PipeWireBackend::connect_cue_to_sink(const std::string& sink_node_name) {
+    return m_impl && m_impl->connect_cue_sink_internal(sink_node_name);
+}
+
+bool PipeWireBackend::disconnect_cue_output() {
+    return m_impl && m_impl->connect_cue_sink_internal("");
+}
+
+std::string PipeWireBackend::active_cue_sink_node_name() const {
+    if (!m_impl) return "";
+    std::lock_guard<std::mutex> lock(m_impl->registry_mutex);
+    return m_impl->active_cue_sink_node;
+}
+
+std::string PipeWireBackend::active_cue_sink_display_name() const {
+    if (!m_impl) return "";
+    std::lock_guard<std::mutex> lock(m_impl->registry_mutex);
+    return m_impl->active_cue_sink_display;
 }
 
 void PipeWireBackend::set_aoip_receiver(network::AoipReceiver* receiver) noexcept {

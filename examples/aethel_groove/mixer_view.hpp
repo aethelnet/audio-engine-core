@@ -87,8 +87,8 @@ inline void render_mixer_view(GrooveApp& app) {
 
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float avail_h = ImGui::GetContentRegionAvail().y;
-    const float master_w = app.sc(168.0f);
-    const float ch_area_w = std::max(app.sc(260.0f), avail_w - master_w - app.sc(10.0f));
+    const float master_w = app.sc(368.0f);
+    const float ch_area_w = std::max(app.sc(240.0f), avail_w - master_w - app.sc(10.0f));
     const float strip_w = std::clamp((ch_area_w - static_cast<float>(app.num_channels - 1) * app.sc(6.0f)) / static_cast<float>(app.num_channels),
                                      app.sc(122.0f), app.sc(184.0f));
 
@@ -402,28 +402,42 @@ inline void render_mixer_view(GrooveApp& app) {
         if (db <= -90.0f) ImGui::TextDisabled("  -inf dB");
         else ImGui::TextDisabled(" %+.1f dB", db);
 
-        // M / S / > Transport Strip (generous 30px * scale!)
+        // M / S / C (Cue) / > Transport Strip
         const float ms_h = app.sc(30.0f);
-        const float btn3_w = (cw - app.sc(8.0f)) / 3.0f;
+        const float btn4_w = (cw - app.sc(9.0f)) / 4.0f;
         const bool muted = ch.track->is_muted();
         if (muted) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.84f, 0.22f, 0.22f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("M", ImVec2(btn3_w, ms_h))) ch.track->set_mute(!muted);
+        if (ImGui::Button("M", ImVec2(btn4_w, ms_h))) ch.track->set_mute(!muted);
         if (muted) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mute on Main Out (PA)");
 
-        ImGui::SameLine(0.0f, app.sc(4.0f));
+        ImGui::SameLine(0.0f, app.sc(3.0f));
         const bool solo = ch.track->is_solo();
         if (solo) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.48f, 0.05f, 0.92f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button("S", ImVec2(btn3_w, ms_h))) ch.track->set_solo(!solo);
+        if (ImGui::Button("S", ImVec2(btn4_w, ms_h))) ch.track->set_solo(!solo);
         if (solo) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Solo on Main Out");
 
-        ImGui::SameLine(0.0f, app.sc(4.0f));
-        if (ImGui::Button(">", ImVec2(btn3_w, ms_h))) {
+        ImGui::SameLine(0.0f, app.sc(3.0f));
+        const bool cued = ch.track->is_cue();
+        if (cued) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.72f, 0.94f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button("C", ImVec2(btn4_w, ms_h))) ch.track->set_cue(!cued);
+        if (cued) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Cue / PFL Headphone Monitor\nTip: Mute (M) + Cue (C) to audition/rehearse privately on Cue Out while audience hears only Main!");
+        }
+
+        ImGui::SameLine(0.0f, app.sc(3.0f));
+        if (ImGui::Button(">", ImVec2(btn4_w, ms_h))) {
             app.selected_ch = c;
             app.audition_channel(c);
         }
@@ -442,40 +456,389 @@ inline void render_mixer_view(GrooveApp& app) {
     render_channel_customize_popup(app, s_mix_edit_ch, "##MixChCustomize");
 
     // ========================================================================
-    // MASTER STRIP (FAR RIGHT)
+    // MASTER 2-BUS CONSOLE & OUTPUT STRIP (FAR RIGHT)
     // ========================================================================
     ImGui::SameLine(0.0f, 10.0f);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.10f, 0.12f, 0.16f, 0.70f));
+    const bool bus_byp = app.master_chain->chain_bypass();
+    ImGui::PushStyleColor(ImGuiCol_Border, bus_byp
+        ? ImVec4(0.85f, 0.35f, 0.12f, 0.90f)
+        : ImVec4(0.10f, 0.12f, 0.16f, 0.72f));
     ImGui::BeginChild("##MasterStrip", ImVec2(0.0f, avail_h), true);
 
     ImDrawList* mdl = ImGui::GetWindowDrawList();
     const ImVec2 mp0 = ImGui::GetCursorScreenPos();
-    const float mw = ImGui::GetContentRegionAvail().x;
-    mdl->AddRectFilled(mp0, ImVec2(mp0.x + mw, mp0.y + 3.0f), IM_COL32(26, 30, 40, 255), 1.0f);
-    ImGui::Dummy(ImVec2(mw, 6.0f));
+    const float mw_total = ImGui::GetContentRegionAvail().x;
+    mdl->AddRectFilled(mp0, ImVec2(mp0.x + mw_total, mp0.y + 3.0f),
+                       bus_byp ? IM_COL32(217, 91, 22, 255) : IM_COL32(26, 30, 40, 255), 1.0f);
+    ImGui::Dummy(ImVec2(mw_total, 5.0f));
 
-    ImGui::Text("MASTER OUT");
+    // Top 2-Bus Header: Title + A/B Bypass + Reset Neutral
+    ImGui::Text("2-BUS MASTERING");
+    ImGui::SameLine(0.0f, app.sc(8.0f));
+    if (bus_byp) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.36f, 0.08f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    }
+    if (ImGui::SmallButton(bus_byp ? "A/B BYP" : "A/B ON")) {
+        app.set_two_bus_bypass(!bus_byp);
+    }
+    if (bus_byp) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("SHIFT + STOP on BeatStep: Clean A/B Bypass (Console Summing + 2-Bus Chain)");
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    if (ImGui::SmallButton("Reset")) {
+        app.reset_two_bus_neutral();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reset all 2-Bus controls to transparent Neutral Hygiene defaults");
+
     ImGui::Separator();
 
+    const float sub_avail_h = std::max(220.0f, ImGui::GetContentRegionAvail().y);
+    const float out_col_w = app.sc(110.0f);
+    const float chain_col_w = std::max(app.sc(184.0f), mw_total - out_col_w - app.sc(8.0f));
+
+    // ---- LEFT COLUMN: 2-BUS SIGNAL CHAIN (100% Continuous K1..K15 | Setup Switches at Top) ----
+    ImGui::BeginChild("##TwoBusChainCol", ImVec2(chain_col_w, sub_avail_h), false);
+    const float tiny_h = app.sc(20.0f);
+    const float half_w = (ImGui::GetContentRegionAvail().x - app.sc(4.0f)) * 0.5f;
+
+    // 0. Silent Hygiene Guards + Console Model Setup (once-per-mix choice, NOT on encoder!)
+    bool inf_on = app.master_chain->infrasonic_enabled();
+    if (inf_on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.18f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.28f, 0.72f, 1.0f));
+    }
+    if (ImGui::Button(inf_on ? "20Hz" : "20Hz-", ImVec2(app.sc(46.0f), tiny_h))) {
+        app.master_chain->set_infrasonic_enabled(!inf_on);
+    }
+    if (inf_on) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Airwindows Infrasonic (0-knob): 20 Hz 10th-order Butterworth sub-hygiene");
+
+    ImGui::SameLine(0.0f, app.sc(2.0f));
+    bool ult_on = app.master_chain->ultrasonic_enabled();
+    if (ult_on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.18f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.28f, 0.72f, 1.0f));
+    }
+    if (ImGui::Button(ult_on ? "21k" : "21k-", ImVec2(app.sc(38.0f), tiny_h))) {
+        app.master_chain->set_ultrasonic_enabled(!ult_on);
+    }
+    if (ult_on) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Airwindows UltrasonicLite (0-knob): 21/24 kHz Butterworth anti-aliasing guard");
+
+    ImGui::SameLine(0.0f, app.sc(2.0f));
+    bool clip_on = app.master_chain->limiter_enabled();
+    const bool clip_hit = app.master_chain->clip_active();
+    if (clip_on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, clip_hit ? ImVec4(0.86f, 0.26f, 0.14f, 0.88f)
+                                                        : ImVec4(0.12f, 0.38f, 0.85f, 0.18f));
+        ImGui::PushStyleColor(ImGuiCol_Text, clip_hit ? ImVec4(1.0f, 1.0f, 1.0f, 1.0f)
+                                                      : ImVec4(0.08f, 0.28f, 0.72f, 1.0f));
+    }
+    if (ImGui::Button(clip_on ? "Clip" : "Clip-", ImVec2(app.sc(38.0f), tiny_h))) {
+        app.master_chain->set_limiter_enabled(!clip_on);
+    }
+    if (clip_on) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Output Safety Clipper ON/OFF (-0.4 dBFS; knee morphed continuously via K14)");
+
+    ImGui::SameLine(0.0f, app.sc(3.0f));
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##ConsoleModel", console_type_short_name(app.console_type))) {
+        for (int ci = 1; ci < kNumConsoleTypes; ++ci) {
+            const auto ct = console_from_order(ci);
+            if (ImGui::Selectable(console_type_short_name(ct), app.console_type == ct)) {
+                app.set_console_type(ct);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Console Circuit Model (driven continuously from 0%% bypass -> 100%% via K1)");
+
+    // 1. K1 Console Depth (0% Linear Bypass -> 100% Hot Analog Summing)
+    float cdep_pct = app.console_depth * 100.0f;
+    char k1_fmt[40];
+    if (cdep_pct <= 0.5f) std::snprintf(k1_fmt, sizeof(k1_fmt), "K1 Console OFF");
+    else std::snprintf(k1_fmt, sizeof(k1_fmt), "K1 Console %.0f%%", cdep_pct);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K1ConsoleDepth", &cdep_pct, 0.0f, 100.0f, k1_fmt)) {
+        app.set_console_depth(cdep_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.set_console_depth(0.0f);
+        app.set_hover_dial("Console Depth", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.console_depth + 0.02f * d, 0.0f, 1.0f);
+            a.set_console_depth(v);
+            char b[40];
+            if (v <= 0.001f) std::snprintf(b, sizeof(b), "Console OFF");
+            else std::snprintf(b, sizeof(b), "Console %.0f%% (%s)", v * 100.0f, console_type_short_name(a.console_type));
+            return std::string(b);
+        });
+    }
+
+    // 2. Stereo & Bessel Tone (K2..K5)
+    float sp = app.master_chain->sidepass();
+    const float sp_hz = audio_core::dsp::Sidepass::approx_corner_hz(sp, GrooveApp::kSampleRate);
+    char sp_fmt[32];
+    if (sp <= 0.001f) std::snprintf(sp_fmt, sizeof(sp_fmt), "K2 BassMono OFF");
+    else std::snprintf(sp_fmt, sizeof(sp_fmt), "K2 BassMono %.0fHz", sp_hz);
+    ImGui::SetNextItemWidth(half_w);
+    if (ImGui::SliderFloat("##K2Sidepass", &sp, 0.0f, 1.0f, sp_fmt)) {
+        app.master_chain->set_sidepass(sp);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_sidepass(0.0f);
+        app.set_hover_dial("2-Bus Sidepass", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->sidepass() + 0.02f * d, 0.0f, 1.0f);
+            a.master_chain->set_sidepass(v);
+            char b[40];
+            if (v <= 0.001f) std::snprintf(b, sizeof(b), "BassMono OFF");
+            else std::snprintf(b, sizeof(b), "BassMono %.0fHz", audio_core::dsp::Sidepass::approx_corner_hz(v, GrooveApp::kSampleRate));
+            return std::string(b);
+        });
+    }
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    float w_pct = app.master_chain->stereo_width() * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K3Width", &w_pct, 0.0f, 150.0f, "K3 Width %.0f%%")) {
+        app.master_chain->set_stereo_width(w_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_stereo_width(1.0f);
+        app.set_hover_dial("2-Bus Width", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->stereo_width() + 0.02f * d, 0.0f, 1.5f);
+            a.master_chain->set_stereo_width(v);
+            char b[32]; std::snprintf(b, sizeof(b), "Width %.0f%%", v * 100.0f);
+            return std::string(b);
+        });
+    }
+
+    float bax_b = app.master_chain->bax_bass_db();
+    ImGui::SetNextItemWidth(half_w);
+    if (ImGui::SliderFloat("##K4BaxBass", &bax_b, -6.0f, 6.0f, "K4 Bass %+.1fdB")) {
+        app.master_chain->set_bax_bass_db(bax_b);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_bax_bass_db(0.0f);
+        app.set_hover_dial("Bax3 Bass", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->bax_bass_db() + 0.2f * d, -6.0f, 6.0f);
+            a.master_chain->set_bax_bass_db(v);
+            char b[32]; std::snprintf(b, sizeof(b), "Bax Bass %+.1fdB", v);
+            return std::string(b);
+        });
+    }
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    float bax_t = app.master_chain->bax_treble_db();
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K5BaxTreb", &bax_t, -6.0f, 6.0f, "K5 Treb %+.1fdB")) {
+        app.master_chain->set_bax_treble_db(bax_t);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_bax_treble_db(0.0f);
+        app.set_hover_dial("Bax3 Treble", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->bax_treble_db() + 0.2f * d, -6.0f, 6.0f);
+            a.master_chain->set_bax_treble_db(v);
+            char b[32]; std::snprintf(b, sizeof(b), "Bax Treb %+.1fdB", v);
+            return std::string(b);
+        });
+    }
+
+    // 3. Analog Color (K6 Tube, K7 Sinew, K8 Interstage)
+    float tube_pct = app.master_chain->tube_drive() * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K6Tube", &tube_pct, 0.0f, 100.0f, "K6 Tube v1 %.0f%%")) {
+        app.master_chain->set_tube_drive(tube_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_tube_drive(0.0f);
+        app.set_hover_dial("Tube v1", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->tube_drive() + 0.02f * d, 0.0f, 1.0f);
+            a.master_chain->set_tube_drive(v);
+            char b[32]; std::snprintf(b, sizeof(b), "Tube %.0f%%", v * 100.0f);
+            return std::string(b);
+        });
+    }
+
+    float sinew_pct = app.master_chain->sinew_amount() * 100.0f;
+    ImGui::SetNextItemWidth(half_w);
+    if (ImGui::SliderFloat("##K7Sinew", &sinew_pct, 0.0f, 100.0f, "K7 Sinew %.0f%%")) {
+        app.master_chain->set_sinew_amount(sinew_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_sinew_amount(0.0f);
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    float ist_pct = app.master_chain->interstage_blend() * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K8Istg", &ist_pct, 0.0f, 100.0f, "K8 Trafo %.0f%%")) {
+        app.master_chain->set_interstage_blend(ist_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_interstage_blend(0.0f);
+
+    ImGui::Separator();
+
+    // 4. Stereo-Linked Bus Compressor (Setup Model + K9 SC-HPF, K10 Amt, K11 Speed, K12 Mix)
+    const TwoBusCompMode cm = app.master_chain->comp_mode();
+    const float gr_db = app.master_chain->comp_gr_db();
+    const float comp_btn_w = (ImGui::GetContentRegionAvail().x - app.sc(56.0f)) * 0.5f;
+    for (int m = 0; m < 2; ++m) {
+        if (m > 0) ImGui::SameLine(0.0f, app.sc(2.0f));
+        const bool active = (static_cast<int>(cm) == m);
+        if (active) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.22f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.28f, 0.72f, 1.0f));
+        }
+        if (ImGui::Button(m == 0 ? "Butter2" : "Press5", ImVec2(comp_btn_w, tiny_h))) {
+            app.master_chain->set_comp_mode(static_cast<TwoBusCompMode>(m));
+        }
+        if (active) ImGui::PopStyleColor(2);
+    }
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    if (gr_db < -0.15f) {
+        ImGui::TextColored(ImVec4(0.85f, 0.32f, 0.08f, 1.0f), "%.1fdB", gr_db);
+    } else {
+        ImGui::TextDisabled(" 0.0dB");
+    }
+
+    float sc_hpf = app.master_chain->comp_sc_hpf();
+    char sc_fmt[32];
+    if (sc_hpf <= 0.001f) std::snprintf(sc_fmt, sizeof(sc_fmt), "K9 SC-HPF OFF");
+    else std::snprintf(sc_fmt, sizeof(sc_fmt), "K9 SC %.0fHz", MasterChainInsert::comp_sc_hpf_hz(sc_hpf));
+    ImGui::SetNextItemWidth(half_w);
+    if (ImGui::SliderFloat("##K9ScHpf", &sc_hpf, 0.0f, 1.0f, sc_fmt)) {
+        app.master_chain->set_comp_sc_hpf(sc_hpf);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_comp_sc_hpf(0.0f);
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
     float comp_pct = app.master_chain->comp_amount() * 100.0f;
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderFloat("##mcomp", &comp_pct, 0.0f, 100.0f, "Comp %.0f%%")) {
+    if (ImGui::SliderFloat("##K10Comp", &comp_pct, 0.0f, 100.0f, "K10 Comp %.0f%%")) {
         app.master_chain->set_comp_amount(comp_pct * 0.01f);
     }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_comp_amount(0.0f);
+        app.set_hover_dial("2-Bus Comp", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->comp_amount() + 0.02f * d, 0.0f, 1.0f);
+            a.master_chain->set_comp_amount(v);
+            char b[32]; std::snprintf(b, sizeof(b), "Comp %.0f%%", v * 100.0f);
+            return std::string(b);
+        });
+    }
 
-    bool lim = app.master_chain->limiter_enabled();
-    if (ImGui::Checkbox("ClipOnly2", &lim)) {
-        app.master_chain->set_limiter_enabled(lim);
+    float cspd = app.master_chain->comp_speed() * 100.0f;
+    ImGui::SetNextItemWidth(half_w);
+    if (ImGui::SliderFloat("##K11Spd", &cspd, 0.0f, 100.0f, (cm == TwoBusCompMode::Pressure5) ? "K11 Paws %.0f%%" : "K11 Spd %.0f%%")) {
+        app.master_chain->set_comp_speed(cspd * 0.01f);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_comp_speed(0.5f);
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    float cmix = app.master_chain->comp_mix() * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K12Mix", &cmix, 0.0f, 100.0f, "K12 Mix %.0f%%")) {
+        app.master_chain->set_comp_mix(cmix * 0.01f);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_comp_mix(1.0f);
+
+    ImGui::Separator();
+
+    // 5. Ceiling & Trim: K13 Pre-Clip Drive, K14 Clip Softness (ClipOnly2 <-> ClipSoftly), K15 Output Trim
+    float pdrv = app.master_chain->pre_clip_db();
+    ImGui::SetNextItemWidth(half_w);
+    if (ImGui::SliderFloat("##K13Drive", &pdrv, 0.0f, 12.0f, "K13 Drv +%0.1fdB")) {
+        app.master_chain->set_pre_clip_db(pdrv);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_pre_clip_db(0.0f);
+        app.set_hover_dial("Pre-Clip Drive", [](GrooveApp& a, int d) {
+            const float v = std::clamp(a.master_chain->pre_clip_db() + 0.25f * d, 0.0f, 12.0f);
+            a.master_chain->set_pre_clip_db(v);
+            char b[32]; std::snprintf(b, sizeof(b), "Drive +%.1fdB", v);
+            return std::string(b);
+        });
+    }
+
+    ImGui::SameLine(0.0f, app.sc(4.0f));
+    float csoft_pct = app.master_chain->clip_softness() * 100.0f;
+    char k14_fmt[32];
+    if (csoft_pct <= 0.5f) std::snprintf(k14_fmt, sizeof(k14_fmt), "K14 ClipOnly2");
+    else if (csoft_pct >= 99.5f) std::snprintf(k14_fmt, sizeof(k14_fmt), "K14 ClipSoftly");
+    else std::snprintf(k14_fmt, sizeof(k14_fmt), "K14 Soft %.0f%%", csoft_pct);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K14Soft", &csoft_pct, 0.0f, 100.0f, k14_fmt)) {
+        app.master_chain->set_clip_softness(csoft_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_clip_softness(0.0f);
+        ImGui::SetTooltip("K14: Continuous phase-aligned blend from 0%% pure ClipOnly2 -> 100%% soft-knee ClipSoftly");
+    }
+
+    float otrim = app.master_chain->output_trim_db();
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##K15Trim", &otrim, -12.0f, 6.0f, "K15 2-Bus Trim %+.1f dB")) {
+        app.master_chain->set_output_trim_db(otrim);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.master_chain->set_output_trim_db(0.0f);
+        ImGui::SetTooltip("K15: Phase-pure post-clipper gain trim (-12..+6 dB) for loudness-matched A/B comparison");
     }
 
     ImGui::Separator();
 
-    const float mf_h = std::max(110.0f, ImGui::GetContentRegionAvail().y - 68.0f);
-    const float mf_w = std::max(34.0f, (mw - 34.0f) * 0.54f);
-    const float mm_w = std::max(22.0f, mw - mf_w - 8.0f);
+    // 6. SNAPSHOT MORPH BAR (A <-> B <-> C <-> D | Controlled by BeatStep Big Dial!)
+    ImGui::TextDisabled("MORPH SNAPSHOTS (R-Click = Snap)");
+    const float sn_w = (ImGui::GetContentRegionAvail().x - app.sc(6.0f)) / 4.0f;
+    const int cur_zone = std::clamp(static_cast<int>(std::lround(app.two_bus_morph * 3.0f)), 0, 3);
+    for (int s = 0; s < GrooveApp::kNumTwoBusSnapshots; ++s) {
+        if (s > 0) ImGui::SameLine(0.0f, app.sc(2.0f));
+        const bool near = (cur_zone == s);
+        if (near) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.42f, 0.10f, 0.22f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.70f, 0.28f, 0.04f, 1.0f));
+        }
+        char sbtn[24];
+        std::snprintf(sbtn, sizeof(sbtn), "%c:%s", 'A' + s, app.two_bus_snaps[s].name.c_str());
+        if (ImGui::Button(sbtn, ImVec2(sn_w, tiny_h))) {
+            if (ImGui::GetIO().KeyShift) app.capture_two_bus_snapshot(s);
+            else app.recall_two_bus_snapshot(s);
+        }
+        if (near) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            app.capture_two_bus_snapshot(s);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Snap %c (%s)\nLeft-Click: Recall | Right-Click or Shift+Click: Overwrite Snapshot with current 2-Bus",
+                              'A' + s, app.two_bus_snaps[s].name.c_str());
+        }
+    }
+
+    float morph_pct = app.two_bus_morph * 100.0f;
+    char m_lbl[40];
+    std::snprintf(m_lbl, sizeof(m_lbl), "Morph %.0f%% [%c:%s]", morph_pct, 'A' + cur_zone, app.two_bus_snaps[cur_zone].name.c_str());
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##TwoBusMorph", &morph_pct, 0.0f, 100.0f, m_lbl)) {
+        app.apply_two_bus_morph(morph_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.recall_two_bus_snapshot(0);
+        ImGui::SetTooltip("Big Dial on 2-Bus Page smoothly morphs A -> B -> C -> D!");
+    }
+
+    ImGui::EndChild(); // ##TwoBusChainCol
+
+    // ---- RIGHT COLUMN: MASTER OUT FADER (K16), TRUE PEAK/RMS METER & SINK ----
+    ImGui::SameLine(0.0f, app.sc(8.0f));
+    ImGui::BeginChild("##TwoBusOutCol", ImVec2(0.0f, sub_avail_h), false);
+    const float ow = ImGui::GetContentRegionAvail().x;
+    ImGui::TextDisabled("OUT (K16)");
+
+    const float mf_h = std::max(84.0f, ImGui::GetContentRegionAvail().y - app.sc(146.0f));
+    const float mf_w = std::max(28.0f, (ow - 28.0f) * 0.50f);
+    const float mm_w = std::max(20.0f, ow - mf_w - 6.0f);
 
     float mvol = app.mixer.master_volume();
-    if (ImGui::VSliderFloat("##mfader", ImVec2(mf_w, mf_h), &mvol, 0.0f, 1.5f, "")) {
+    if (ImGui::VSliderFloat("##mfader", ImVec2(mf_w, mf_h), &mvol, 0.0f, 1.4f, "")) {
         app.mixer.set_master_volume(mvol);
     }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -485,11 +848,13 @@ inline void render_mixer_view(GrooveApp& app) {
     ImGui::SameLine(0.0f, 6.0f);
     const float pk_l = app.master_chain->peak_l();
     const float pk_r = app.master_chain->peak_r();
-    draw_cad_stereo_meter("##m_meter", pk_l, pk_r, pk_l * 0.72f, pk_r * 0.72f, mm_w, mf_h);
+    const float rms_l = app.master_chain->rms_l();
+    const float rms_r = app.master_chain->rms_r();
+    draw_cad_stereo_meter("##m_meter", pk_l, pk_r, rms_l, rms_r, mm_w, mf_h);
 
     const float mdb = gain_to_db(mvol);
-    if (mdb <= -90.0f) ImGui::TextDisabled("  -inf dB");
-    else ImGui::TextDisabled(" %+.1f dB", mdb);
+    if (mdb <= -90.0f) ImGui::TextDisabled(" -inf dB");
+    else ImGui::TextDisabled("%+.1f dB", mdb);
 
     if (app.list_output_sinks && app.get_active_sink_display && app.set_output_sink) {
         std::string cur_sink = app.get_active_sink_display();
@@ -501,9 +866,53 @@ inline void render_mixer_view(GrooveApp& app) {
             }
             ImGui::EndCombo();
         }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Main PA Output Device (Master Out L/R)");
     }
 
-    ImGui::EndChild();
+    // ---- INDEPENDENT HEADPHONE CUE / PFL MONITOR SECTION ----
+    ImGui::Separator();
+    const bool any_cue = app.mixer.has_any_cue();
+    if (any_cue) {
+        ImGui::TextColored(ImVec4(0.06f, 0.48f, 0.64f, 1.0f), "CUE ACTIVE");
+    } else {
+        ImGui::TextDisabled("CUE / PHONES");
+    }
+    if (app.list_output_sinks && app.get_active_cue_sink_display && app.set_cue_output_sink) {
+        std::string cur_cue = app.get_active_cue_sink_display();
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::BeginCombo("##CueSink", cur_cue.c_str())) {
+            if (ImGui::Selectable("Cue: Off (Unpatched)", cur_cue == "Cue: Off")) {
+                app.set_cue_output_sink("");
+            }
+            for (const auto& [node_name, disp] : app.list_output_sinks()) {
+                const bool is_cur = (disp == cur_cue);
+                if (ImGui::Selectable(disp.c_str(), is_cur)) app.set_cue_output_sink(node_name);
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Independent Cue / Headphone Output (Cue Out L/R)\nSelect a separate headphone/interface sink to audition Cued (C) tracks privately!");
+        }
+    }
+    float cvol_pct = app.mixer.cue_volume() * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##CueVol", &cvol_pct, 0.0f, 140.0f, "Vol %.0f%%")) {
+        app.mixer.set_cue_volume(cvol_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.mixer.set_cue_volume(0.85f);
+
+    float cmix_pct = app.mixer.cue_main_mix() * 100.0f;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderFloat("##CueMix", &cmix_pct, 0.0f, 100.0f, "Main %.0f%%")) {
+        app.mixer.set_cue_main_mix(cmix_pct * 0.01f);
+    }
+    if (ImGui::IsItemHovered()) {
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.mixer.set_cue_main_mix(0.35f);
+        ImGui::SetTooltip("Headphone Cue/Main Blend: 0%% = Cued Tracks Only | 35%% = Cue over soft Main Beat | 100%% = Full Main");
+    }
+    ImGui::EndChild(); // ##TwoBusOutCol
+
+    ImGui::EndChild(); // ##MasterStrip
     ImGui::PopStyleColor();
 
     ImGui::EndChild();

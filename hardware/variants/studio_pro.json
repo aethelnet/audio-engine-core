@@ -1,0 +1,41 @@
+{
+  "id": "studio_pro",
+  "name": "Aethel Studio Pro",
+  "tagline": "4.3\" widescreen IPS, 8 macro encoders, full studio I/O & 5000mAh battery",
+  "compute": "pi_cm4",
+  "display": "ips_4_3",
+  "battery": "lipo_5000",
+  "enclosure": {
+    "style": "cnc_unibody",
+    "wall_mm": 3.0,
+    "corner_radius_mm": 5.0,
+    "pcb_thickness_mm": 1.6,
+    "faceplate_thickness_mm": 2.0,
+    "bottom_thickness_mm": 2.0,
+    "margin_x_mm": 10.0,
+    "margin_top_mm": 16.0,
+    "margin_bottom_mm": 10.0
+  },
+  "encoders": {
+    "model": "ec11_push",
+    "count": 8,
+    "placement": "right_of_display",
+    "cols": 4,
+    "labels": ["P1", "P2", "P3", "P4", "CUT", "RES", "DRV", "MIX"]
+  },
+  "transport": {
+    "model": "kailh_choc",
+    "labels": ["PLAY", "STOP", "REC", "SHIFT", "MOD", "WASM"]
+  },
+  "step_grid": {
+    "model": "kailh_choc",
+    "rows": 2,
+    "cols": 8
+  },
+  "io_top": ["usb_c_power", "trs_audio_in", "trs_audio_out", "trs_phones", "trs_midi_in", "trs_midi_out", "trs_sync"],
+  "constraints": {
+    "min_clearance_mm": 1.5,
+    "max_width_mm": null,
+    "max_height_mm": null
+  }
+}

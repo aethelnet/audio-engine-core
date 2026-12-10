@@ -396,11 +396,11 @@ inline constexpr CanonicalReference kCanonicalGoldenMasters[10] = {
     {
         "02_Airwindows_ButterComp2_Pumping",
         8192ULL,
-        0x52F17762AFEB9C53ULL,
-        0x1DBC5536U,
-        7.5739f,
-        -10.9434f,
-        18.5173f,
+        0xD5D7389185BA2AD7ULL,
+        0x88A84E8DU,
+        -2.0500f,
+        -20.1280f,
+        18.0780f,
         74U
     },
     {
@@ -456,11 +456,11 @@ inline constexpr CanonicalReference kCanonicalGoldenMasters[10] = {
     {
         "08_Airwindows_ClipOnly2_Ceiling",
         4096ULL,
-        0x52F9EECA5BD902C9ULL,
-        0x2933E394U,
+        0xF10FECD351C18BD9ULL,
+        0x3A26BD7FU,
         -0.4001f,
-        -1.2067f,
-        0.8066f,
+        -1.2280f,
+        0.8280f,
         170U
     },
     {

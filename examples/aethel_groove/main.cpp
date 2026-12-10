@@ -1,3 +1,5 @@
+#include "beatstep_hw_lab.hpp"
+#include "faderport2_hw.hpp"
 #include "fl_rack_view.hpp"
 #include "groove_state.hpp"
 #include "mixer_view.hpp"
@@ -136,10 +138,19 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                 }
                 break;
             }
-            const int raw_midi = std::clamp((app.tracker_octave + 1) * 12 + kPianoKeys[k].semitone_offset, 12, 96);
-            const int midi = aethel_groove::quantize_midi_to_scale(raw_midi, app.scale_root, app.scale_type);
+            int midi = 48;
+            if (app.is_sfz_drum_kit(active_ch)) {
+                auto inst = ch.synth->sfz().instrument();
+                if (inst && !inst->drum_keys.empty()) {
+                    midi = inst->drum_keys[static_cast<size_t>(k) % inst->drum_keys.size()];
+                }
+            } else {
+                const int raw_midi = std::clamp((app.tracker_octave + 1) * 12 + kPianoKeys[k].semitone_offset, 12, 96);
+                midi = aethel_groove::quantize_midi_to_scale(raw_midi, app.scale_root, app.scale_type);
+            }
             app.held_key_index = k;
             app.held_key_midi = midi;
+            app.set_brush_midi(midi);
             app.audition_channel(active_ch, midi, 0.90f, true);
 
             if (app.rec_armed) {
@@ -197,7 +208,8 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
         if (ImGui::IsKeyReleased(kPianoKeys[app.held_key_index].key)) {
             const bool is_synth_drone = (ch.kind == aethel_groove::ChannelKind::SynthVoice &&
                                          ch.synth && ch.synth->drone_hold.load(std::memory_order_relaxed));
-            const bool gated_voice = !is_synth_drone &&
+            const bool is_drum_sfz = app.is_sfz_drum_kit(active_ch);
+            const bool gated_voice = !is_synth_drone && !is_drum_sfz &&
                                      ((ch.kind == aethel_groove::ChannelKind::SynthVoice) ||
                                       ch.seq->is_amp_env_enabled() ||
                                       ch.seq->is_loop_clip());
@@ -462,6 +474,20 @@ int main(int argc, char** argv) {
             if (ok) app.status_banner = "Audio Output -> " + pw.active_master_sink_display_name();
             return ok;
         };
+        app.get_active_cue_sink_display = [&pw]() {
+            std::string d = pw.active_cue_sink_display_name();
+            return d.empty() ? std::string("Cue: Off") : d;
+        };
+        app.set_cue_output_sink = [&pw, &app](const std::string& node_name) {
+            if (node_name.empty()) {
+                pw.disconnect_cue_output();
+                app.status_banner = "Cue / Monitor Output -> OFF";
+                return true;
+            }
+            bool ok = pw.connect_cue_to_sink(node_name);
+            if (ok) app.status_banner = "Cue / Monitor Output -> " + pw.active_cue_sink_display_name();
+            return ok;
+        };
         app.set_audio_render_paused = [&pw](bool paused) {
             pw.set_render_paused(paused);
         };
@@ -515,6 +541,18 @@ int main(int argc, char** argv) {
         }
     }
 
+    aethel_groove::BeatStepHwLab hw_lab;
+    if (hw_lab.connect(true)) {
+        hw_lab.show_panel = true;
+        std::cout << "[Aethel Groove] BeatStep HW Lab connected: " << hw_lab.device_name << std::endl;
+    }
+
+    aethel_groove::FaderPort2Controller fp2;
+    if (fp2.connect()) {
+        fp2.show_panel = true;
+        std::cout << "[Aethel Groove] PreSonus FaderPort V2 connected: " << fp2.device_name << std::endl;
+    }
+
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
@@ -525,6 +563,9 @@ int main(int argc, char** argv) {
         // Advance bar-quantized Song Sequence Chain when Song Mode is ON + crash-safe autosave tick
         app.tick_song_sequencer();
         app.tick_autosave();
+        hw_lab.poll_and_sync(app);
+        fp2.poll_and_sync(app);
+        app.clear_hover_dial();
 
         // Global shortcuts (SPACE, ESC Panic, Renoise Transpose Ctrl/Shift/Alt+F1/F2/F11/F12, F1-F5 Views, F9 REC, Ctrl+Z/Y/S/M)
         if (!io.WantTextInput) {
@@ -602,6 +643,19 @@ int main(int argc, char** argv) {
                 else if (ImGui::IsKeyPressed(ImGuiKey_F2))  app.transpose_scope(active_ch, +1, false, true, false);
                 else if (ImGui::IsKeyPressed(ImGuiKey_F11)) app.transpose_scope(active_ch, -1, true,  true, false);
                 else if (ImGui::IsKeyPressed(ImGuiKey_F12)) app.transpose_scope(active_ch, +1, true,  true, false);
+                else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+                    const int np = app.active_track_num_pages(active_ch);
+                    if (np > 1) {
+                        app.seq_page = (app.seq_page + np - 1) % np;
+                        app.status_banner = "BeatStep Page " + std::to_string(app.seq_page + 1) + "/" + std::to_string(np);
+                    }
+                } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+                    const int np = app.active_track_num_pages(active_ch);
+                    if (np > 1) {
+                        app.seq_page = (app.seq_page + 1) % np;
+                        app.status_banner = "BeatStep Page " + std::to_string(app.seq_page + 1) + "/" + std::to_string(np);
+                    }
+                }
             } else if (!io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
                 // Clean 4-Group Hero Navigation (F1 Sequencer | F2 Instrument | F3 Mod/Auto | F4 Mixer)
                 // Remembers last sub-view when returning; pressing again toggles sub-view!
@@ -747,7 +801,14 @@ int main(int argc, char** argv) {
         float swing_pct = app.swing * 100.0f;
         if (ImGui::SliderFloat("##swg", &swing_pct, 0.0f, 75.0f, "Swg %.0f%%")) {
             app.swing = swing_pct * 0.01f;
-            app.sync_pattern_meta();
+            app.sync_swing_meta();
+        }
+        if (ImGui::IsItemHovered()) {
+            app.set_hover_dial("Swing", [](aethel_groove::GrooveApp& a, int d) -> std::string {
+                a.swing = std::clamp(a.swing + 0.02f * static_cast<float>(d), 0.0f, 0.75f);
+                a.sync_swing_meta();
+                char b[32]; std::snprintf(b, sizeof(b), "Swing %.0f%%", a.swing * 100.0f); return b;
+            });
         }
 
         // Scale Lock (Tonleiter) Selector Pill -> CAD Popup
@@ -996,12 +1057,50 @@ int main(int argc, char** argv) {
         }
         if (was_insp) ImGui::PopStyleColor(2);
 
+        ImGui::SameLine(0.0f, app.sc(6.0f));
+        const bool hw_open = hw_lab.show_panel;
+        const bool hw_conn = hw_lab.is_connected();
+        if (hw_conn) {
+            ImGui::PushStyleColor(ImGuiCol_Button, hw_open ? ImVec4(0.12f, 0.58f, 0.34f, 0.96f) : ImVec4(0.14f, 0.46f, 0.28f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else if (hw_open) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button(hw_conn ? "HW LAB ●" : "HW LAB", ImVec2(0.0f, rh))) {
+            hw_lab.show_panel = !hw_open;
+        }
+        if (hw_conn || hw_open) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Bidirectional BeatStep & Hardware Prototype Lab\nTest FULL DESK 16, AETHEL ONE (1-Dial), 3-KNOB + ARROWS & 4-KNOB POCKET live!");
+        }
+
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        const bool fp2_open = fp2.show_panel;
+        const bool fp2_conn = fp2.is_connected();
+        if (fp2_conn) {
+            ImGui::PushStyleColor(ImGuiCol_Button, fp2_open ? ImVec4(0.08f, 0.56f, 0.50f, 0.96f) : ImVec4(0.10f, 0.44f, 0.40f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else if (fp2_open) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button(fp2_conn ? "FP2 ●" : "FP2", ImVec2(0.0f, rh))) {
+            fp2.show_panel = !fp2_open;
+        }
+        if (fp2_conn || fp2_open) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Native Bidirectional PreSonus FaderPort V2\n100mm Motorized Fader + Live Automation + 25 Buttons + CAD RGB Track LEDs!");
+        }
+
         ImGui::Separator();
 
         // ====================================================================
         // MAIN FULL-HEIGHT WORKSPACE + RESPONSIVE LEFT DOCK & RIGHT INSPECTOR
         // ====================================================================
-        const float status_h = ImGui::GetTextLineHeightWithSpacing() + 4.0f;
+        const float hw_h = (hw_lab.show_panel ? app.sc(112.0f) : 0.0f)
+                         + (fp2.show_panel ? app.sc(68.0f) : 0.0f);
+        const float status_h = ImGui::GetTextLineHeightWithSpacing() + 4.0f + hw_h;
         const float work_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - status_h);
         ImGui::BeginChild("##MainWorkspaceRow", ImVec2(0.0f, work_h), false);
 
@@ -1040,6 +1139,9 @@ int main(int argc, char** argv) {
 
         ImGui::EndChild();
 
+        hw_lab.render_hw_lab_panel(app);
+        fp2.render_panel(app);
+
         ImGui::TextDisabled("Oct %d ([/])  |  %s  |  %s",
                             app.tracker_octave, app.autosave_badge.c_str(), app.status_banner.c_str());
 
@@ -1055,6 +1157,8 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
+    fp2.disconnect();
+    hw_lab.disconnect();
     app.save_autosave(true);
     app.set_playing(false);
     if (desktop_backend) desktop_backend->stop();

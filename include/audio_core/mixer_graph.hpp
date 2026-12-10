@@ -336,6 +336,10 @@ public:
     void set_solo_safe(bool safe) noexcept { m_solo_safe.store(safe, std::memory_order_relaxed); }
     [[nodiscard]] bool is_solo_safe() const noexcept { return m_solo_safe.load(std::memory_order_relaxed); }
 
+    // Pre-Fader Listen (PFL / Headphone Cue): routes track to isolated Cue Monitor Bus even when Main-Muted!
+    void set_cue(bool cue) noexcept { m_cue.store(cue, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_cue() const noexcept { return m_cue.load(std::memory_order_relaxed); }
+
     void set_dca_mask(uint8_t mask) noexcept { m_dca_mask.store(mask, std::memory_order_relaxed); }
     [[nodiscard]] uint8_t dca_mask() const noexcept { return m_dca_mask.load(std::memory_order_relaxed); }
     void assign_dca(uint8_t dca_idx, bool enable) noexcept {
@@ -416,6 +420,12 @@ public:
     }
     [[nodiscard]] dsp::ConsoleType console_type() const noexcept {
         return m_console.type();
+    }
+    void set_console_depth(float depth) noexcept {
+        m_console.set_depth(depth);
+    }
+    [[nodiscard]] float console_depth() const noexcept {
+        return m_console.depth();
     }
 
     // Insert Slots (Pre-Console EQ, Dynamics, Saturation, Wasm)
@@ -862,6 +872,7 @@ private:
     std::atomic<bool> m_mute{false};
     std::atomic<bool> m_solo{false};
     std::atomic<bool> m_solo_safe{false};
+    std::atomic<bool> m_cue{false};
     std::atomic<uint8_t> m_dca_mask{0};
     std::atomic<uint8_t> m_mute_group_mask{0};
     std::atomic<int32_t> m_target_bus{-1}; // -1 = Direct to Master, -2 = Spatial Bus
@@ -960,6 +971,10 @@ public:
     void set_solo_safe(bool safe) noexcept { m_solo_safe.store(safe, std::memory_order_relaxed); }
     [[nodiscard]] bool is_solo_safe() const noexcept { return m_solo_safe.load(std::memory_order_relaxed); }
 
+    // Pre-Fader Listen (PFL / Headphone Cue): routes track to isolated Cue Monitor Bus even when Main-Muted!
+    void set_cue(bool cue) noexcept { m_cue.store(cue, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_cue() const noexcept { return m_cue.load(std::memory_order_relaxed); }
+
     void set_target_bus(int32_t bus_id) noexcept { m_target_bus.store(bus_id, std::memory_order_relaxed); }
     [[nodiscard]] int32_t target_bus() const noexcept { return m_target_bus.load(std::memory_order_relaxed); }
     void route_to_master() noexcept { set_target_bus(kStereoMasterBusId); }
@@ -971,6 +986,12 @@ public:
     }
     [[nodiscard]] dsp::ConsoleType console_type() const noexcept {
         return m_console.type();
+    }
+    void set_console_depth(float depth) noexcept {
+        m_console.set_depth(depth);
+    }
+    [[nodiscard]] float console_depth() const noexcept {
+        return m_console.depth();
     }
 
     // Insert Slots (Bus Glue Compressor, Master Limiter, Reverb)
@@ -1063,6 +1084,7 @@ private:
     std::atomic<bool> m_mute{false};
     std::atomic<bool> m_solo{false};
     std::atomic<bool> m_solo_safe{false};
+    std::atomic<bool> m_cue{false};
     std::atomic<int32_t> m_target_bus{-1}; // -1 = Direct to Master, or target submix bus ID
     std::array<InsertSlot, kMaxBusInsertSlots> m_slots;
     dsp::ConsoleProcessor m_console;
@@ -1089,6 +1111,7 @@ public:
         : m_buffer_frames(buffer_frames), m_master_bus(0, "Master", buffer_frames),
           m_spatial_master_bus(16, buffer_frames, "Spatial Master Bus"),
           m_scratch_stereo_buffer(2, buffer_frames),
+          m_cue_buffer(2, buffer_frames),
           m_clock(sample_rate, 120.0),
           m_worker_pool(enable_multithreading ? threading::AudioWorkerPool::kAutoDetect : 0) {
         m_master_bus.set_active(true);
@@ -1585,6 +1608,24 @@ public:
     [[nodiscard]] float master_volume() const noexcept { return m_master_bus.gain(); }
     void set_master_volume(float vol) noexcept { m_master_bus.set_gain(vol); }
 
+    // Headphone Cue / Pre-Fader Listen (PFL) Monitor Bus
+    void set_cue_volume(float vol) noexcept { m_cue_volume.store(std::clamp(vol, 0.0f, 1.5f), std::memory_order_relaxed); }
+    [[nodiscard]] float cue_volume() const noexcept { return m_cue_volume.load(std::memory_order_relaxed); }
+
+    // Cue/Main Blend: 0.0 = 100% Pure Cue Tracks | 0.35 = Cue over subtle Main bed | 1.0 = Main Mix
+    void set_cue_main_mix(float mix) noexcept { m_cue_main_mix.store(std::clamp(mix, 0.0f, 1.0f), std::memory_order_relaxed); }
+    [[nodiscard]] float cue_main_mix() const noexcept { return m_cue_main_mix.load(std::memory_order_relaxed); }
+
+    [[nodiscard]] const AudioBuffer& cue_buffer() const noexcept { return m_cue_buffer; }
+    [[nodiscard]] float cue_peak_l() const noexcept { return m_cue_peak_l.load(std::memory_order_relaxed); }
+    [[nodiscard]] float cue_peak_r() const noexcept { return m_cue_peak_r.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool has_any_cue() const noexcept {
+        for (const auto& t : m_tracks) {
+            if (t && t->is_active() && t->is_cue()) return true;
+        }
+        return false;
+    }
+
     [[nodiscard]] AudioBus* get_bus(uint32_t id) noexcept {
         if (id >= 1 && id <= kMaxBuses) {
             auto* b = m_buses[id - 1].get();
@@ -1832,13 +1873,21 @@ public:
             }
         }
 
+        // Prepare isolated Headphone Cue / PFL Buffer (zero allocations!)
+        Sample* cue_buf_l = m_cue_buffer.channel(0);
+        Sample* cue_buf_r = m_cue_buffer.channel(1);
+        std::memset(cue_buf_l, 0, frames * sizeof(Sample));
+        std::memset(cue_buf_r, 0, frames * sizeof(Sample));
+
         // 3. Track Processing & Universal Routing Matrix Passes
         // Phase 3a: Track input rendering (Clips / Sequencers) & Pre-FX Taps
         for (auto& track : m_tracks) {
             if (!track->is_active()) continue;
-            bool trk_muted = is_track_effectively_muted(track.get());
-            bool trk_solo = is_track_effectively_solo(track.get());
-            if (trk_muted || (any_solo && !trk_solo && !track->is_solo_safe())) {
+            const bool trk_muted = is_track_effectively_muted(track.get());
+            const bool trk_solo  = is_track_effectively_solo(track.get());
+            const bool to_main   = !(trk_muted || (any_solo && !trk_solo && !track->is_solo_safe()));
+            const bool to_cue    = track->is_cue();
+            if (!to_main && !to_cue) {
                 track->reset_meters();
                 continue;
             }
@@ -1931,9 +1980,10 @@ public:
             auto* track = ctx->self->m_tracks[track_idx].get();
             if (!track->is_active()) return;
 
-            bool trk_muted = ctx->self->is_track_effectively_muted(track);
-            bool trk_solo = ctx->self->is_track_effectively_solo(track);
-            if (trk_muted || (ctx->any_solo && !trk_solo && !track->is_solo_safe())) {
+            const bool trk_muted = ctx->self->is_track_effectively_muted(track);
+            const bool trk_solo  = ctx->self->is_track_effectively_solo(track);
+            const bool to_main   = !(trk_muted || (ctx->any_solo && !trk_solo && !track->is_solo_safe()));
+            if (!to_main && !track->is_cue()) {
                 return;
             }
 
@@ -1972,18 +2022,33 @@ public:
             }
         }
 
-        // 3b. Vectorized Bus & Master Accumulation with Sample-Accurate Parameter Ramping
+        // 3b. Vectorized Bus, Cue (PFL) & Master Accumulation with Sample-Accurate Parameter Ramping
+        bool any_cue_active = false;
         for (auto& track : m_tracks) {
             if (!track->is_active()) continue;
-            bool trk_muted = is_track_effectively_muted(track.get());
-            bool trk_solo = is_track_effectively_solo(track.get());
-            if (trk_muted || (any_solo && !trk_solo && !track->is_solo_safe())) continue;
+            const bool trk_muted = is_track_effectively_muted(track.get());
+            const bool trk_solo  = is_track_effectively_solo(track.get());
+            const bool to_main   = !(trk_muted || (any_solo && !trk_solo && !track->is_solo_safe()));
+            const bool to_cue    = track->is_cue();
+            if (!to_main && !to_cue) continue;
 
             const Sample* trk_l = track->buffer().view().channel(0);
             const Sample* trk_r = track->buffer().view().channel(1);
+            const auto [pan_l, pan_r] = calculate_pan_gains(track->pan());
+
+            // Pre-Fader Listen (PFL) Cue Send: works even when track is Muted or fader is at 0%!
+            if (to_cue) {
+                any_cue_active = true;
+                for (uint32_t i = 0; i < frames; ++i) {
+                    cue_buf_l[i] += trk_l[i] * pan_l;
+                    cue_buf_r[i] += trk_r[i] * pan_r;
+                }
+            }
+
+            // Strictly isolate Muted/Non-Solo Cued tracks from Main PA, Submixes & Sends!
+            if (!to_main) continue;
 
             const float target_gain = compute_track_effective_gain(track.get());
-            const auto [pan_l, pan_r] = calculate_pan_gains(track->pan());
             const float target_left_gain = target_gain * pan_l;
             const float target_right_gain = target_gain * pan_r;
 
@@ -2308,6 +2373,31 @@ public:
         // Update Kinetic ODE & Airwindows Hit Record Meter on Master Output
         m_kinetic_meter.process_block(out_l, (out_master.num_channels() > 1 ? out_r : out_l), frames);
 
+        // 5b. Finalize Isolated Headphone Cue / PFL Monitor Output (Zero Leak into Master PA!)
+        {
+            const float cue_vol = m_cue_volume.load(std::memory_order_relaxed);
+            const float cue_mix = m_cue_main_mix.load(std::memory_order_relaxed);
+            const Sample* main_r_src = (out_master.num_channels() > 1) ? out_r : out_l;
+            float cpk_l = m_cue_peak_l.load(std::memory_order_relaxed) * 0.90f;
+            float cpk_r = m_cue_peak_r.load(std::memory_order_relaxed) * 0.90f;
+            const float cue_scale = any_cue_active ? (1.0f - 0.5f * cue_mix) : 0.0f;
+            const float main_scale = any_cue_active ? cue_mix : 1.0f;
+            for (uint32_t i = 0; i < frames; ++i) {
+                float cl = (cue_buf_l[i] * cue_scale + out_l[i] * main_scale) * cue_vol;
+                float cr = (cue_buf_r[i] * cue_scale + main_r_src[i] * main_scale) * cue_vol;
+                if (cl > 0.95f) cl = 0.95f + 0.05f * std::tanh((cl - 0.95f) / 0.05f);
+                else if (cl < -0.95f) cl = -0.95f + 0.05f * std::tanh((cl + 0.95f) / 0.05f);
+                if (cr > 0.95f) cr = 0.95f + 0.05f * std::tanh((cr - 0.95f) / 0.05f);
+                else if (cr < -0.95f) cr = -0.95f + 0.05f * std::tanh((cr + 0.95f) / 0.05f);
+                cue_buf_l[i] = cl;
+                cue_buf_r[i] = cr;
+                cpk_l = std::max(cpk_l, std::abs(cl));
+                cpk_r = std::max(cpk_r, std::abs(cr));
+            }
+            m_cue_peak_l.store(cpk_l, std::memory_order_relaxed);
+            m_cue_peak_r.store(cpk_r, std::memory_order_relaxed);
+        }
+
         // 6. Network AoIP Transmitter Egress (Broadcast active matrix channels to network)
         if (m_aoip_transmitter && m_aoip_transmitter->is_open()) {
             uint16_t highest_ch = 0;
@@ -2620,6 +2710,11 @@ private:
     AudioBus m_master_bus;
     dsp::MultiChannelBus m_spatial_master_bus;
     AudioBuffer m_scratch_stereo_buffer;
+    AudioBuffer m_cue_buffer;
+    std::atomic<float> m_cue_volume{0.85f};
+    std::atomic<float> m_cue_main_mix{0.35f};
+    std::atomic<float> m_cue_peak_l{0.0f};
+    std::atomic<float> m_cue_peak_r{0.0f};
 
     std::array<std::atomic<float>, kMaxDcaGroups> m_dca_gains;
     std::array<std::atomic<bool>, kMaxDcaGroups> m_dca_mutes;

@@ -102,6 +102,7 @@ set(LINK_INCLUDE_DIRS
 add_library(audio_core STATIC
     src/engine.cpp
     src/wasm_host.cpp
+    src/audio_file_loader.cpp
     backends/desktop/desktop_backend.cpp
     backends/android/aaudio_backend.cpp
 )
@@ -377,6 +378,13 @@ if (AUDIO_CORE_BUILD_GUI AND NOT ANDROID)
             glfw
             OpenGL::GL
         )
+        if (UNIX AND NOT APPLE)
+            find_library(ALSA_SEQ_LIB NAMES asound)
+            if (ALSA_SEQ_LIB)
+                target_link_libraries(aethel_groove PRIVATE ${ALSA_SEQ_LIB})
+                target_compile_definitions(aethel_groove PRIVATE AETHEL_HAS_ALSA_SEQ=1)
+            endif()
+        endif()
         if (WIN32)
             set_target_properties(aethel_groove PROPERTIES
                 OUTPUT_NAME "AethelGroove"
