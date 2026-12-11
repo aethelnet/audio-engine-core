@@ -2,9 +2,11 @@
 #include "faderport2_hw.hpp"
 #include "fl_rack_view.hpp"
 #include "groove_state.hpp"
+#include "loop_deck_view.hpp"
 #include "mixer_view.hpp"
 #include "mod_tab_view.hpp"
 #include "pattern_matrix_view.hpp"
+#include "phrase_editor_view.hpp"
 #include "sample_editor_view.hpp"
 #include "sound_and_browser.hpp"
 #include "synth_view.hpp"
@@ -124,6 +126,13 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                             app.selected_ch = active_ch;
                             app.selected_step = r;
                             app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
+                        } else if (app.view == aethel_groove::Perspective::PhraseEditor) {
+                            auto& ph = ch.seq->phrase(static_cast<size_t>(std::clamp(app.phrase_edit_slot, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1)));
+                            const int nl = std::clamp(static_cast<int>(ph.num_lines), 1, static_cast<int>(audio_core::sequencer::RtPhrase::kMaxLines));
+                            const int r = std::clamp(app.phrase_cursor_row, 0, nl - 1);
+                            const int c = std::clamp(app.phrase_cursor_col, 0, 3);
+                            ph.set_slice(static_cast<uint32_t>(r), static_cast<size_t>(c), static_cast<uint16_t>(sl_idx), 0.92f);
+                            app.phrase_cursor_row = (r + 1) % nl;
                         } else if (app.view == aethel_groove::Perspective::FlRack) {
                             app.push_undo("Enter Slice");
                             const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
@@ -175,6 +184,19 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                     app.selected_ch = active_ch;
                     app.selected_step = r;
                     app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
+                } else if (app.view == aethel_groove::Perspective::PhraseEditor) {
+                    // Enter note offset (or slice in Slices mode) right into the active Phrase cell!
+                    auto& ph = ch.seq->phrase(static_cast<size_t>(std::clamp(app.phrase_edit_slot, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1)));
+                    const int nl = std::clamp(static_cast<int>(ph.num_lines), 1, static_cast<int>(audio_core::sequencer::RtPhrase::kMaxLines));
+                    const int r = std::clamp(app.phrase_cursor_row, 0, nl - 1);
+                    const int c = std::clamp(app.phrase_cursor_col, 0, 3);
+                    if (ph.mode == audio_core::sequencer::PhraseMode::Slices) {
+                        ph.set_slice(static_cast<uint32_t>(r), static_cast<size_t>(c), static_cast<uint16_t>(k % 16), 0.90f);
+                    } else {
+                        const int off = std::clamp(midi - aethel_groove::kRootMidiNote, -36, 36);
+                        ph.set_note(static_cast<uint32_t>(r), static_cast<size_t>(c), static_cast<int8_t>(off), 0.90f);
+                    }
+                    app.phrase_cursor_row = (r + 1) % nl;
                 } else if (app.view == aethel_groove::Perspective::FlRack) {
                     // FL Rack Keyboard Step-Entry into clicked slot (auto-advances!)
                     app.push_undo("Enter FL Step");
@@ -212,7 +234,8 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
             const bool gated_voice = !is_synth_drone && !is_drum_sfz &&
                                      ((ch.kind == aethel_groove::ChannelKind::SynthVoice) ||
                                       ch.seq->is_amp_env_enabled() ||
-                                      ch.seq->is_loop_clip());
+                                      ch.seq->is_loop_clip() ||
+                                      ch.seq->active_phrase_id() > 0);
             if (gated_voice) {
                 app.release_channel(active_ch);
                 if ((app.view == aethel_groove::Perspective::FlRack ||
@@ -673,7 +696,9 @@ int main(int argc, char** argv) {
                 if (app.view == aethel_groove::Perspective::Modulation ||
                     app.view == aethel_groove::Perspective::Mixer ||
                     app.view == aethel_groove::Perspective::SampleEditor ||
-                    app.view == aethel_groove::Perspective::SynthEditor) {
+                    app.view == aethel_groove::Perspective::LoopDeck ||
+                    app.view == aethel_groove::Perspective::SynthEditor ||
+                    app.view == aethel_groove::Perspective::PhraseEditor) {
                     app.view = app.last_seq_view;
                 } else {
                     app.view = (app.view == aethel_groove::Perspective::FlRack)
@@ -949,8 +974,10 @@ int main(int argc, char** argv) {
         const bool is_trk  = (app.view == aethel_groove::Perspective::RenoiseTracker);
         const bool is_seq  = (is_fl || is_trk);
         const bool is_smp  = (app.view == aethel_groove::Perspective::SampleEditor);
+        const bool is_ld   = (app.view == aethel_groove::Perspective::LoopDeck);
         const bool is_syn  = (app.view == aethel_groove::Perspective::SynthEditor);
-        const bool is_inst = (is_smp || is_syn);
+        const bool is_phr  = (app.view == aethel_groove::Perspective::PhraseEditor);
+        const bool is_inst = (is_smp || is_ld || is_syn || is_phr);
         const bool is_mod  = (app.view == aethel_groove::Perspective::Modulation);
         const bool is_mix  = (app.view == aethel_groove::Perspective::Mixer);
 
@@ -967,20 +994,24 @@ int main(int argc, char** argv) {
         };
 
         const bool last_was_trk = (is_seq ? is_trk : (app.last_seq_view == aethel_groove::Perspective::RenoiseTracker));
-        const bool last_was_syn = (is_inst ? is_syn : (app.last_inst_view == aethel_groove::Perspective::SynthEditor));
+        const auto eff_inst = is_inst ? app.view : app.last_inst_view;
 
         const char* seq_lbl = compact_w
             ? (last_was_trk ? "SEQ:TRK" : "SEQ:FL")
             : (last_was_trk ? "SEQUENCER · TRK" : "SEQUENCER · FL");
         const char* inst_lbl = compact_w
-            ? (last_was_syn ? "INST:SYN" : "INST:SMP")
-            : (last_was_syn ? "INSTRUMENT · SYNTH" : "INSTRUMENT · SAMPLE");
+            ? (eff_inst == aethel_groove::Perspective::LoopDeck ? "INST:LOOP"
+               : (eff_inst == aethel_groove::Perspective::PhraseEditor ? "INST:PHR"
+                  : (eff_inst == aethel_groove::Perspective::SynthEditor ? "INST:SYN" : "INST:SMP")))
+            : (eff_inst == aethel_groove::Perspective::LoopDeck ? "INSTRUMENT · LOOP DECK"
+               : (eff_inst == aethel_groove::Perspective::PhraseEditor ? "INSTRUMENT · PHRASES"
+                  : (eff_inst == aethel_groove::Perspective::SynthEditor ? "INSTRUMENT · SYNTH" : "INSTRUMENT · SAMPLE")));
         const char* mod_lbl = compact_w ? "MOD" : "MOD / AUTO";
         const char* mix_lbl = compact_w ? "MIX" : "MIXER";
 
         grp_btn(seq_lbl,  is_seq,  0, "F1: Sequencer (remembers FL Rack or Tracker; press again or TAB to toggle)");
         ImGui::SameLine(0.0f, app.sc(5.0f));
-        grp_btn(inst_lbl, is_inst, 1, "F2: Instrument (remembers Sample or Synth; press again to toggle)");
+        grp_btn(inst_lbl, is_inst, 1, "F2: Instrument (cycles Sample / Loop Deck / Synth / Renoise Phrases)");
         ImGui::SameLine(0.0f, app.sc(5.0f));
         grp_btn(mod_lbl,  is_mod,  2, "F3: Modulators & Per-Pattern Automation (press again to toggle)");
         ImGui::SameLine(0.0f, app.sc(5.0f));
@@ -1123,8 +1154,12 @@ int main(int argc, char** argv) {
             aethel_groove::render_tracker_view(app);
         } else if (app.view == aethel_groove::Perspective::SampleEditor) {
             aethel_groove::render_sample_editor_view(app);
+        } else if (app.view == aethel_groove::Perspective::LoopDeck) {
+            aethel_groove::render_loop_deck_view(app);
         } else if (app.view == aethel_groove::Perspective::SynthEditor) {
             aethel_groove::render_synth_editor_view(app);
+        } else if (app.view == aethel_groove::Perspective::PhraseEditor) {
+            aethel_groove::render_phrase_editor_view(app);
         } else if (app.view == aethel_groove::Perspective::Modulation) {
             aethel_groove::render_modulation_tab(app);
         } else {

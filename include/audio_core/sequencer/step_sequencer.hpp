@@ -84,6 +84,304 @@ struct StepTrigger {
     // Sub-Step Ratcheting (Trap Rolls, Glitch Bursts, Trills)
     uint8_t ratchet_count{1};      // [1..8] 1 = single trigger, 2..8 = subdivide step into N rapid burst sub-triggers
     float ratchet_decay{1.0f};     // [0.1f .. 2.0f] velocity multiplier per ratchet sub-burst (1.0 = flat, <1.0 = decay, >1.0 = ramp)
+
+    // Renoise-Style Phrase Override (Zxx): 0 = inherit channel active phrase, 1..8 = Z01..Z08, 255 = Z00 explicit bypass
+    uint8_t phrase_id{0};
+};
+
+// ============================================================================
+// RT-Safe Fixed-Capacity Renoise Phrase Engine ("Sequencer im Sequencer")
+// Zero dynamic allocations on the audio thread! Works on Synth, SFZ, Sample & Slices.
+// ============================================================================
+enum class PhraseMode : uint8_t {
+    Transposed = 0, // Transpose phrase offsets relative to triggering note (C-3 = root)
+    Direct     = 1, // Fixed pitch relative to C-3 (ignores triggering key pitch)
+    Slices     = 2, // Each column triggers exact sample slice_id (0S01..0S32)
+    ArpUp      = 3, // Plays active unique semitones ascending, transposed by trigger key
+    ArpDown    = 4, // Plays active unique semitones descending
+    ArpUpDown  = 5, // Ping-pong arpeggio
+    ArpRandom  = 6  // Deterministic pseudo-random arpeggio across active phrase tones
+};
+
+struct PhraseSlotNote {
+    bool active{false};
+    bool note_off{false};
+    int8_t note_offset{0};       // Semitone offset [-36 .. +36]
+    uint16_t slice_id{0};        // Sample slice index [0 .. 63]
+    bool is_slice{false};        // True -> slice trigger, False -> pitched note
+    float velocity{0.9f};        // [0.05 .. 1.0]
+    float pan{0.0f};             // [-1.0 .. +1.0]
+    uint8_t probability{100};    // [0 .. 100%]
+    uint8_t ratchet{1};          // [1 .. 8] sub-line roll
+    bool reverse{false};
+    float delay{0.0f};           // [0.0 .. 0.90] fractional sub-line delay
+    float cutoff{20000.0f};      // [20 .. 20000] Hz P-lock
+};
+
+struct PhraseSlotLine {
+    static constexpr size_t kMaxCols = 4;
+    std::array<PhraseSlotNote, kMaxCols> cols{};
+
+    void clear() noexcept {
+        for (auto& c : cols) c = PhraseSlotNote{};
+    }
+};
+
+struct RtPhrase {
+    static constexpr uint32_t kMaxLines = 64;
+    char name[32]{"Phrase"};
+    uint32_t num_lines{16};      // [1 .. 64] (odd lengths like 5, 7, 11 = instant polyrhythms!)
+    uint8_t lpb{4};              // [1 .. 16] Lines Per Beat (independent of main pattern speed!)
+    uint8_t num_cols{1};         // [1 .. 4] visible/active polyphonic columns
+    bool loop{true};
+    float swing{0.0f};           // [0.0 .. 1.0]
+    float gate{0.85f};           // [0.05 .. 1.0]
+    PhraseMode mode{PhraseMode::Transposed};
+    std::array<PhraseSlotLine, kMaxLines> lines{};
+
+    void set_name(const char* s) noexcept {
+        if (!s) return;
+        size_t i = 0;
+        for (; i < sizeof(name) - 1 && s[i] != '\0'; ++i) name[i] = s[i];
+        name[i] = '\0';
+    }
+
+    void clear() noexcept {
+        for (auto& l : lines) l.clear();
+    }
+
+    [[nodiscard]] bool has_any_active() const noexcept {
+        const uint32_t n = std::min(num_lines, kMaxLines);
+        for (uint32_t i = 0; i < n; ++i) {
+            for (const auto& c : lines[i].cols) {
+                if (c.active || c.note_off) return true;
+            }
+        }
+        return false;
+    }
+
+    void set_note(uint32_t line, size_t col, int8_t offset, float vel = 0.9f,
+                  uint8_t prob = 100, uint8_t ratch = 1, bool rev = false,
+                  float dly = 0.0f, float cut = 20000.0f) noexcept {
+        if (line >= kMaxLines || col >= PhraseSlotLine::kMaxCols) return;
+        auto& n = lines[line].cols[col];
+        n = PhraseSlotNote{};
+        n.active = true;
+        n.is_slice = false;
+        n.note_offset = std::clamp<int8_t>(offset, -36, 36);
+        n.velocity = std::clamp(vel, 0.05f, 1.0f);
+        n.probability = std::min<uint8_t>(prob, 100);
+        n.ratchet = std::clamp<uint8_t>(ratch, 1, 8);
+        n.reverse = rev;
+        n.delay = std::clamp(dly, 0.0f, 0.90f);
+        n.cutoff = std::clamp(cut, 20.0f, 20000.0f);
+    }
+
+    void set_slice(uint32_t line, size_t col, uint16_t slice_id, float vel = 0.9f,
+                   uint8_t prob = 100, uint8_t ratch = 1, bool rev = false,
+                   float dly = 0.0f, float cut = 20000.0f) noexcept {
+        if (line >= kMaxLines || col >= PhraseSlotLine::kMaxCols) return;
+        auto& n = lines[line].cols[col];
+        n = PhraseSlotNote{};
+        n.active = true;
+        n.is_slice = true;
+        n.slice_id = slice_id;
+        n.velocity = std::clamp(vel, 0.05f, 1.0f);
+        n.probability = std::min<uint8_t>(prob, 100);
+        n.ratchet = std::clamp<uint8_t>(ratch, 1, 8);
+        n.reverse = rev;
+        n.delay = std::clamp(dly, 0.0f, 0.90f);
+        n.cutoff = std::clamp(cut, 20.0f, 20000.0f);
+    }
+
+    void set_off(uint32_t line, size_t col = 0) noexcept {
+        if (line >= kMaxLines || col >= PhraseSlotLine::kMaxCols) return;
+        auto& n = lines[line].cols[col];
+        n = PhraseSlotNote{};
+        n.note_off = true;
+    }
+
+    // 1-Click Renoise Phrase Generators
+    void load_preset_acid_303() noexcept {
+        clear();
+        set_name("Acid 303");
+        num_lines = 16; lpb = 4; num_cols = 1; loop = true; swing = 0.08f; gate = 0.72f;
+        mode = PhraseMode::Transposed;
+        set_note(0,  0,  0, 1.00f, 100, 1, false, 0.0f, 2200.0f);
+        set_note(2,  0, 12, 0.78f, 100, 1, false, 0.0f, 1400.0f);
+        set_note(3,  0,  0, 0.85f, 100, 1, false, 0.0f, 1100.0f);
+        set_note(6,  0,  3, 0.95f, 100, 1, false, 0.0f, 3400.0f);
+        set_note(8,  0,  7, 0.80f, 100, 1, false, 0.0f, 1600.0f);
+        set_note(10, 0, 10, 0.92f, 100, 1, false, 0.0f, 2800.0f);
+        set_note(11, 0,  7, 0.65f,  85, 1, false, 0.0f, 1200.0f);
+        set_note(14, 0, 12, 0.96f, 100, 2, false, 0.0f, 4200.0f);
+    }
+
+    void load_preset_polyrhythm_7() noexcept {
+        clear();
+        set_name("Poly 7/16");
+        num_lines = 7; lpb = 4; num_cols = 1; loop = true; swing = 0.0f; gate = 0.78f;
+        mode = PhraseMode::Transposed;
+        set_note(0, 0,  0, 0.98f);
+        set_note(2, 0,  7, 0.82f);
+        set_note(3, 0, 10, 0.72f);
+        set_note(5, 0, 12, 0.90f);
+        set_note(6, 0,  3, 0.68f, 80);
+    }
+
+    void load_preset_chord_arp() noexcept {
+        clear();
+        set_name("Min9 Arp 6LPB");
+        num_lines = 8; lpb = 6; num_cols = 1; loop = true; swing = 0.0f; gate = 0.82f;
+        mode = PhraseMode::Transposed;
+        const int8_t notes[8] = {0, 3, 7, 10, 14, 10, 7, 3};
+        for (uint32_t i = 0; i < 8; ++i) {
+            set_note(i, 0, notes[i], (i == 0 || i == 4) ? 0.96f : 0.78f);
+        }
+    }
+
+    void load_preset_breakbeat(uint16_t num_slices = 8) noexcept {
+        clear();
+        set_name("Break Chop");
+        num_lines = 16; lpb = 4; num_cols = 1; loop = true; swing = 0.14f; gate = 0.98f;
+        mode = PhraseMode::Slices;
+        const uint16_t ns = std::max<uint16_t>(1, num_slices);
+        const uint16_t seq[8] = {0, 2, 1, 3, 4, 2, 6, 5};
+        for (uint32_t i = 0; i < 8; ++i) {
+            set_slice(i * 2, 0, seq[i] % ns, (i % 2 == 0) ? 0.95f : 0.82f, 100, (i == 7) ? 2 : 1, (i == 6));
+        }
+    }
+
+    void load_preset_dub_skank() noexcept {
+        clear();
+        set_name("Dub Skank");
+        num_lines = 16; lpb = 4; num_cols = 3; loop = true; swing = 0.12f; gate = 0.35f;
+        mode = PhraseMode::Transposed;
+        const uint32_t hits[2] = {4, 12};
+        for (uint32_t h : hits) {
+            set_note(h, 0,  0, 0.90f);
+            set_note(h, 1,  3, 0.84f);
+            set_note(h, 2,  7, 0.82f);
+        }
+        set_note(15, 0, 10, 0.65f, 70);
+    }
+
+    void load_preset_drill_roll() noexcept {
+        clear();
+        set_name("Drill 8LPB");
+        num_lines = 16; lpb = 8; num_cols = 1; loop = true; swing = 0.0f; gate = 0.65f;
+        mode = PhraseMode::Transposed;
+        set_note(0,  0, 0, 0.98f);
+        set_note(3,  0, 0, 0.72f);
+        set_note(6,  0, 0, 0.85f);
+        set_note(10, 0, 0, 0.68f, 90, 2);
+        set_note(12, 0, 0, 0.92f, 100, 3);
+        set_note(15, 0, 0, 0.60f, 80, 2, true);
+    }
+};
+
+// ============================================================================
+// RT-Safe Dedicated Long-Sample & Loop Deck ("Timeline-Anchored Loop/Clip Deck")
+// - Continuous Playhead-Follow / Seek-Anywhere across 0.5..32 bars
+// - Non-Destructive Slice Re-Arranger (swap, mute, reverse, pitch, stutter per slot)
+// - Live Octatrack-style Phase Slip-Shift without destructive WAV editing
+// ============================================================================
+struct LoopDeckSlot {
+    uint8_t source_slice{0};     // Which slice of the source clip plays in this timeline slot
+    bool muted{false};
+    bool reverse{false};
+    int8_t pitch_semi{0};        // [-12 .. +12] semitones per slice
+    float gain{1.0f};            // [0.0 .. 1.5]
+    uint8_t stutter{1};          // 1, 2, or 4 rapid slice repeats inside this slot
+    float filter_cutoff{20000.0f}; // [120 .. 20000] Hz
+};
+
+struct LoopDeckConfig {
+    static constexpr uint8_t kMaxSlots = 32;
+    bool enabled{false};
+    float loop_bars{4.0f};       // Musical span in bars (0.5, 1, 2, 4, 8, 16, 32)
+    uint8_t num_slices{8};       // Number of timeline slots / slices (4, 8, 16, 32)
+    bool use_clip_transients{false}; // False = equal beat grid, True = AudioClip transient slices
+    float slip_beats{0.0f};      // Phase rotation in beats (-16 .. +16, step 0.25 = 1/16th)
+    std::array<LoopDeckSlot, kMaxSlots> slots{};
+
+    LoopDeckConfig() noexcept {
+        reset_linear(8);
+    }
+
+    void reset_linear(uint8_t count) noexcept {
+        num_slices = std::clamp<uint8_t>(count, 1, kMaxSlots);
+        for (uint8_t i = 0; i < kMaxSlots; ++i) {
+            slots[i] = LoopDeckSlot{};
+            slots[i].source_slice = i % num_slices;
+        }
+    }
+
+    void reverse_order() noexcept {
+        const uint8_t n = std::clamp<uint8_t>(num_slices, 1, kMaxSlots);
+        for (uint8_t i = 0; i < n / 2; ++i) {
+            std::swap(slots[i], slots[n - 1 - i]);
+        }
+    }
+
+    void mirror_half() noexcept {
+        const uint8_t n = std::clamp<uint8_t>(num_slices, 2, kMaxSlots);
+        const uint8_t half = n / 2;
+        for (uint8_t i = 0; i < half; ++i) {
+            slots[half + i] = slots[half - 1 - i];
+        }
+    }
+
+    void half_time_chop() noexcept {
+        const uint8_t n = std::clamp<uint8_t>(num_slices, 2, kMaxSlots);
+        for (uint8_t i = 0; i < n; ++i) {
+            slots[i].source_slice = (i / 2) % n;
+            slots[i].muted = false;
+            slots[i].stutter = (i % 2 == 1) ? 2 : 1;
+        }
+    }
+
+    void drop_odd_slots() noexcept {
+        const uint8_t n = std::clamp<uint8_t>(num_slices, 2, kMaxSlots);
+        for (uint8_t i = 0; i < n; ++i) {
+            slots[i].muted = (i % 2 == 1);
+        }
+    }
+
+    void shuffle(uint32_t seed) noexcept {
+        const uint8_t n = std::clamp<uint8_t>(num_slices, 2, kMaxSlots);
+        uint32_t s = seed ? seed : 0x9E3779B9u;
+        for (uint8_t i = n - 1; i > 0; --i) {
+            s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+            const uint8_t j = static_cast<uint8_t>(s % (i + 1u));
+            std::swap(slots[i].source_slice, slots[j].source_slice);
+        }
+    }
+
+    void export_to_phrase(RtPhrase& dst) const noexcept {
+        dst.clear();
+        dst.set_name("Loop Deck Chop");
+        const uint8_t n = std::clamp<uint8_t>(num_slices, 1, kMaxSlots);
+        dst.num_lines = n;
+        const double beats_total = std::max(0.5, static_cast<double>(loop_bars) * 4.0);
+        const double lpb_est = std::round(static_cast<double>(n) / beats_total);
+        dst.lpb = static_cast<uint8_t>(std::clamp(static_cast<int>(lpb_est), 1, 16));
+        dst.num_cols = 1;
+        dst.loop = true;
+        dst.swing = 0.0f;
+        dst.gate = 0.99f;
+        dst.mode = PhraseMode::Slices;
+        for (uint8_t i = 0; i < n; ++i) {
+            const auto& sl = slots[i];
+            if (sl.muted) {
+                dst.set_off(i, 0);
+            } else {
+                dst.set_slice(i, sl.source_slice, std::clamp(sl.gain, 0.05f, 1.0f),
+                              100, std::clamp<uint8_t>(sl.stutter, 1, 4), sl.reverse,
+                              0.0f, sl.filter_cutoff);
+            }
+        }
+    }
 };
 
 struct Pattern {
@@ -259,6 +557,7 @@ public:
 class StepSequencer {
 public:
     static constexpr size_t kMaxPatterns = 32;
+    static constexpr size_t kMaxPhrases = 8;
     static constexpr uint32_t kMicroFadeFrames = 64; // ~1.33 ms @ 48kHz for zero clicks
 
     struct ManualTrigger {
@@ -280,12 +579,25 @@ public:
         uint32_t sample_offset{0};
         uint32_t custom_start{0};
         uint32_t custom_end{0};
+        bool bypass_phrase{false};
     };
 
     explicit StepSequencer(std::shared_ptr<sampling::AudioClip> clip = nullptr)
         : m_clip(std::move(clip)), m_manual_queue(64) {
         for (auto& pat : m_patterns) {
             pat.clear();
+        }
+        // Pre-seed useful Renoise Phrase slots Z01..Z04 (channel defaults to OFF = 0 until user activates!)
+        m_phrases[0].load_preset_acid_303();
+        m_phrases[1].load_preset_polyrhythm_7();
+        m_phrases[2].load_preset_chord_arp();
+        m_phrases[3].load_preset_breakbeat(8);
+        for (size_t i = 4; i < kMaxPhrases; ++i) {
+            m_phrases[i].clear();
+            char nm[16];
+            nm[0] = 'P'; nm[1] = 'h'; nm[2] = 'r'; nm[3] = ' ';
+            nm[4] = 'Z'; nm[5] = '0'; nm[6] = static_cast<char>('1' + i); nm[7] = '\0';
+            m_phrases[i].set_name(nm);
         }
     }
 
@@ -664,7 +976,95 @@ public:
         if (m_synth_engine) {
             m_synth_engine->panic();
         }
+        m_phrase_playing = false;
+        m_phrase_running_id = 0;
+        m_phrase_sample_pos = 0.0;
+        m_phrase_live_line.store(-1, std::memory_order_relaxed);
+        m_loop_deck_was_playing = false;
+        m_loop_deck_expected_pos = -1;
+        m_loop_deck_live_slot.store(-1, std::memory_order_relaxed);
+        m_loop_deck_live_phase.store(0.0f, std::memory_order_relaxed);
         m_current_step.store(0, std::memory_order_relaxed);
+    }
+
+    // ---- RT-Safe Renoise Phrase Bank API (Z01..Z08) ----
+    [[nodiscard]] RtPhrase& phrase(size_t idx) noexcept { return m_phrases[idx % kMaxPhrases]; }
+    [[nodiscard]] const RtPhrase& phrase(size_t idx) const noexcept { return m_phrases[idx % kMaxPhrases]; }
+    void set_active_phrase_id(uint8_t pid) noexcept {
+        const uint8_t clamped = (pid <= kMaxPhrases) ? pid : 0;
+        m_active_phrase_id.store(clamped, std::memory_order_relaxed);
+        if (clamped == 0) {
+            m_phrase_playing = false;
+            m_phrase_live_line.store(-1, std::memory_order_relaxed);
+        }
+    }
+    [[nodiscard]] uint8_t active_phrase_id() const noexcept {
+        return m_active_phrase_id.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] int32_t phrase_live_line() const noexcept {
+        return m_phrase_live_line.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool is_phrase_playing() const noexcept { return m_phrase_playing; }
+    void stop_phrase() noexcept {
+        m_phrase_playing = false;
+        m_phrase_running_id = 0;
+        m_phrase_live_line.store(-1, std::memory_order_relaxed);
+    }
+
+    bool trigger_manual_raw(uint32_t slice_id, float velocity = 1.0f, float pitch_ratio = 1.0f,
+                            bool reverse = false, uint32_t custom_start = 0, uint32_t custom_end = 0) noexcept {
+        ManualTrigger t{};
+        t.slice_id = slice_id;
+        t.velocity = std::clamp(velocity, 0.0f, 1.5f);
+        t.pitch_ratio = std::clamp(pitch_ratio, 0.0625f, 16.0f);
+        t.reverse = reverse;
+        t.custom_start = custom_start;
+        t.custom_end = custom_end;
+        t.bypass_phrase = true;
+        return m_manual_queue.try_push(t);
+    }
+
+    // ---- RT-Safe Long-Sample Loop Deck API ----
+    [[nodiscard]] LoopDeckConfig& loop_deck() noexcept { return m_loop_deck; }
+    [[nodiscard]] const LoopDeckConfig& loop_deck() const noexcept { return m_loop_deck; }
+    void set_loop_deck_enabled(bool en) noexcept {
+        m_loop_deck.enabled = en;
+        if (!en) {
+            m_loop_deck_was_playing = false;
+            m_loop_deck_expected_pos = -1;
+            m_loop_deck_live_slot.store(-1, std::memory_order_relaxed);
+            m_loop_deck_live_phase.store(0.0f, std::memory_order_relaxed);
+        }
+    }
+    [[nodiscard]] bool is_loop_deck_enabled() const noexcept { return m_loop_deck.enabled; }
+    [[nodiscard]] int32_t loop_deck_live_slot() const noexcept {
+        return m_loop_deck_live_slot.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] float loop_deck_live_phase() const noexcept {
+        return m_loop_deck_live_phase.load(std::memory_order_relaxed);
+    }
+
+    void resolve_loop_deck_slice_range(uint8_t slice_idx, uint32_t& out_s, uint32_t& out_e) const noexcept {
+        if (!m_clip || m_clip->num_frames() == 0) { out_s = 0; out_e = 0; return; }
+        const uint32_t nf = m_clip->num_frames();
+        const uint32_t rs = std::min(m_sample_start_frame.load(std::memory_order_relaxed), nf > 1u ? nf - 1u : 0u);
+        const uint32_t re_raw = m_sample_end_frame.load(std::memory_order_relaxed);
+        const uint32_t re = (re_raw > rs && re_raw <= nf) ? re_raw : nf;
+        const uint32_t active_nf = (re > rs) ? (re - rs) : nf;
+
+        if (m_loop_deck.use_clip_transients && !m_clip->slices().empty()) {
+            const auto& cls = m_clip->slices();
+            const size_t idx = static_cast<size_t>(slice_idx) % cls.size();
+            out_s = std::clamp(cls[idx].start_frame, rs, re > 1u ? re - 1u : rs);
+            out_e = std::clamp(cls[idx].end_frame, out_s + 1u, re);
+            return;
+        }
+        const uint32_t n = std::clamp<uint32_t>(m_loop_deck.num_slices, 1u, static_cast<uint32_t>(LoopDeckConfig::kMaxSlots));
+        const uint32_t idx = static_cast<uint32_t>(slice_idx) % n;
+        const uint64_t s_off = (static_cast<uint64_t>(active_nf) * idx) / n;
+        const uint64_t e_off = (static_cast<uint64_t>(active_nf) * (idx + 1u)) / n;
+        out_s = rs + static_cast<uint32_t>(s_off);
+        out_e = std::max(out_s + 1u, std::min(re, rs + static_cast<uint32_t>(e_off)));
     }
 
     [[nodiscard]] bool is_voice_active() const noexcept {
@@ -757,8 +1157,19 @@ public:
         const bool bpm_sync_on = m_bpm_sync_enabled.load(std::memory_order_relaxed);
         const float base_bpm = m_sample_base_bpm.load(std::memory_order_relaxed);
         const float sync_bars = m_beat_sync_bars.load(std::memory_order_relaxed);
+        const bool loop_deck_active = (!m_live_synth_enabled.load(std::memory_order_relaxed) &&
+                                       m_clip && m_clip->num_frames() > 0 && m_loop_deck.enabled);
         if (!m_live_synth_enabled.load(std::memory_order_relaxed) && m_clip && m_clip->num_frames() > 0) {
-            if (bpm_sync_on && base_bpm > 10.0f && spb > 1.0) {
+            if (loop_deck_active) {
+                const uint32_t nf = m_clip->num_frames();
+                const uint32_t rs = std::min(m_sample_start_frame.load(std::memory_order_relaxed), nf);
+                const uint32_t re_raw = m_sample_end_frame.load(std::memory_order_relaxed);
+                const uint32_t re = (re_raw > rs && re_raw <= nf) ? re_raw : nf;
+                const uint32_t active_frames = (re > rs) ? (re - rs) : nf;
+                const double target_engine_samples = std::max(0.25, static_cast<double>(m_loop_deck.loop_bars)) * 4.0 * std::max(1.0, spb);
+                const double clip_engine_samples = static_cast<double>(active_frames) / std::max(1e-6, base_rate_ratio);
+                sync_mult = std::clamp(clip_engine_samples / target_engine_samples, 0.125, 8.0);
+            } else if (bpm_sync_on && base_bpm > 10.0f && spb > 1.0) {
                 const double song_bpm = (60.0 * static_cast<double>(engine_sr)) / spb;
                 sync_mult = std::clamp(song_bpm / static_cast<double>(base_bpm), 0.25, 4.0);
             } else if (sync_bars > 0.001f) {
@@ -791,13 +1202,128 @@ public:
             float send_b{0.0f};
             bool reverse{false};
             bool is_note_off{false};
+            bool is_panic{false};
+            uint8_t phrase_id{0};
+            uint32_t custom_start{0};
+            uint32_t custom_end{0};
+            bool from_manual{false};
         };
 
-        static constexpr size_t kMaxPendingTriggers = 32;
+        static constexpr size_t kMaxPendingTriggers = 64;
         PendingTrigger pending[kMaxPendingTriggers];
         size_t num_pending = 0;
 
-        if (clock_playing && step_dur > 1.0 && active_pattern.num_steps > 0) {
+        auto push_pending = [&](const PendingTrigger& ev) noexcept {
+            if (num_pending < kMaxPendingTriggers) {
+                pending[num_pending++] = ev;
+            }
+        };
+
+        // 3a-0. Dedicated Long-Sample Loop Deck (Playhead-Follow + Non-Destructive Slice Re-Arranger + Slip-Shift!)
+        if (loop_deck_active) {
+            if (clock_playing && spb > 1.0) {
+                const double loop_beats = std::max(0.25, static_cast<double>(m_loop_deck.loop_bars)) * 4.0;
+                const double loop_samples = loop_beats * spb;
+                const uint32_t N = std::clamp<uint32_t>(m_loop_deck.num_slices, 1u, static_cast<uint32_t>(LoopDeckConfig::kMaxSlots));
+                const double slot_samples = loop_samples / static_cast<double>(N);
+                const double slip_samples = static_cast<double>(m_loop_deck.slip_beats) * spb;
+                const double pos0 = static_cast<double>(start_pos) + slip_samples;
+
+                auto fmod_pos = [](double x, double period) noexcept -> double {
+                    double r = std::fmod(x, period);
+                    if (r < 0.0) r += period;
+                    return r;
+                };
+
+                const double phase_in_loop = fmod_pos(pos0, loop_samples);
+                const uint32_t cur_slot = std::min(N - 1u, static_cast<uint32_t>(phase_in_loop / std::max(1.0, slot_samples)));
+                m_loop_deck_live_slot.store(static_cast<int32_t>(cur_slot), std::memory_order_relaxed);
+                m_loop_deck_live_phase.store(static_cast<float>(phase_in_loop / std::max(1.0, loop_samples)), std::memory_order_relaxed);
+
+                const bool jumped = (m_loop_deck_expected_pos >= 0 &&
+                                     std::llabs(static_cast<int64_t>(start_pos) - m_loop_deck_expected_pos) > static_cast<int64_t>(frames * 2));
+                const bool slip_changed = (std::abs(m_loop_deck.slip_beats - m_loop_deck_last_slip) > 1e-4f);
+                const bool need_sync = (!m_loop_deck_was_playing || jumped || slip_changed);
+
+                auto emit_loop_slot = [&](uint32_t frame_off, uint32_t slot_idx, double frac_in_sub) noexcept {
+                    const auto& sl = m_loop_deck.slots[slot_idx % N];
+                    if (sl.muted) {
+                        PendingTrigger off{};
+                        off.frame_offset = frame_off;
+                        off.is_note_off = true;
+                        push_pending(off);
+                        return;
+                    }
+                    uint32_t src_s = 0, src_e = 0;
+                    resolve_loop_deck_slice_range(sl.source_slice, src_s, src_e);
+                    if (src_e <= src_s) return;
+                    const uint32_t span = src_e - src_s;
+                    const uint32_t skip = static_cast<uint32_t>(std::clamp(frac_in_sub, 0.0, 0.995) * static_cast<double>(span));
+                    uint32_t cs = src_s;
+                    uint32_t ce = src_e;
+                    if (sl.reverse) {
+                        ce = (src_e > src_s + skip + 1u) ? (src_e - skip) : (src_s + 1u);
+                    } else {
+                        cs = std::min(src_e - 1u, src_s + skip);
+                    }
+                    PendingTrigger t{};
+                    t.frame_offset = frame_off;
+                    t.slice_id = sl.source_slice;
+                    t.velocity = std::clamp(sl.gain, 0.01f, 1.5f);
+                    t.pitch_ratio = std::pow(2.0f, static_cast<float>(std::clamp<int>(sl.pitch_semi, -12, 12)) / 12.0f);
+                    t.reverse = sl.reverse;
+                    t.filter_cutoff = std::clamp(sl.filter_cutoff, 120.0f, 20000.0f);
+                    t.custom_start = cs;
+                    t.custom_end = ce;
+                    push_pending(t);
+                };
+
+                bool fired_frame0 = false;
+                if (need_sync) {
+                    const auto& sl = m_loop_deck.slots[cur_slot];
+                    const uint8_t stut = std::clamp<uint8_t>(sl.stutter, 1, 4);
+                    const double in_slot = phase_in_loop - static_cast<double>(cur_slot) * slot_samples;
+                    const double frac = std::clamp(in_slot / std::max(1.0, slot_samples), 0.0, 0.995);
+                    const double sub_frac = std::fmod(frac * static_cast<double>(stut), 1.0);
+                    emit_loop_slot(0, cur_slot, sub_frac);
+                    fired_frame0 = true;
+                }
+
+                const int64_t k_min = static_cast<int64_t>(std::floor(pos0 / slot_samples));
+                const int64_t k_max = static_cast<int64_t>(std::floor((pos0 + static_cast<double>(frames)) / slot_samples));
+                for (int64_t K = k_min; K <= k_max && num_pending < kMaxPendingTriggers; ++K) {
+                    const uint32_t s_idx = static_cast<uint32_t>(((K % static_cast<int64_t>(N)) + static_cast<int64_t>(N)) % static_cast<int64_t>(N));
+                    const auto& sl = m_loop_deck.slots[s_idx];
+                    const uint8_t stut = std::clamp<uint8_t>(sl.stutter, 1, 4);
+                    const double sub_len = slot_samples / static_cast<double>(stut);
+                    for (uint8_t r = 0; r < stut && num_pending < kMaxPendingTriggers; ++r) {
+                        const double trig_pos = static_cast<double>(K) * slot_samples + static_cast<double>(r) * sub_len;
+                        if (trig_pos >= pos0 && trig_pos < pos0 + static_cast<double>(frames)) {
+                            const uint32_t f_off = static_cast<uint32_t>(std::clamp(
+                                static_cast<long long>(std::llround(trig_pos - pos0)), 0LL, static_cast<long long>(frames - 1)));
+                            if (fired_frame0 && f_off == 0) continue;
+                            emit_loop_slot(f_off, s_idx, 0.0);
+                        }
+                    }
+                }
+
+                m_loop_deck_was_playing = true;
+                m_loop_deck_expected_pos = static_cast<int64_t>(start_pos + frames);
+                m_loop_deck_last_slip = m_loop_deck.slip_beats;
+            } else if (m_loop_deck_was_playing) {
+                PendingTrigger off{};
+                off.frame_offset = 0;
+                off.is_note_off = true;
+                push_pending(off);
+                m_loop_deck_was_playing = false;
+                m_loop_deck_expected_pos = -1;
+                m_loop_deck_live_slot.store(-1, std::memory_order_relaxed);
+                m_loop_deck_live_phase.store(0.0f, std::memory_order_relaxed);
+            }
+        }
+
+        // 3a-1. Main Pattern Step Triggers (skipped while Loop Deck owns continuous timeline playback)
+        if (!loop_deck_active && clock_playing && step_dur > 1.0 && active_pattern.num_steps > 0) {
             const uint32_t N = active_pattern.num_steps;
             const float pat_swing = std::clamp(active_pattern.swing, 0.0f, 1.0f);
 
@@ -860,24 +1386,25 @@ public:
                         if (r_trig_sample >= static_cast<int64_t>(start_pos) &&
                             r_trig_sample < static_cast<int64_t>(start_pos + frames)) {
                             const uint32_t f_idx = static_cast<uint32_t>(r_trig_sample - start_pos);
-                            pending[num_pending++] = PendingTrigger{
-                                .frame_offset = f_idx,
-                                .slice_id = step.slice_id,
-                                .velocity = std::clamp(cur_vel, 0.01f, 1.0f),
-                                .pitch_ratio = step.pitch_ratio,
-                                .pan = step.pan,
-                                .choke_group = step.choke_group,
-                                .filter_cutoff = step.filter_cutoff,
-                                .filter_res = step.filter_res,
-                                .filter_type = step.filter_type,
-                                .decay_ms = (r_count > 1 && step.decay_ms <= 0.0f)
-                                            ? static_cast<float>((sub_dur / static_cast<double>(engine_sr)) * 1000.0)
-                                            : step.decay_ms,
-                                .drive = step.drive,
-                                .send_a = step.send_a,
-                                .send_b = step.send_b,
-                                .reverse = step.reverse
-                            };
+                            PendingTrigger pt{};
+                            pt.frame_offset = f_idx;
+                            pt.slice_id = step.slice_id;
+                            pt.velocity = std::clamp(cur_vel, 0.01f, 1.0f);
+                            pt.pitch_ratio = step.pitch_ratio;
+                            pt.pan = step.pan;
+                            pt.choke_group = step.choke_group;
+                            pt.filter_cutoff = step.filter_cutoff;
+                            pt.filter_res = step.filter_res;
+                            pt.filter_type = step.filter_type;
+                            pt.decay_ms = (r_count > 1 && step.decay_ms <= 0.0f)
+                                        ? static_cast<float>((sub_dur / static_cast<double>(engine_sr)) * 1000.0)
+                                        : step.decay_ms;
+                            pt.drive = step.drive;
+                            pt.send_a = step.send_a;
+                            pt.send_b = step.send_b;
+                            pt.reverse = step.reverse;
+                            pt.phrase_id = step.phrase_id;
+                            pending[num_pending++] = pt;
                         }
                         cur_vel = std::clamp(cur_vel * step.ratchet_decay, 0.01f, 1.0f);
                     }
@@ -898,6 +1425,284 @@ public:
                     }
                 }
             }
+        }
+
+        // 3a-2. RT-Safe Renoise Phrase Expansion ("Sequencer im Sequencer"!)
+        // Expands channel-active or Z01..Z08 step-overridden phrases into sample-accurate triggers
+        // for BOTH live keyboard/MIDI jamming AND main-sequencer steps!
+        const uint8_t chan_phrase_id = m_active_phrase_id.load(std::memory_order_relaxed);
+        bool any_step_phrase = false;
+        for (size_t p = 0; p < num_pending; ++p) {
+            if (pending[p].phrase_id > 0 && pending[p].phrase_id <= kMaxPhrases) {
+                any_step_phrase = true;
+                break;
+            }
+        }
+        if (!loop_deck_active && (chan_phrase_id > 0 || any_step_phrase || m_phrase_playing)) {
+            // Stop pattern-launched phrases cleanly when transport stops
+            if (!clock_playing && m_phrase_playing && m_phrase_from_pattern) {
+                m_phrase_playing = false;
+                m_phrase_running_id = 0;
+                m_phrase_live_line.store(-1, std::memory_order_relaxed);
+                PendingTrigger off{};
+                off.frame_offset = 0;
+                off.is_note_off = true;
+                push_pending(off);
+            }
+
+            // Drain manual triggers into unified timeline (so live keyboard triggers phrases at sample 0!)
+            ManualTrigger manual_ev;
+            while (m_manual_queue.try_pop(manual_ev)) {
+                PendingTrigger mt{};
+                mt.frame_offset = std::min(manual_ev.sample_offset, frames > 0 ? frames - 1u : 0u);
+                mt.slice_id = manual_ev.slice_id;
+                mt.velocity = manual_ev.velocity;
+                mt.pitch_ratio = manual_ev.pitch_ratio;
+                mt.pan = manual_ev.pan;
+                mt.choke_group = manual_ev.choke_group;
+                mt.filter_cutoff = manual_ev.cutoff;
+                mt.filter_res = manual_ev.res;
+                mt.filter_type = manual_ev.filter_type;
+                mt.decay_ms = manual_ev.decay_ms;
+                mt.drive = manual_ev.drive;
+                mt.send_a = manual_ev.send_a;
+                mt.send_b = manual_ev.send_b;
+                mt.reverse = manual_ev.reverse;
+                mt.is_note_off = manual_ev.is_note_off;
+                mt.is_panic = manual_ev.is_panic;
+                mt.custom_start = manual_ev.custom_start;
+                mt.custom_end = manual_ev.custom_end;
+                mt.phrase_id = manual_ev.bypass_phrase ? 255u : 0u;
+                mt.from_manual = true;
+                push_pending(mt);
+            }
+
+            // Sort incoming triggers monotonically by frame_offset (insertion sort, zero alloc)
+            for (size_t a = 1; a < num_pending; ++a) {
+                PendingTrigger key = pending[a];
+                size_t b = a;
+                while (b > 0 && pending[b - 1].frame_offset > key.frame_offset) {
+                    pending[b] = pending[b - 1];
+                    --b;
+                }
+                pending[b] = key;
+            }
+
+            PendingTrigger expanded[kMaxPendingTriggers];
+            size_t num_expanded = 0;
+            auto push_exp = [&](const PendingTrigger& ev) noexcept {
+                if (num_expanded < kMaxPendingTriggers) expanded[num_expanded++] = ev;
+            };
+
+            auto advance_phrase_segment = [&](uint32_t seg_start, uint32_t seg_end) noexcept {
+                if (!m_phrase_playing || m_phrase_running_id == 0 || m_phrase_running_id > kMaxPhrases || seg_end <= seg_start) {
+                    return;
+                }
+                const auto& ph = m_phrases[m_phrase_running_id - 1u];
+                const uint32_t n_lines = std::clamp<uint32_t>(ph.num_lines, 1u, RtPhrase::kMaxLines);
+                const uint8_t lpb = std::clamp<uint8_t>(ph.lpb, 1u, 16u);
+                const double p_step_dur = std::max(1.0, spb / static_cast<double>(lpb));
+                const double seg_len = static_cast<double>(seg_end - seg_start);
+                const double p0 = m_phrase_sample_pos;
+                const double p1 = p0 + seg_len;
+
+                // Build Arp semitone table on stack if using an Arp mode (zero alloc!)
+                int8_t arp_tones[RtPhrase::kMaxLines];
+                size_t arp_count = 0;
+                const bool is_arp = (ph.mode == PhraseMode::ArpUp || ph.mode == PhraseMode::ArpDown ||
+                                     ph.mode == PhraseMode::ArpUpDown || ph.mode == PhraseMode::ArpRandom);
+                if (is_arp) {
+                    for (uint32_t li = 0; li < n_lines && arp_count < RtPhrase::kMaxLines; ++li) {
+                        for (size_t ci = 0; ci < PhraseSlotLine::kMaxCols && arp_count < RtPhrase::kMaxLines; ++ci) {
+                            const auto& cn = ph.lines[li].cols[ci];
+                            if (!cn.active || cn.is_slice) continue;
+                            bool dup = false;
+                            for (size_t k = 0; k < arp_count; ++k) {
+                                if (arp_tones[k] == cn.note_offset) { dup = true; break; }
+                            }
+                            if (!dup) arp_tones[arp_count++] = cn.note_offset;
+                        }
+                    }
+                    // Insertion sort ascending
+                    for (size_t a = 1; a < arp_count; ++a) {
+                        int8_t key = arp_tones[a];
+                        size_t b = a;
+                        while (b > 0 && arp_tones[b - 1] > key) { arp_tones[b] = arp_tones[b - 1]; --b; }
+                        arp_tones[b] = key;
+                    }
+                }
+
+                const int64_t l_min = std::max<int64_t>(0, static_cast<int64_t>(std::floor(p0 / p_step_dur)) - 1);
+                const int64_t l_max = static_cast<int64_t>(std::ceil(p1 / p_step_dur));
+
+                for (int64_t L = l_min; L <= l_max && num_expanded < kMaxPendingTriggers; ++L) {
+                    if (!ph.loop && L >= static_cast<int64_t>(n_lines)) {
+                        const double end_smp = static_cast<double>(n_lines) * p_step_dur;
+                        if (end_smp >= p0 && end_smp < p1) {
+                            PendingTrigger off{};
+                            off.frame_offset = seg_start + static_cast<uint32_t>(std::clamp(
+                                static_cast<long long>(std::llround(end_smp - p0)), 0LL, static_cast<long long>(seg_end - seg_start - 1)));
+                            off.is_note_off = true;
+                            push_exp(off);
+                            m_phrase_playing = false;
+                            m_phrase_live_line.store(-1, std::memory_order_relaxed);
+                        }
+                        break;
+                    }
+                    const uint32_t line_idx = static_cast<uint32_t>(L % static_cast<int64_t>(n_lines));
+                    const double sw_off = ((L & 1) == 1) ? (static_cast<double>(std::clamp(ph.swing, 0.0f, 1.0f)) * 0.5) : 0.0;
+                    const double base_smp = (static_cast<double>(L) + sw_off) * p_step_dur;
+
+                    if (base_smp >= p0 && base_smp < p1) {
+                        m_phrase_live_line.store(static_cast<int32_t>(line_idx), std::memory_order_relaxed);
+                    }
+
+                    if (is_arp && arp_count > 0) {
+                        if (base_smp >= p0 && base_smp < p1) {
+                            size_t pick = 0;
+                            if (ph.mode == PhraseMode::ArpUp) {
+                                pick = static_cast<size_t>(L) % arp_count;
+                            } else if (ph.mode == PhraseMode::ArpDown) {
+                                pick = (arp_count - 1u) - (static_cast<size_t>(L) % arp_count);
+                            } else if (ph.mode == PhraseMode::ArpUpDown && arp_count > 1) {
+                                const size_t cycle = (arp_count - 1u) * 2u;
+                                const size_t pos = static_cast<size_t>(L) % cycle;
+                                pick = (pos < arp_count) ? pos : (cycle - pos);
+                            } else if (ph.mode == PhraseMode::ArpRandom) {
+                                pick = static_cast<size_t>(static_cast<uint32_t>(L * 2654435761u) % arp_count);
+                            }
+                            const uint32_t f_off = seg_start + static_cast<uint32_t>(std::clamp(
+                                static_cast<long long>(std::llround(base_smp - p0)), 0LL, static_cast<long long>(seg_end - seg_start - 1)));
+                            PendingTrigger pt{};
+                            pt.frame_offset = f_off;
+                            pt.velocity = std::clamp(0.9f * m_phrase_root_vel, 0.05f, 1.0f);
+                            pt.pitch_ratio = std::clamp(m_phrase_root_pitch * std::pow(2.0f, static_cast<float>(arp_tones[pick]) / 12.0f), 0.0625f, 16.0f);
+                            pt.pan = m_phrase_root_pan;
+                            pt.choke_group = m_phrase_choke;
+                            pt.send_a = m_phrase_send_a;
+                            pt.send_b = m_phrase_send_b;
+                            push_exp(pt);
+                        }
+                        continue;
+                    }
+
+                    const auto& pline = ph.lines[line_idx];
+                    for (size_t c = 0; c < PhraseSlotLine::kMaxCols && num_expanded < kMaxPendingTriggers; ++c) {
+                        const auto& cn = pline.cols[c];
+                        if (!cn.active && !cn.note_off) continue;
+
+                        const double col_smp = base_smp + static_cast<double>(std::clamp(cn.delay, 0.0f, 0.90f)) * p_step_dur;
+                        if (cn.note_off && !cn.active) {
+                            if (col_smp >= p0 && col_smp < p1) {
+                                PendingTrigger off{};
+                                off.frame_offset = seg_start + static_cast<uint32_t>(std::clamp(
+                                    static_cast<long long>(std::llround(col_smp - p0)), 0LL, static_cast<long long>(seg_end - seg_start - 1)));
+                                off.is_note_off = true;
+                                push_exp(off);
+                            }
+                            continue;
+                        }
+
+                        if (cn.probability < 100) {
+                            const uint32_t h = static_cast<uint32_t>(L * 2654435761u + static_cast<int64_t>(c) * 1013904223u);
+                            if ((h % 100u) >= cn.probability) continue;
+                        }
+
+                        const uint8_t r_cnt = std::clamp<uint8_t>(cn.ratchet, 1, 8);
+                        const double r_sub = (r_cnt > 1) ? (p_step_dur / static_cast<double>(r_cnt)) : 0.0;
+                        for (uint8_t r = 0; r < r_cnt && num_expanded < kMaxPendingTriggers; ++r) {
+                            const double ev_smp = col_smp + static_cast<double>(r) * r_sub;
+                            if (ev_smp >= p0 && ev_smp < p1) {
+                                const uint32_t f_off = seg_start + static_cast<uint32_t>(std::clamp(
+                                    static_cast<long long>(std::llround(ev_smp - p0)), 0LL, static_cast<long long>(seg_end - seg_start - 1)));
+                                PendingTrigger pt{};
+                                pt.frame_offset = f_off;
+                                pt.velocity = std::clamp(cn.velocity * m_phrase_root_vel, 0.05f, 1.0f);
+                                pt.pan = std::clamp(cn.pan + m_phrase_root_pan, -1.0f, 1.0f);
+                                pt.choke_group = m_phrase_choke;
+                                pt.filter_cutoff = cn.cutoff;
+                                pt.reverse = cn.reverse;
+                                pt.send_a = m_phrase_send_a;
+                                pt.send_b = m_phrase_send_b;
+                                if (ph.mode == PhraseMode::Slices || cn.is_slice) {
+                                    pt.slice_id = cn.is_slice ? cn.slice_id : static_cast<uint32_t>(std::max<int>(0, static_cast<int>(cn.note_offset)));
+                                    pt.pitch_ratio = 1.0f;
+                                } else if (ph.mode == PhraseMode::Direct) {
+                                    pt.slice_id = m_phrase_root_slice;
+                                    pt.pitch_ratio = std::clamp(std::pow(2.0f, static_cast<float>(cn.note_offset) / 12.0f), 0.0625f, 16.0f);
+                                } else {
+                                    pt.slice_id = m_phrase_root_slice;
+                                    pt.pitch_ratio = std::clamp(m_phrase_root_pitch * std::pow(2.0f, static_cast<float>(cn.note_offset) / 12.0f), 0.0625f, 16.0f);
+                                }
+                                if (r_cnt > 1) {
+                                    pt.decay_ms = static_cast<float>((r_sub / static_cast<double>(std::max(1u, engine_sr))) * 1000.0);
+                                }
+                                push_exp(pt);
+                            }
+                        }
+
+                        // Phrase gate auto note-off
+                        if (r_cnt == 1 && ph.gate < 0.985f && num_expanded < kMaxPendingTriggers) {
+                            const double off_smp = col_smp + std::max(1.0, static_cast<double>(std::clamp(ph.gate, 0.05f, 0.985f)) * p_step_dur);
+                            if (off_smp >= p0 && off_smp < p1) {
+                                PendingTrigger off{};
+                                off.frame_offset = seg_start + static_cast<uint32_t>(std::clamp(
+                                    static_cast<long long>(std::llround(off_smp - p0)), 0LL, static_cast<long long>(seg_end - seg_start - 1)));
+                                off.is_note_off = true;
+                                push_exp(off);
+                            }
+                        }
+                    }
+                }
+                if (m_phrase_playing) {
+                    m_phrase_sample_pos = p1;
+                }
+            };
+
+            uint32_t seg_cursor = 0;
+            for (size_t p = 0; p < num_pending; ++p) {
+                const auto& ev = pending[p];
+                const uint32_t ev_off = std::min(ev.frame_offset, frames);
+                if (ev_off > seg_cursor) {
+                    advance_phrase_segment(seg_cursor, ev_off);
+                    seg_cursor = ev_off;
+                }
+                if (ev.is_panic || ev.is_note_off) {
+                    m_phrase_playing = false;
+                    m_phrase_running_id = 0;
+                    m_phrase_live_line.store(-1, std::memory_order_relaxed);
+                    push_exp(ev);
+                } else {
+                    const uint8_t eff_pid = (ev.phrase_id == 255u)
+                        ? 0u
+                        : ((ev.phrase_id > 0 && ev.phrase_id <= kMaxPhrases) ? ev.phrase_id : chan_phrase_id);
+                    if (eff_pid > 0 && eff_pid <= kMaxPhrases) {
+                        m_phrase_playing = true;
+                        m_phrase_running_id = eff_pid;
+                        m_phrase_sample_pos = 0.0;
+                        m_phrase_root_pitch = ev.pitch_ratio;
+                        m_phrase_root_vel = ev.velocity;
+                        m_phrase_root_pan = ev.pan;
+                        m_phrase_root_slice = ev.slice_id;
+                        m_phrase_choke = ev.choke_group;
+                        m_phrase_send_a = ev.send_a;
+                        m_phrase_send_b = ev.send_b;
+                        m_phrase_from_pattern = !ev.from_manual;
+                    } else {
+                        // Direct note / Z00 bypass stops any running phrase cleanly and plays raw voice
+                        m_phrase_playing = false;
+                        m_phrase_running_id = 0;
+                        m_phrase_live_line.store(-1, std::memory_order_relaxed);
+                        push_exp(ev);
+                    }
+                }
+            }
+            if (seg_cursor < frames) {
+                advance_phrase_segment(seg_cursor, frames);
+            }
+
+            num_pending = num_expanded;
+            for (size_t k = 0; k < num_expanded; ++k) pending[k] = expanded[k];
         }
 
         // 3b. Sample-accurate block-split render path for Pluggable Native / WASM3 Synth Engine!
@@ -939,7 +1744,10 @@ public:
                     m_synth_engine->render_stereo(out_l + cur, out_r + cur, off - cur);
                     cur = off;
                 }
-                if (pending[p].is_note_off) {
+                if (pending[p].is_panic) {
+                    m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
+                    m_synth_engine->panic();
+                } else if (pending[p].is_note_off) {
                     m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
                     m_synth_engine->note_off();
                 } else {
@@ -976,7 +1784,17 @@ public:
                     }
                 } else if (manual_ev.is_note_off) {
                     release_wsola_voice();
+                    release_active_voices();
+                } else if (manual_ev.reverse) {
+                    release_wsola_voice();
+                    start_slice_voice(manual_ev.slice_id, manual_ev.velocity, manual_ev.pitch_ratio,
+                                      true, manual_ev.pan, manual_ev.choke_group,
+                                      manual_ev.cutoff, manual_ev.res, manual_ev.filter_type,
+                                      manual_ev.decay_ms, manual_ev.drive,
+                                      manual_ev.send_a, manual_ev.send_b, engine_sr,
+                                      manual_ev.custom_start, manual_ev.custom_end);
                 } else {
+                    release_active_voices();
                     start_wsola_voice(manual_ev.slice_id, manual_ev.velocity, manual_ev.pitch_ratio,
                                       manual_ev.pan, manual_ev.cutoff, manual_ev.res,
                                       manual_ev.filter_type, manual_ev.decay_ms, manual_ev.drive,
@@ -996,38 +1814,60 @@ public:
                 pending[b] = key;
             }
 
+            auto render_wsola_and_rev_slice = [&](uint32_t seg_pos, uint32_t seg_len) noexcept {
+                render_wsola_block(out_l + seg_pos, out_r + seg_pos,
+                                   s_a_l_ptr + seg_pos, s_a_r_ptr + seg_pos,
+                                   s_b_l_ptr + seg_pos, s_b_r_ptr + seg_pos,
+                                   ext_send_a_l ? ext_send_a_l + seg_pos : nullptr,
+                                   ext_send_a_r ? ext_send_a_r + seg_pos : nullptr,
+                                   ext_send_b_l ? ext_send_b_l + seg_pos : nullptr,
+                                   ext_send_b_r ? ext_send_b_r + seg_pos : nullptr,
+                                   seg_len, engine_sr, sync_mult);
+                // Mix in any reversed Loop-Deck / slice voices alongside WSOLA cleanly!
+                bool any_rev = false;
+                for (const auto& v : m_voices) { if (v.active) { any_rev = true; break; } }
+                if (any_rev) {
+                    for (uint32_t j = 0; j < seg_len; ++j) {
+                        float rl = 0.0f, rr = 0.0f, sa_l = 0.0f, sa_r = 0.0f, sb_l = 0.0f, sb_r = 0.0f;
+                        render_sample(rl, rr, sa_l, sa_r, sb_l, sb_r, rate_ratio);
+                        out_l[seg_pos + j] += rl;
+                        out_r[seg_pos + j] += rr;
+                        s_a_l_ptr[seg_pos + j] += sa_l; s_a_r_ptr[seg_pos + j] += sa_r;
+                        s_b_l_ptr[seg_pos + j] += sb_l; s_b_r_ptr[seg_pos + j] += sb_r;
+                    }
+                }
+            };
+
             uint32_t cur = 0;
             for (size_t p = 0; p < num_pending; ++p) {
                 const uint32_t off = std::min(pending[p].frame_offset, frames);
                 if (off > cur) {
-                    render_wsola_block(out_l + cur, out_r + cur,
-                                       s_a_l_ptr + cur, s_a_r_ptr + cur,
-                                       s_b_l_ptr + cur, s_b_r_ptr + cur,
-                                       ext_send_a_l ? ext_send_a_l + cur : nullptr,
-                                       ext_send_a_r ? ext_send_a_r + cur : nullptr,
-                                       ext_send_b_l ? ext_send_b_l + cur : nullptr,
-                                       ext_send_b_r ? ext_send_b_r + cur : nullptr,
-                                       off - cur, engine_sr, sync_mult);
+                    render_wsola_and_rev_slice(cur, off - cur);
                     cur = off;
                 }
-                if (pending[p].is_note_off) {
+                if (pending[p].is_panic || pending[p].is_note_off) {
                     release_wsola_voice();
+                    release_active_voices();
+                } else if (pending[p].reverse) {
+                    release_wsola_voice();
+                    start_slice_voice(pending[p].slice_id, pending[p].velocity,
+                                      pending[p].pitch_ratio, true,
+                                      pending[p].pan, pending[p].choke_group,
+                                      pending[p].filter_cutoff, pending[p].filter_res,
+                                      pending[p].filter_type, pending[p].decay_ms,
+                                      pending[p].drive, pending[p].send_a, pending[p].send_b,
+                                      engine_sr, pending[p].custom_start, pending[p].custom_end);
                 } else {
+                    release_active_voices();
                     start_wsola_voice(pending[p].slice_id, pending[p].velocity, pending[p].pitch_ratio,
                                       pending[p].pan, pending[p].filter_cutoff, pending[p].filter_res,
                                       pending[p].filter_type, pending[p].decay_ms, pending[p].drive,
-                                      pending[p].send_a, pending[p].send_b, engine_sr, sync_mult);
+                                      pending[p].send_a, pending[p].send_b, engine_sr, sync_mult,
+                                      pending[p].custom_start, pending[p].custom_end);
                 }
             }
             if (cur < frames) {
-                render_wsola_block(out_l + cur, out_r + cur,
-                                   s_a_l_ptr + cur, s_a_r_ptr + cur,
-                                   s_b_l_ptr + cur, s_b_r_ptr + cur,
-                                   ext_send_a_l ? ext_send_a_l + cur : nullptr,
-                                   ext_send_a_r ? ext_send_a_r + cur : nullptr,
-                                   ext_send_b_l ? ext_send_b_l + cur : nullptr,
-                                   ext_send_b_r ? ext_send_b_r + cur : nullptr,
-                                   frames - cur, engine_sr, sync_mult);
+                render_wsola_and_rev_slice(cur, frames - cur);
             }
             return;
         }
@@ -1063,7 +1903,7 @@ public:
             // Dispatch sample-accurate step triggers
             for (size_t p = 0; p < num_pending; ++p) {
                 if (pending[p].frame_offset == i) {
-                    if (pending[p].is_note_off) {
+                    if (pending[p].is_panic || pending[p].is_note_off) {
                         release_active_voices();
                     } else {
                         start_slice_voice(pending[p].slice_id, pending[p].velocity,
@@ -1072,7 +1912,7 @@ public:
                                           pending[p].filter_cutoff, pending[p].filter_res,
                                           pending[p].filter_type, pending[p].decay_ms,
                                           pending[p].drive, pending[p].send_a, pending[p].send_b,
-                                          engine_sr);
+                                          engine_sr, pending[p].custom_start, pending[p].custom_end);
                     }
                 }
             }
@@ -1869,7 +2709,8 @@ private:
         if (end_f <= start_f) { start_f = 0; end_f = total_nf; }
 
         const auto lm = static_cast<LoopMode>(std::min<uint8_t>(m_loop_mode.load(std::memory_order_relaxed), 2));
-        const bool loop_on = (lm != LoopMode::Off) || m_loop_clip.load(std::memory_order_relaxed);
+        const bool is_custom_range = (custom_end > custom_start && custom_end <= total_nf);
+        const bool loop_on = (!is_custom_range && !m_loop_deck.enabled) && ((lm != LoopMode::Off) || m_loop_clip.load(std::memory_order_relaxed));
         uint32_t lp_s = std::clamp(m_loop_start_frame.load(std::memory_order_relaxed), start_f, end_f > 1u ? end_f - 1u : start_f);
         uint32_t lp_e_raw = m_loop_end_frame.load(std::memory_order_relaxed);
         uint32_t lp_e = (lp_e_raw > lp_s + 16u && lp_e_raw <= end_f) ? lp_e_raw : end_f;
@@ -1950,7 +2791,7 @@ private:
         m_wsola.set_pitch_semitones(12.0f * std::log2(total_pr));
 
         const auto lm = static_cast<LoopMode>(std::min<uint8_t>(m_loop_mode.load(std::memory_order_relaxed), 2));
-        const bool loop_on = (lm != LoopMode::Off) || m_loop_clip.load(std::memory_order_relaxed);
+        const bool loop_on = (!m_loop_deck.enabled) && ((lm != LoopMode::Off) || m_loop_clip.load(std::memory_order_relaxed));
         m_wsola.set_loop(loop_on);
 
         const float norm_pan = std::clamp(v.pan, -1.0f, 1.0f);
@@ -2113,6 +2954,30 @@ private:
     std::atomic<uint64_t> m_note_off_counter{0};
     std::atomic<float> m_last_velocity{1.0f};
     std::atomic<float> m_amp_env_level{0.0f};
+
+    // RT-Safe Renoise Phrase Bank & Sub-Sequencer Runtime State
+    std::array<RtPhrase, kMaxPhrases> m_phrases{};
+    std::atomic<uint8_t> m_active_phrase_id{0};
+    bool m_phrase_playing{false};
+    bool m_phrase_from_pattern{false};
+    uint8_t m_phrase_running_id{0};
+    double m_phrase_sample_pos{0.0};
+    float m_phrase_root_pitch{1.0f};
+    float m_phrase_root_vel{1.0f};
+    float m_phrase_root_pan{0.0f};
+    uint32_t m_phrase_root_slice{0};
+    uint8_t m_phrase_choke{0};
+    float m_phrase_send_a{0.0f};
+    float m_phrase_send_b{0.0f};
+    std::atomic<int32_t> m_phrase_live_line{-1};
+
+    // RT-Safe Timeline-Anchored Long-Sample Loop Deck Runtime State
+    LoopDeckConfig m_loop_deck{};
+    bool m_loop_deck_was_playing{false};
+    int64_t m_loop_deck_expected_pos{-1};
+    float m_loop_deck_last_slip{0.0f};
+    std::atomic<int32_t> m_loop_deck_live_slot{-1};
+    std::atomic<float> m_loop_deck_live_phase{0.0f};
 };
 
 } // namespace audio_core::sequencer

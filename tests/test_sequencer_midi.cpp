@@ -3820,6 +3820,139 @@ void test_step_sequencer_substep_ratcheting_and_decay() {
     }
 }
 
+void test_renoise_phrases_and_loop_deck() {
+    std::cout << "[TEST] Running Renoise Phrases (Sequencer im Sequencer) & Long-Sample Loop Deck Suite..." << std::endl;
+    using namespace audio_core;
+    using namespace audio_core::sequencer;
+    using namespace audio_core::sampling;
+
+    const uint32_t sr = 48000;
+    clock::TimelineClock clk(sr, 120.0); // 1 beat = 24,000 samples, 1 bar = 96,000 samples
+
+    // Build a 4-bar (384,000-sample) clip where each of 8 equal slices has a distinct constant amplitude:
+    // Slice i (0..7) -> amp = 0.1 * (i + 1)  (0.1 .. 0.8)
+    const uint32_t total_frames = 384000;
+    const uint32_t slice_len = total_frames / 8;
+    auto long_clip = std::make_shared<AudioClip>("FourBarLoop", sr, 2, total_frames);
+    for (uint32_t s = 0; s < 8; ++s) {
+        const float amp = 0.1f * static_cast<float>(s + 1);
+        for (uint32_t f = 0; f < slice_len; ++f) {
+            long_clip->channel(0)[s * slice_len + f] = amp;
+            long_clip->channel(1)[s * slice_len + f] = amp;
+        }
+    }
+    std::vector<uint32_t> marks;
+    for (uint32_t s = 0; s < 8; ++s) marks.push_back(s * slice_len);
+    long_clip->slice_at_markers(marks, 16);
+
+    // ---- PART A: Renoise Phrase Sub-Sequencer (Own LPB + Length + Transposition + Z00 Bypass) ----
+    {
+        StepSequencer seq(long_clip);
+        auto& ph = seq.phrase(0); // Z01
+        ph.clear();
+        ph.num_lines = 7;          // 7-step polyrhythm!
+        ph.lpb = 8;                // 8 LPB = 3,000 samples/line @ 120 BPM (double-time!)
+        ph.loop = true;
+        ph.gate = 0.99f;
+        ph.mode = PhraseMode::Slices;
+        ph.set_slice(0, 0, 1, 1.0f); // Slice 1 -> amp 0.2
+        ph.set_slice(1, 0, 5, 1.0f); // Slice 5 -> amp 0.6
+        ph.set_slice(2, 0, 7, 1.0f); // Slice 7 -> amp 0.8
+
+        seq.set_active_phrase_id(1); // Arm Z01 on channel!
+        auto& pat = seq.pattern(0);
+        pat.clear();
+        pat.set_step(0, 0, 1.0f);    // Single trigger on Step 0 launches entire Z01 phrase!
+
+        clk.set_playing(true);
+        clk.set_sample_position(0);
+
+        std::vector<float> ol(512, 0.0f), orr(512, 0.0f);
+        float amp_at_line0 = 0.0f, amp_at_line1 = 0.0f, amp_at_line2 = 0.0f;
+        // Render 20 blocks (~10,240 samples -> covers Phrase lines 0 @ 0, 1 @ 3000, 2 @ 6000)
+        for (int b = 0; b < 20; ++b) {
+            auto ev = clk.advance_block(512);
+            seq.render(ol.data(), orr.data(), 512, clk, ev);
+            const uint64_t bstart = static_cast<uint64_t>(b) * 512u;
+            if (bstart <= 500 && 500 < bstart + 512) amp_at_line0 = ol[500 - bstart];
+            if (bstart <= 3500 && 3500 < bstart + 512) amp_at_line1 = ol[3500 - bstart];
+            if (bstart <= 6500 && 6500 < bstart + 512) amp_at_line2 = ol[6500 - bstart];
+        }
+        TEST_CHECK(std::abs(amp_at_line0 - 0.2f) < 0.05f);
+        TEST_CHECK(std::abs(amp_at_line1 - 0.6f) < 0.05f);
+        TEST_CHECK(std::abs(amp_at_line2 - 0.8f) < 0.05f);
+        TEST_CHECK(seq.is_phrase_playing());
+
+        // Stopping transport stops pattern-launched phrase cleanly
+        clk.set_playing(false);
+        auto ev_stop = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev_stop);
+        TEST_CHECK(!seq.is_phrase_playing());
+        std::cout << "  -> Part A (Renoise Phrase 7-line @ 8LPB Slice Sub-Sequencer): PASSED" << std::endl;
+    }
+
+    // ---- PART B: Dedicated Loop Deck Playhead-Follow (Seek-Anywhere mid-song, NEVER silent!) ----
+    {
+        StepSequencer seq(long_clip);
+        auto& ld = seq.loop_deck();
+        ld.reset_linear(8);
+        ld.loop_bars = 4.0f;
+        seq.set_loop_deck_enabled(true);
+
+        // Jump straight to Bar 2.5 (sample 240,000 = start of Slot 5 -> Slice 5 -> amp 0.6!)
+        // WITHOUT ever starting at Bar 0 or programming a single pattern trigger!
+        clk.set_playing(true);
+        clk.set_sample_position(240000);
+        std::vector<float> ol(512, 0.0f), orr(512, 0.0f);
+        auto ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+
+        TEST_CHECK(seq.loop_deck_live_slot() == 5);
+        TEST_CHECK(std::abs(ol[256] - 0.6f) < 0.05f);
+        std::cout << "  -> Part B (Loop Deck Playhead-Follow Seek to Bar 2.5): PASSED (amp=" << ol[256] << ")" << std::endl;
+
+        // Non-Destructive Slice Re-Arranger: Swap Slot 0 -> Source Slice 7 (amp 0.8) & Mute Slot 1
+        ld.slots[0].source_slice = 7;
+        ld.slots[1].muted = true;
+        clk.set_sample_position(0); // Jump to Bar 0 -> Slot 0!
+        ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        TEST_CHECK(seq.loop_deck_live_slot() == 0);
+        TEST_CHECK(std::abs(ol[256] - 0.8f) < 0.05f);
+        // Verify original AudioClip frame 0 was NEVER mutated (100% non-destructive!)
+        TEST_CHECK(std::abs(long_clip->channel(0)[0] - 0.1f) < 1e-5f);
+
+        // Jump to Slot 1 (sample 48,000) -> Muted -> must fade to silence cleanly!
+        clk.set_sample_position(48000);
+        ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        TEST_CHECK(seq.loop_deck_live_slot() == 1);
+        TEST_CHECK(std::abs(ol[400]) < 1e-3f);
+
+        // Phase Slip-Shift: Reset linear, shift +2.0 beats (+1 slot on 4-bar / 8-slice loop) at Bar 0 -> plays Slot 1 (amp 0.2)!
+        ld.reset_linear(8);
+        ld.slip_beats = 2.0f;
+        clk.set_sample_position(0);
+        ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        TEST_CHECK(seq.loop_deck_live_slot() == 1);
+        TEST_CHECK(std::abs(ol[256] - 0.2f) < 0.05f);
+
+        // Loop Deck + WSOLA + Reverse Slice stability check (zero NaN!)
+        seq.set_warp_mode(WarpMode::WsolaStretch);
+        ld.slots[1].reverse = true;
+        ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        for (float v : ol) { TEST_CHECK(std::isfinite(v)); }
+
+        // Export Loop Deck -> Phrase Z02 cleanly
+        ld.export_to_phrase(seq.phrase(1));
+        TEST_CHECK(seq.phrase(1).num_lines == 8);
+        TEST_CHECK(seq.phrase(1).mode == PhraseMode::Slices);
+        std::cout << "  -> Part C (Non-Destructive Rearrange, Mute, Slip-Shift, WSOLA+Rev & Phrase Export): PASSED" << std::endl;
+    }
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << "   SEQUENCER, TRACKER, MICROTONAL TUNING & ALSA MIDI SUITE" << std::endl;
@@ -3846,9 +3979,10 @@ int main() {
     test_scales_and_microtonal_scala_tuning_engine();
     test_live_midi_phrase_routing_and_track_arpeggiation();
     test_step_sequencer_substep_ratcheting_and_decay();
+    test_renoise_phrases_and_loop_deck();
 
     std::cout << "========================================" << std::endl;
-    std::cout << "   PASSED (21 / 21 TESTS)" << std::endl;
+    std::cout << "   PASSED (22 / 22 TESTS)" << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }

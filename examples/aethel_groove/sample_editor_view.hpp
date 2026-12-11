@@ -2,6 +2,7 @@
 
 #include "groove_state.hpp"
 #include "mod_tab_view.hpp"
+#include "phrase_editor_view.hpp"
 #include "imgui.h"
 
 #include <algorithm>
@@ -565,17 +566,8 @@ inline void render_sample_editor_view(GrooveApp& app) {
     // ========================================================================
     const float sh = app.sm_btn_h();
     const float bh = app.btn_h();
-    // Instrument Sub-Tab Switcher: [ SAMPLE | SYNTH ] (remembers last choice for F2!)
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.94f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-    ImGui::Button("SAMPLE", ImVec2(0.0f, sh));
-    ImGui::PopStyleColor(2);
-    ImGui::SameLine(0.0f, app.sc(2.0f));
-    if (ImGui::Button("SYNTH", ImVec2(0.0f, sh))) {
-        app.view = Perspective::SynthEditor;
-        app.last_inst_view = Perspective::SynthEditor;
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Switch to Synth Engine (F2 toggles Sample <-> Synth)");
+    // Instrument Sub-Tab Switcher: [ SAMPLE | LOOP DECK | SYNTH | PHRASES ]
+    render_instrument_subtab_bar(app, Perspective::SampleEditor);
     ImGui::SameLine(0.0f, app.sc(8.0f));
     ImGui::TextDisabled("//");
     for (int c = 0; c < app.num_channels; ++c) {

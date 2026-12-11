@@ -128,6 +128,17 @@ inline void handle_tracker_navigation(GrooveApp& app) {
             st.reverse = !st.reverse;
             return;
         }
+        // Shift+Z cycles Renoise Phrase Trigger (Z01..Z08 -> Z00 bypass -> inherit)
+        if (ImGui::IsKeyPressed(ImGuiKey_Z)) {
+            if (!st.active) {
+                pat.set_step(static_cast<size_t>(app.tracker_row), 0, 0.9f, 1.0f);
+            }
+            if (st.phrase_id == 0) st.phrase_id = 1;
+            else if (st.phrase_id < static_cast<uint8_t>(audio_core::sequencer::StepSequencer::kMaxPhrases)) st.phrase_id++;
+            else if (st.phrase_id == static_cast<uint8_t>(audio_core::sequencer::StepSequencer::kMaxPhrases)) st.phrase_id = 255;
+            else st.phrase_id = 0;
+            return;
+        }
     }
 }
 
@@ -175,6 +186,32 @@ inline void render_tracker_view(GrooveApp& app) {
         app.channels[app.tracker_ch].seq->pattern(app.active_pattern).set_note_off(static_cast<size_t>(app.tracker_row));
         app.tracker_row = (app.tracker_row + app.tracker_edit_step) % app.num_steps;
         app.selected_step = app.tracker_row;
+    }
+
+    // Quick Renoise Phrase trigger button right in Tracker toolbar!
+    ImGui::SameLine(0.0f, app.sc(8.0f));
+    {
+        auto& tch = app.channels[app.tracker_ch];
+        const uint8_t act_pid = tch.seq->active_phrase_id();
+        if (act_pid > 0) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.48f, 0.32f, 0.78f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        char zlbl[24];
+        if (act_pid > 0) std::snprintf(zlbl, sizeof(zlbl), "Phr: Z%02u##trk_z", static_cast<unsigned>(act_pid));
+        else std::snprintf(zlbl, sizeof(zlbl), "Phr: OFF##trk_z");
+        if (ImGui::Button(zlbl, ImVec2(0.0f, sh))) {
+            tch.seq->set_active_phrase_id(static_cast<uint8_t>((act_pid + 1u) % (audio_core::sequencer::StepSequencer::kMaxPhrases + 1u)));
+        }
+        if (act_pid > 0) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Channel Phrase (Renoise Sequencer-im-Sequencer)\nClick: cycle OFF/Z01..Z08 | Right-Click: open Phrase Editor\nShift+Z on any row: set per-step Z01..Z08 / Z00 override!");
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            if (act_pid > 0) app.phrase_edit_slot = static_cast<int>(act_pid - 1u);
+            app.view = Perspective::PhraseEditor;
+            app.last_inst_view = Perspective::PhraseEditor;
+        }
     }
 
     ImGui::SameLine(0.0f, app.sc(8.0f));
@@ -316,7 +353,11 @@ inline void render_tracker_view(GrooveApp& app) {
                     const std::string note = midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio));
                     const int vel_hex = std::clamp(static_cast<int>(std::lround(st.velocity * 127.0f)), 0, 127);
                     char fx_str[16] = "....";
-                    if (st.reverse) {
+                    if (st.phrase_id == 255u) {
+                        std::snprintf(fx_str, sizeof(fx_str), "0Z00");
+                    } else if (st.phrase_id > 0 && st.phrase_id <= audio_core::sequencer::StepSequencer::kMaxPhrases) {
+                        std::snprintf(fx_str, sizeof(fx_str), "0Z%02u", static_cast<unsigned>(st.phrase_id));
+                    } else if (st.reverse) {
                         std::snprintf(fx_str, sizeof(fx_str), "0B00");
                     } else if (st.filter_cutoff < 19000.0f) {
                         const int cut_hex = std::clamp(static_cast<int>(std::lround(st.filter_cutoff / 100.0f)), 0, 255);

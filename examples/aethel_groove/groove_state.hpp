@@ -32,7 +32,9 @@ enum class Perspective : int {
     Modulation = 2,
     Mixer = 3,
     SampleEditor = 4,
-    SynthEditor = 5
+    SynthEditor = 5,
+    LoopDeck = 6,
+    PhraseEditor = 7
 };
 
 enum class ChannelKind : int {
@@ -385,6 +387,9 @@ struct GrooveApp {
     int selected_ch{4};
     int selected_step{0};
     int seq_page{0}; // Active 16-step hardware page (0=1..16, 1=17..32, 2=33..48, 3=49..64)
+    int phrase_edit_slot{0};
+    int phrase_cursor_row{0};
+    int phrase_cursor_col{0};
     int brush_midi{kRootMidiNote}; // Active "Brush Note": last played/picked note used when tapping new steps!
     HoverDialTarget hover_dial{}; // Optional "Speed-Dial" mouse-hover grab target for Big Dial
 
@@ -1313,7 +1318,8 @@ struct GrooveApp {
     // Remembers last sub-view when returning from another tab; pressing again toggles sub-view!
     void switch_to_tab_group(int group) {
         const bool in_seq  = (view == Perspective::FlRack || view == Perspective::RenoiseTracker);
-        const bool in_inst = (view == Perspective::SampleEditor || view == Perspective::SynthEditor);
+        const bool in_inst = (view == Perspective::SampleEditor || view == Perspective::LoopDeck ||
+                              view == Perspective::SynthEditor  || view == Perspective::PhraseEditor);
         if (in_seq)  last_seq_view = view;
         if (in_inst) last_inst_view = view;
 
@@ -1326,9 +1332,14 @@ struct GrooveApp {
             last_seq_view = view;
         } else if (group == 1) {
             if (in_inst) {
-                view = (view == Perspective::SampleEditor) ? Perspective::SynthEditor : Perspective::SampleEditor;
+                if (view == Perspective::SampleEditor) view = Perspective::LoopDeck;
+                else if (view == Perspective::LoopDeck) view = Perspective::SynthEditor;
+                else if (view == Perspective::SynthEditor) view = Perspective::PhraseEditor;
+                else view = Perspective::SampleEditor;
             } else {
-                view = (last_inst_view == Perspective::SynthEditor) ? Perspective::SynthEditor : Perspective::SampleEditor;
+                view = (last_inst_view == Perspective::LoopDeck || last_inst_view == Perspective::SynthEditor ||
+                        last_inst_view == Perspective::PhraseEditor)
+                    ? last_inst_view : Perspective::SampleEditor;
             }
             last_inst_view = view;
         } else if (group == 2) {
@@ -3833,6 +3844,47 @@ struct GrooveApp {
                     out << "\n";
                 }
             }
+            // Persist RT-Safe Renoise Phrases (Z01..Z08) & Dedicated Loop Deck Config
+            if (ch.seq->active_phrase_id() > 0) {
+                out << "PHRASE_ACT " << c << " " << static_cast<int>(ch.seq->active_phrase_id()) << "\n";
+            }
+            for (size_t pi = 0; pi < audio_core::sequencer::StepSequencer::kMaxPhrases; ++pi) {
+                const auto& ph = ch.seq->phrase(pi);
+                if (!ph.has_any_active()) continue;
+                out << "PHRASE " << c << " " << pi << " " << ph.num_lines << " "
+                    << static_cast<int>(ph.lpb) << " " << static_cast<int>(ph.num_cols) << " "
+                    << (ph.loop ? 1 : 0) << " " << ph.swing << " " << ph.gate << " "
+                    << static_cast<int>(ph.mode) << " " << sanitize_single_line(ph.name) << "\n";
+                const uint32_t nl = std::min(ph.num_lines, audio_core::sequencer::RtPhrase::kMaxLines);
+                for (uint32_t li = 0; li < nl; ++li) {
+                    for (size_t ci = 0; ci < audio_core::sequencer::PhraseSlotLine::kMaxCols; ++ci) {
+                        const auto& cn = ph.lines[li].cols[ci];
+                        if (!cn.active && !cn.note_off) continue;
+                        out << "PHRASE_NOTE " << c << " " << pi << " " << li << " " << ci << " "
+                            << (cn.note_off && !cn.active ? 1 : 0) << " " << (cn.is_slice ? 1 : 0) << " "
+                            << (cn.is_slice ? static_cast<int>(cn.slice_id) : static_cast<int>(cn.note_offset)) << " "
+                            << cn.velocity << " " << static_cast<int>(cn.probability) << " "
+                            << static_cast<int>(cn.ratchet) << " " << (cn.reverse ? 1 : 0) << " "
+                            << cn.delay << " " << cn.cutoff << "\n";
+                    }
+                }
+            }
+            {
+                const auto& ld = ch.seq->loop_deck();
+                if (ld.enabled || std::abs(ld.slip_beats) > 1e-4f || ld.use_clip_transients) {
+                    out << "LOOPDECK " << c << " " << (ld.enabled ? 1 : 0) << " " << ld.loop_bars << " "
+                        << static_cast<int>(ld.num_slices) << " " << (ld.use_clip_transients ? 1 : 0) << " "
+                        << ld.slip_beats << "\n";
+                    const uint8_t ns = std::clamp<uint8_t>(ld.num_slices, 1, audio_core::sequencer::LoopDeckConfig::kMaxSlots);
+                    for (uint8_t si = 0; si < ns; ++si) {
+                        const auto& sl = ld.slots[si];
+                        out << "LD_SLOT " << c << " " << static_cast<int>(si) << " "
+                            << static_cast<int>(sl.source_slice) << " " << (sl.muted ? 1 : 0) << " "
+                            << (sl.reverse ? 1 : 0) << " " << static_cast<int>(sl.pitch_semi) << " "
+                            << sl.gain << " " << static_cast<int>(sl.stutter) << " " << sl.filter_cutoff << "\n";
+                    }
+                }
+            }
             for (int p = 0; p < num_patterns; ++p) {
                 const auto& pat = ch.seq->pattern(p);
                 for (uint32_t s = 0; s < audio_core::sequencer::Pattern::kMaxSteps; ++s) {
@@ -3847,7 +3899,7 @@ struct GrooveApp {
                         << static_cast<int>(st.probability) << " " << (st.reverse ? 1 : 0) << " "
                         << st.filter_cutoff << " " << st.decay_ms << " "
                         << static_cast<int>(st.ratchet_count) << " " << st.ratchet_decay << " "
-                        << st.micro_timing << "\n";
+                        << st.micro_timing << " " << static_cast<int>(st.phrase_id) << "\n";
                 }
             }
         }
@@ -4404,6 +4456,66 @@ struct GrooveApp {
                         channels[c].slice_bands.assign(clip->slices().size(), 0);
                     }
                 }
+            } else if (tag == "PHRASE_ACT") {
+                int c = 0, pid = 0;
+                if (iss >> c >> pid && c >= 0 && c < kMaxChannels) {
+                    channels[c].seq->set_active_phrase_id(static_cast<uint8_t>(std::clamp(pid, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases))));
+                }
+            } else if (tag == "PHRASE") {
+                int c = 0, pi = 0, nl = 16, lpb = 4, ncols = 1, lp = 1, md = 0;
+                float sw = 0.0f, gt = 0.85f;
+                if (iss >> c >> pi >> nl >> lpb >> ncols >> lp >> sw >> gt >> md &&
+                    c >= 0 && c < kMaxChannels && pi >= 0 && pi < static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases)) {
+                    auto& ph = channels[c].seq->phrase(static_cast<size_t>(pi));
+                    ph.clear();
+                    ph.num_lines = static_cast<uint32_t>(std::clamp(nl, 1, static_cast<int>(audio_core::sequencer::RtPhrase::kMaxLines)));
+                    ph.lpb = static_cast<uint8_t>(std::clamp(lpb, 1, 16));
+                    ph.num_cols = static_cast<uint8_t>(std::clamp(ncols, 1, 4));
+                    ph.loop = (lp != 0);
+                    ph.swing = std::clamp(sw, 0.0f, 1.0f);
+                    ph.gate = std::clamp(gt, 0.05f, 1.0f);
+                    ph.mode = static_cast<audio_core::sequencer::PhraseMode>(std::clamp(md, 0, 6));
+                    std::string nm;
+                    std::getline(iss >> std::ws, nm);
+                    if (!nm.empty()) ph.set_name(sanitize_single_line(nm).c_str());
+                }
+            } else if (tag == "PHRASE_NOTE") {
+                int c = 0, pi = 0, li = 0, ci = 0, is_off = 0, is_sl = 0, val = 0, prb = 100, rat = 1, rev = 0;
+                float vel = 0.9f, dly = 0.0f, cut = 20000.0f;
+                if (iss >> c >> pi >> li >> ci >> is_off >> is_sl >> val >> vel >> prb >> rat >> rev >> dly >> cut &&
+                    c >= 0 && c < kMaxChannels && pi >= 0 && pi < static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases)) {
+                    auto& ph = channels[c].seq->phrase(static_cast<size_t>(pi));
+                    if (is_off) ph.set_off(static_cast<uint32_t>(li), static_cast<size_t>(ci));
+                    else if (is_sl) ph.set_slice(static_cast<uint32_t>(li), static_cast<size_t>(ci), static_cast<uint16_t>(std::max(0, val)),
+                                                 vel, static_cast<uint8_t>(std::clamp(prb, 0, 100)), static_cast<uint8_t>(std::clamp(rat, 1, 8)), rev != 0, dly, cut);
+                    else ph.set_note(static_cast<uint32_t>(li), static_cast<size_t>(ci), static_cast<int8_t>(std::clamp(val, -36, 36)),
+                                     vel, static_cast<uint8_t>(std::clamp(prb, 0, 100)), static_cast<uint8_t>(std::clamp(rat, 1, 8)), rev != 0, dly, cut);
+                }
+            } else if (tag == "LOOPDECK") {
+                int c = 0, en = 0, ns = 8, tr = 0;
+                float bars = 4.0f, slip = 0.0f;
+                if (iss >> c >> en >> bars >> ns >> tr >> slip && c >= 0 && c < kMaxChannels) {
+                    auto& ld = channels[c].seq->loop_deck();
+                    ld.reset_linear(static_cast<uint8_t>(std::clamp(ns, 1, static_cast<int>(audio_core::sequencer::LoopDeckConfig::kMaxSlots))));
+                    ld.loop_bars = std::clamp(bars, 0.25f, 64.0f);
+                    ld.use_clip_transients = (tr != 0);
+                    ld.slip_beats = std::clamp(slip, -32.0f, 32.0f);
+                    channels[c].seq->set_loop_deck_enabled(en != 0);
+                }
+            } else if (tag == "LD_SLOT") {
+                int c = 0, si = 0, src = 0, mut = 0, rev = 0, pit = 0, stut = 1;
+                float gn = 1.0f, cut = 20000.0f;
+                if (iss >> c >> si >> src >> mut >> rev >> pit >> gn >> stut >> cut &&
+                    c >= 0 && c < kMaxChannels && si >= 0 && si < static_cast<int>(audio_core::sequencer::LoopDeckConfig::kMaxSlots)) {
+                    auto& sl = channels[c].seq->loop_deck().slots[static_cast<size_t>(si)];
+                    sl.source_slice = static_cast<uint8_t>(std::clamp(src, 0, static_cast<int>(audio_core::sequencer::LoopDeckConfig::kMaxSlots) - 1));
+                    sl.muted = (mut != 0);
+                    sl.reverse = (rev != 0);
+                    sl.pitch_semi = static_cast<int8_t>(std::clamp(pit, -12, 12));
+                    sl.gain = std::clamp(gn, 0.0f, 1.5f);
+                    sl.stutter = static_cast<uint8_t>(std::clamp(stut, 1, 4));
+                    sl.filter_cutoff = std::clamp(cut, 120.0f, 20000.0f);
+                }
             } else if (tag == "OFF") {
                 int c = 0, p = 0, s = 0;
                 if (iss >> c >> p >> s && c >= 0 && c < kMaxChannels && p >= 0 && p < kMaxPatterns && s >= 0 && s < 64) {
@@ -4411,10 +4523,11 @@ struct GrooveApp {
                     channels[c].seq->pattern(p).set_note_off(static_cast<size_t>(s));
                 }
             } else if (tag == "STEP") {
-                int c = 0, p = 0, s = 0, prob = 100, rev = 0, rat = 1;
+                int c = 0, p = 0, s = 0, prob = 100, rev = 0, rat = 1, pid = 0;
                 uint32_t slice = 0;
                 float vel = 1.0f, pitch = 1.0f, fc = 20000.0f, dec = 0.0f, rdec = 1.0f, mt = 0.0f;
                 if (iss >> c >> p >> s >> slice >> vel >> pitch >> prob >> rev >> fc >> dec >> rat >> rdec >> mt) {
+                    if (!(iss >> pid)) pid = 0;
                     if (c >= 0 && c < kMaxChannels && p >= 0 && p < kMaxPatterns && s >= 0 && s < 64) {
                         if (p >= num_patterns) num_patterns = p + 1;
                         channels[c].seq->pattern(p).set_step(
@@ -4423,6 +4536,9 @@ struct GrooveApp {
                             0.0f, mt, 0.0f, 0, fc, 0.707f, audio_core::dsp::FilterType::Lowpass,
                             dec, 0.0f, 0.0f, 0.0f,
                             static_cast<uint8_t>(std::clamp(rat, 1, 8)), rdec);
+                        if (pid == 255 || (pid >= 0 && pid <= static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases))) {
+                            channels[c].seq->pattern(p).steps[static_cast<size_t>(s)].phrase_id = static_cast<uint8_t>(pid);
+                        }
                     }
                 }
             }

@@ -5,6 +5,7 @@
 #include "audio_core/dsp/liquid_ode.hpp"
 #include "audio_core/dsp/baxandall.hpp"
 #include "audio_core/platform/platform_detect.hpp"
+#include "audio_core/sequencer/step_sequencer.hpp"
 #include "audio_core/threading/realtime_scheduler.hpp"
 
 #include <atomic>
@@ -435,6 +436,57 @@ void test_lock_free_spsc_ring_buffer_stress() {
     std::cout << "  -> Passed: 100,000 items transferred strictly in order." << std::endl;
 }
 
+void test_phrases_and_loop_deck_zero_allocations() {
+    std::cout << "[RT-TEST 6] Renoise Phrases & Long-Sample Loop Deck Zero-Allocation RT Path..." << std::endl;
+    using namespace audio_core;
+    using namespace audio_core::sequencer;
+    using namespace audio_core::sampling;
+
+    constexpr uint32_t kSr = 48000;
+    constexpr uint32_t kBlk = 256;
+    auto clip = std::make_shared<AudioClip>("RtLoopClip", kSr, 2, 96000);
+    for (uint32_t i = 0; i < 96000; ++i) {
+        const float s = 0.4f * std::sin(2.0f * 3.14159265f * 220.0f * static_cast<float>(i) / static_cast<float>(kSr));
+        clip->channel(0)[i] = s;
+        clip->channel(1)[i] = s;
+    }
+
+    StepSequencer seq_phrase(clip);
+    seq_phrase.phrase(0).load_preset_polyrhythm_7();
+    seq_phrase.set_active_phrase_id(1);
+    seq_phrase.pattern(0).set_step(0, 0, 0.95f, 1.0f);
+
+    StepSequencer seq_ld(clip);
+    seq_ld.loop_deck().reset_linear(8);
+    seq_ld.loop_deck().loop_bars = 2.0f;
+    seq_ld.loop_deck().slots[2].reverse = true;
+    seq_ld.loop_deck().slots[3].muted = true;
+    seq_ld.loop_deck().slots[4].stutter = 2;
+    seq_ld.set_warp_mode(WarpMode::WsolaStretch);
+    seq_ld.set_loop_deck_enabled(true);
+
+    clock::TimelineClock clk(kSr, 124.0);
+    clk.set_playing(true);
+
+    std::vector<Sample> out_l(kBlk, 0.0f);
+    std::vector<Sample> out_r(kBlk, 0.0f);
+
+    {
+        ScopedRtAllocGuard guard;
+        for (int b = 0; b < 300; ++b) {
+            auto ev = clk.advance_block(kBlk);
+            seq_phrase.render(out_l.data(), out_r.data(), kBlk, clk, ev);
+            seq_ld.render(out_l.data(), out_r.data(), kBlk, clk, ev);
+            if (b == 120) {
+                seq_ld.loop_deck().slip_beats = 0.5f; // Live slip-shift inside RT block!
+            }
+        }
+        RT_CHECK(guard.allocations() == 0);
+    }
+
+    std::cout << "  -> Passed: 300 blocks of Polyrhythmic Phrases + WSOLA/Reverse Loop Deck with 0 heap allocations." << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -452,6 +504,7 @@ int main() {
     test_scoped_no_denormals_ftz_daz();
     test_multithreaded_tsan_concurrency_stress();
     test_lock_free_spsc_ring_buffer_stress();
+    test_phrases_and_loop_deck_zero_allocations();
 
     std::cout << "================================================================\n";
     std::cout << "   ALL REAL-TIME SAFETY TESTS PASSED!\n";
