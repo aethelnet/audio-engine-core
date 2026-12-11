@@ -274,11 +274,66 @@ public:
     bool is_drum_kit{false};
     std::vector<int> drum_keys;
     std::vector<std::string> drum_key_names;
+    std::array<int8_t, 128> drum_fallback_map{}; // O(1) Smart GM Drum-Role Fallback (-1 = unmapped)
 
     size_t unique_samples_loaded{0};
     size_t missing_samples{0};
 
-    SfzInstrument() { initial_cc.fill(0.0f); }
+    SfzInstrument() {
+        initial_cc.fill(0.0f);
+        drum_fallback_map.fill(-1);
+    }
+
+    // Build O(1) Smart GM Drum-Role Fallback table so modular Drum Phrases work
+    // across ALL 369+ drum kits (even minimal 4-pad vintage boxes like DR-55 / 606 / 808)!
+    void build_drum_fallback_map() noexcept {
+        drum_fallback_map.fill(-1);
+        std::array<bool, 128> present{};
+        for (const auto& r : regions) {
+            const int lo = std::clamp(r.lokey, 0, 127);
+            const int hi = std::clamp(r.hikey, lo, 127);
+            for (int k = lo; k <= hi; ++k) present[static_cast<size_t>(k)] = true;
+        }
+        for (int k = 0; k < 128; ++k) {
+            if (present[static_cast<size_t>(k)]) drum_fallback_map[static_cast<size_t>(k)] = static_cast<int8_t>(k);
+        }
+        if (!is_drum_kit) return;
+
+        auto assign_fallback = [&](int gm_key, std::initializer_list<int> chain) {
+            if (gm_key < 0 || gm_key >= 128 || present[static_cast<size_t>(gm_key)]) return;
+            for (int cand : chain) {
+                if (cand >= 0 && cand < 128 && present[static_cast<size_t>(cand)]) {
+                    drum_fallback_map[static_cast<size_t>(gm_key)] = static_cast<int8_t>(cand);
+                    return;
+                }
+            }
+        };
+
+        // Musical sibling-role chains (preserving Zero-Frankenstein authenticity!)
+        assign_fallback(35, {36, 41, 43});                   // Kick 2 -> Kick -> Low Tom
+        assign_fallback(36, {35, 41, 43, 45});               // Kick -> Kick 2 -> Low Tom
+        assign_fallback(37, {57, 39, 40, 38, 56});           // Rimshot -> Clave -> Clap -> Snare 2 -> Snare
+        assign_fallback(38, {40, 39, 37, 45, 47});           // Snare -> Snare 2 -> Clap -> Rim
+        assign_fallback(39, {40, 38, 37, 57});               // Clap -> Snare 2 -> Snare -> Rim
+        assign_fallback(40, {38, 39, 37, 47});               // Snare 2 / Ghost -> Snare -> Clap -> Rim
+        assign_fallback(41, {43, 45, 48, 36, 47});           // Low Tom -> Lo-Mid -> Mid -> Low Conga
+        assign_fallback(42, {44, 46, 55, 54, 53, 49});       // Closed HH -> Pedal HH -> Open HH -> Shaker -> Tamb
+        assign_fallback(43, {41, 45, 47, 48});               // Lo-Mid Tom -> Low -> Mid -> Hi
+        assign_fallback(44, {42, 46, 55, 54});               // Pedal HH -> Closed HH -> Open HH -> Shaker
+        assign_fallback(45, {43, 47, 41, 48, 50});           // Mid Tom -> Lo-Mid -> Hi -> Low -> Congas
+        assign_fallback(46, {42, 44, 49, 51, 54, 55});       // Open HH -> Closed HH -> Pedal HH -> Crash -> Ride
+        assign_fallback(47, {45, 50, 48, 43, 41});           // Hi-Mid Tom -> Mid -> Hi Conga -> Low Conga
+        assign_fallback(48, {50, 41, 45, 43, 47});           // Low Conga -> Hi Conga -> Toms
+        assign_fallback(49, {51, 46, 52, 53, 42});           // Crash -> Ride -> Open HH -> China/FX -> Bell
+        assign_fallback(50, {48, 47, 45, 57, 37});           // Hi Conga -> Low Conga -> Hi Tom -> Clave
+        assign_fallback(51, {49, 46, 53, 42, 54, 55});       // Ride -> Crash -> Open HH -> Bell -> Closed HH
+        assign_fallback(53, {56, 51, 49, 57, 42});           // Bell/Agogo -> Cowbell -> Ride -> Crash -> Clave
+        assign_fallback(54, {55, 42, 46, 44, 53});           // Tambourine -> Shaker -> Closed HH -> Open HH
+        assign_fallback(55, {54, 42, 44, 46, 58});           // Shaker -> Tambourine -> Closed HH -> Pedal HH
+        assign_fallback(56, {53, 57, 37, 50, 47});           // Cowbell -> Bell -> Clave -> Rim
+        assign_fallback(57, {37, 56, 53, 50, 40});           // Clave/Wood -> Rim -> Cowbell -> Bell
+        assign_fallback(58, {55, 54, 57, 37, 52});           // Guiro/Perc -> Shaker -> Tamb -> Clave
+    }
 
     [[nodiscard]] bool load_from_file(const std::string& sfz_path, bool load_audio = true) {
         filepath = sfz_path;
@@ -290,6 +345,7 @@ public:
         is_drum_kit = false;
         drum_keys.clear();
         drum_key_names.clear();
+        drum_fallback_map.fill(-1);
         unique_samples_loaded = 0;
         missing_samples = 0;
 
@@ -773,6 +829,7 @@ public:
                 }
             }
         }
+        build_drum_fallback_map();
 
         return !load_audio || (unique_samples_loaded > 0);
     }
@@ -994,7 +1051,10 @@ public:
                       float pan_offset = 0.0f, float step_cutoff = 20000.0f,
                       float step_res = 0.707f, float decay_ms = 0.0f) noexcept {
         if (!m_inst || m_inst->regions.empty()) return;
-        const int note = std::clamp(midi_note, 0, 127);
+        int note = std::clamp(midi_note, 0, 127);
+        if (m_inst->is_drum_kit && m_inst->drum_fallback_map[static_cast<size_t>(note)] >= 0) {
+            note = static_cast<int>(m_inst->drum_fallback_map[static_cast<size_t>(note)]);
+        }
         const float safe_v = std::clamp(velocity, 0.01f, 1.0f);
         const int vel127 = std::clamp(static_cast<int>(std::lround(safe_v * 127.0f)), 1, 127);
 

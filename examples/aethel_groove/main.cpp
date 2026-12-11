@@ -56,6 +56,11 @@ void on_files_dropped(GLFWwindow* /*window*/, int count, const char** paths) {
         });
         if (ext == ".wasm") {
             g_drop_app->load_wasm_auto(g_drop_app->selected_ch, p);
+        } else if (ext == ".mid" || ext == ".midi" || ext == ".xrnp") {
+            if (g_drop_app->import_phrase_file(g_drop_app->selected_ch, g_drop_app->phrase_edit_slot, p, true)) {
+                g_drop_app->view = aethel_groove::Perspective::PhraseEditor;
+                g_drop_app->last_inst_view = aethel_groove::Perspective::PhraseEditor;
+            }
         } else {
             if (target_ch >= g_drop_app->num_channels) target_ch = 0;
             g_drop_app->load_sample_into_channel(target_ch, p);
@@ -585,7 +590,131 @@ int main(int argc, char** argv) {
         if (!check(app2.channels[4].seq->pattern(0).steps[0].active_note_count() == 3, "Roundtrip preserved 3-note chord")) return 1;
         if (!check(app2.channels[4].seq->pattern_alias_source(2) == 0, "Roundtrip preserved PAT_ALIAS")) return 1;
 
-        std::cout << "[SUCCESS] Verified Universal Undo/Redo (auto-diff + drag coalescing), Matrix Copy/Drag-Down/Aliases, 3-Voice Polyphony & Kit Roundtrip!\n";
+        // 4. Phrase Library Archive (76 Presets), Scale-Fit, Stamp-to-Pattern, .mid & .xrnp Importers!
+        const auto& lib = aethel_groove::get_phrase_library();
+        if (!check(lib.size() >= 70, "Phrase library has >= 70 curated presets")) return 1;
+        size_t amen_gm_idx = lib.size();
+        size_t dub_chord_idx = lib.size();
+        size_t melody_idx = lib.size();
+        for (size_t i = 0; i < lib.size(); ++i) {
+            audio_core::sequencer::RtPhrase ph{};
+            lib[i].build(ph, 16);
+            if (!check(ph.has_any_active(), lib[i].name)) return 1;
+            if (!check(ph.num_lines >= 1 && ph.num_lines <= audio_core::sequencer::RtPhrase::kMaxLines, "Phrase num_lines in range")) return 1;
+            if (!check(ph.lpb >= 1 && ph.lpb <= 16, "Phrase LPB in range")) return 1;
+            if (!check(ph.num_cols >= 1 && ph.num_cols <= 4, "Phrase num_cols in range")) return 1;
+            const std::string nm(lib[i].name);
+            if (amen_gm_idx == lib.size() && nm.find("Amen Break") != std::string::npos && lib[i].is_drum_gm) amen_gm_idx = i;
+            if (dub_chord_idx == lib.size() && nm.find("Dub Techno Min9") != std::string::npos) dub_chord_idx = i;
+            if (melody_idx == lib.size() && lib[i].category == aethel_groove::PhraseCat::Melody) melody_idx = i;
+        }
+        if (!check(amen_gm_idx < lib.size() && dub_chord_idx < lib.size() && melody_idx < lib.size(), "Found Amen GM, Dub Chord & Melody presets")) return 1;
+
+        // Apply Melody with Scale-Fit ON (D Minor = root 2, type 1) -> verify all active notes quantize cleanly to D Minor!
+        app2.scale_root = 2;
+        app2.scale_type = 1;
+        app2.phrase_lib_fit_scale = true;
+        app2.apply_phrase_preset(4, 0, melody_idx, true, false);
+        {
+            const auto& ph = app2.channels[4].seq->phrase(0);
+            for (uint32_t li = 0; li < ph.num_lines; ++li) {
+                for (size_t ci = 0; ci < audio_core::sequencer::PhraseSlotLine::kMaxCols; ++ci) {
+                    const auto& n = ph.lines[li].cols[ci];
+                    if (!n.active || n.is_slice) continue;
+                    const int midi = aethel_groove::kRootMidiNote + static_cast<int>(n.note_offset);
+                    const int q = aethel_groove::quantize_midi_to_scale(midi, app2.scale_root, app2.scale_type);
+                    if (!check(midi == q, "Scale-fit locked melodic phrase note to active scale")) return 1;
+                }
+            }
+        }
+
+        // Apply GM Amen Break & Stamp -> Pattern + verify Undo restores pre-stamp state!
+        app2.active_pattern = 0;
+        app2.init_undo_baseline();
+        app2.channels[0].seq->pattern(0).clear();
+        app2.channels[0].seq->set_note_cols(1);
+        app2.init_undo_baseline();
+        app2.apply_phrase_preset(0, 1, amen_gm_idx, true, false);
+        if (!check(app2.channels[0].seq->active_phrase_id() == 2, "Apply phrase armed Z02")) return 1;
+        app2.stamp_phrase_to_pattern(0, 1, aethel_groove::kRootMidiNote);
+        if (!check(app2.channels[0].seq->active_phrase_id() == 0, "Stamp unarmed phrase to prevent double-trigger")) return 1;
+        if (!check(app2.channels[0].seq->note_cols() >= 2, "Stamp expanded GM Amen drum track to poly cols")) return 1;
+        if (!check(app2.channels[0].seq->pattern(0).steps[0].active_note_count() >= 2, "Stamped Amen step 0 has multi-hit drums")) return 1;
+        if (!check(app2.undo() && app2.channels[0].seq->active_phrase_id() == 2, "Undo Stamp restored armed Z02")) return 1;
+
+        // Apply 4-note Dub Techno Min9 Chord & Stamp -> CH4
+        app2.scale_type = 0;
+        app2.apply_phrase_preset(4, 2, dub_chord_idx, true, false);
+        app2.stamp_phrase_to_pattern(4, 2, aethel_groove::kRootMidiNote);
+        if (!check(app2.channels[4].seq->note_cols() == 4, "Stamped Dub Techno Min9 expanded to 4 poly cols")) return 1;
+        if (!check(app2.channels[4].seq->pattern(0).steps[0].active_note_count() == 4, "Stamped Min9 step 0 holds 4-voice chord")) return 1;
+
+        // Native SMF Type 0 .mid Importer Verification (synthetic 3-note C minor chord at tick 0 + note at tick 240)
+        {
+            const std::string tmp_mid = "/tmp/aethel_groove_verify.mid";
+            const std::vector<uint8_t> smf = {
+                'M','T','h','d', 0,0,0,6, 0,0, 0,1, 0x01,0xE0, // Format 0, 1 track, 480 TPQ
+                'M','T','r','k', 0,0,0,25,
+                0x00, 0x90, 48, 110, // tick 0: C-3 vel 110
+                0x00, 0x90, 51, 100, // tick 0: D#3 vel 100
+                0x00, 0x90, 55,  96, // tick 0: G-3 vel 96
+                0x81, 0x70, 0x90, 60, 104, // +240 ticks (line 2 at 4LPB): C-4 vel 104
+                0x00, 0x80, 48, 0,
+                0x00, 0xFF, 0x2F, 0x00 // End of track
+            };
+            {
+                std::ofstream out(tmp_mid, std::ios::binary);
+                out.write(reinterpret_cast<const char*>(smf.data()), static_cast<std::streamsize>(smf.size()));
+            }
+            audio_core::sequencer::RtPhrase mph{};
+            const bool mid_ok = aethel_groove::import_midi_file_to_phrase(tmp_mid, mph, false);
+            std::filesystem::remove(tmp_mid, ec);
+            if (!check(mid_ok, "Native .mid importer parsed SMF Type 0")) return 1;
+            if (!check(mph.num_cols == 3, "MIDI importer captured 3-note chord columns")) return 1;
+            if (!check(mph.lines[0].cols[0].active && mph.lines[0].cols[0].note_offset == 0, "MIDI chord root == 0")) return 1;
+            if (!check(mph.lines[0].cols[1].active && mph.lines[0].cols[1].note_offset == 3, "MIDI chord minor 3rd == +3")) return 1;
+            if (!check(mph.lines[0].cols[2].active && mph.lines[0].cols[2].note_offset == 7, "MIDI chord 5th == +7")) return 1;
+            if (!check(mph.lines[2].cols[0].active && mph.lines[2].cols[0].note_offset == 12, "MIDI beat-and-a-half note at line 2 == +12")) return 1;
+        }
+
+        // Native Renoise .xrnp Phrase XML Importer Verification
+        {
+            const std::string tmp_xrnp = "/tmp/aethel_groove_verify.xrnp";
+            {
+                std::ofstream out(tmp_xrnp);
+                out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    << "<InstrumentPhrase doc_version=\"0\">\n"
+                    << "  <Name>RenoiseTestPhrase</Name>\n"
+                    << "  <NumberOfLines>16</NumberOfLines>\n"
+                    << "  <LPB>4</LPB>\n"
+                    << "  <Looping>true</Looping>\n"
+                    << "  <BaseNote>48</BaseNote>\n"
+                    << "  <KeyTracking>Transpose</KeyTracking>\n"
+                    << "  <VisibleNoteColumns>2</VisibleNoteColumns>\n"
+                    << "  <Lines>\n"
+                    << "    <Line index=\"0\"><NoteColumns>"
+                    << "<NoteColumn><Note>C-4</Note><Volume>60</Volume><Delay>40</Delay></NoteColumn>"
+                    << "<NoteColumn><Note>G-4</Note><Volume>50</Volume></NoteColumn>"
+                    << "</NoteColumns></Line>\n"
+                    << "    <Line index=\"4\"><NoteColumns>"
+                    << "<NoteColumn><Note>OFF</Note></NoteColumn>"
+                    << "</NoteColumns></Line>\n"
+                    << "  </Lines>\n"
+                    << "</InstrumentPhrase>\n";
+            }
+            audio_core::sequencer::RtPhrase xph{};
+            const bool xrnp_ok = aethel_groove::import_xrnp_file_to_phrase(tmp_xrnp, xph);
+            std::filesystem::remove(tmp_xrnp, ec);
+            if (!check(xrnp_ok, "Native .xrnp importer parsed Renoise XML")) return 1;
+            if (!check(xph.num_lines == 16 && xph.lpb == 4 && xph.num_cols == 2, "XRNP metadata (16L, 4LPB, 2 cols)")) return 1;
+            if (!check(xph.lines[0].cols[0].active && xph.lines[0].cols[0].note_offset == 0, "XRNP C-4 with BaseNote 48 == offset 0")) return 1;
+            if (!check(std::abs(xph.lines[0].cols[0].delay - 0.25f) < 0.02f, "XRNP hex delay 0x40 == 0.25")) return 1;
+            if (!check(xph.lines[0].cols[1].active && xph.lines[0].cols[1].note_offset == 7, "XRNP G-4 == offset +7")) return 1;
+            if (!check(xph.lines[4].cols[0].note_off, "XRNP line 4 OFF preserved")) return 1;
+        }
+
+        std::cout << "[SUCCESS] Verified Universal Undo/Redo, Matrix Copy/Drag-Down/Aliases, Polyphony, Kit Roundtrip, "
+                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid & .xrnp Importers!\n";
         return 0;
     }
 

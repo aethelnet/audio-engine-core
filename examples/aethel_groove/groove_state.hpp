@@ -1,6 +1,7 @@
 #pragma once
 
 #include "groove_dsp.hpp"
+#include "phrase_library.hpp"
 #include "synth_engine.hpp"
 
 #include "audio_core/mixer_graph.hpp"
@@ -848,6 +849,12 @@ struct GrooveApp {
     int phrase_edit_slot{0};
     int phrase_cursor_row{0};
     int phrase_cursor_col{0};
+    int phrase_lib_cat{0};
+    int phrase_lib_selected{-1};
+    char phrase_lib_search[64]{};
+    bool phrase_lib_auto_preview{true};
+    bool phrase_lib_fit_scale{true};
+    std::vector<std::filesystem::path> phrase_user_files;
     int brush_midi{kRootMidiNote}; // Active "Brush Note": last played/picked note used when tapping new steps!
     HoverDialTarget hover_dial{}; // Optional "Speed-Dial" mouse-hover grab target for Big Dial
 
@@ -1654,6 +1661,7 @@ struct GrooveApp {
         apply_console_routing();
         init_browser_directory();
         refresh_wasm_catalog();
+        refresh_phrase_user_files();
 
         // Preload our tiny 2.6 KB Stereo Plate Reverb .wasm on CH6 LPG Pluck if available!
         for (const auto& wp : wasm_catalog) {
@@ -2630,6 +2638,193 @@ struct GrooveApp {
         while (undo_stack.size() > target_depth) {
             if (!undo()) break;
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Phrase Library, Scale-Fitting, MIDI/XRNP Import & Stamp-to-Pattern
+    // ------------------------------------------------------------------------
+    void refresh_phrase_user_files() {
+        phrase_user_files.clear();
+        std::vector<std::filesystem::path> roots;
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            roots.push_back(std::filesystem::path(home) / "Music" / "MIDI");
+            roots.push_back(std::filesystem::path(home) / "Music" / "Phrases");
+            roots.push_back(std::filesystem::path(home) / ".config" / "aethel_groove" / "phrases");
+        }
+        std::error_code ec;
+        for (const auto& r : roots) {
+            if (!std::filesystem::is_directory(r, ec)) continue;
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                     r, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                if (ec) break;
+                if (!entry.is_regular_file(ec)) continue;
+                std::string ext = entry.path().extension().string();
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) {
+                    return static_cast<char>(std::tolower(ch));
+                });
+                if (ext == ".mid" || ext == ".midi" || ext == ".xrnp") {
+                    phrase_user_files.push_back(entry.path());
+                    if (phrase_user_files.size() >= 256) break;
+                }
+            }
+        }
+        std::sort(phrase_user_files.begin(), phrase_user_files.end());
+    }
+
+    void fit_phrase_to_active_scale(audio_core::sequencer::RtPhrase& ph) const noexcept {
+        if (scale_type <= 0 || ph.mode != audio_core::sequencer::PhraseMode::Transposed) return;
+        const int root_shift = (scale_root > 6) ? (scale_root - 12) : scale_root; // Stay centered near C-3!
+        const uint32_t nl = std::min(ph.num_lines, audio_core::sequencer::RtPhrase::kMaxLines);
+        for (uint32_t li = 0; li < nl; ++li) {
+            for (size_t ci = 0; ci < audio_core::sequencer::PhraseSlotLine::kMaxCols; ++ci) {
+                auto& n = ph.lines[li].cols[ci];
+                if (!n.active || n.is_slice) continue;
+                const int shifted = std::clamp(kRootMidiNote + static_cast<int>(n.note_offset) + root_shift, 12, 96);
+                const int snapped = quantize_midi_to_scale(shifted, scale_root, scale_type);
+                n.note_offset = static_cast<int8_t>(std::clamp(snapped - kRootMidiNote, -36, 36));
+            }
+        }
+    }
+
+    void apply_phrase_preset(int ch_idx, int slot_idx, size_t preset_idx, bool auto_arm = true, bool auto_audition = false) {
+        const auto& lib = get_phrase_library();
+        if (preset_idx >= lib.size()) return;
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int sl = std::clamp(slot_idx, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1);
+        const auto& pr = lib[preset_idx];
+        auto& ch = channels[c];
+
+        push_undo(std::string("Phrase: ") + pr.name);
+        const uint16_t n_slices = (ch.seq->clip() && !ch.seq->clip()->slices().empty())
+            ? static_cast<uint16_t>(ch.seq->clip()->slices().size())
+            : static_cast<uint16_t>(std::max<uint8_t>(4u, ch.seq->loop_deck().num_slices));
+
+        auto& ph = ch.seq->phrase(static_cast<size_t>(sl));
+        pr.build(ph, n_slices);
+        if (phrase_lib_fit_scale && pr.is_melodic && scale_type > 0) {
+            fit_phrase_to_active_scale(ph);
+        }
+        // Automatically enable polyphonic voice mode if phrase uses multi-column chords or drum hits!
+        if (ph.num_cols > 1) {
+            ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
+            if (ch.kind == ChannelKind::SynthVoice && ch.synth) {
+                ch.synth->voice_mode.store(static_cast<int>(SynthVoiceMode::Poly), std::memory_order_relaxed);
+            }
+        }
+        phrase_edit_slot = sl;
+        phrase_lib_selected = static_cast<int>(preset_idx);
+        phrase_cursor_row = 0;
+        phrase_cursor_col = 0;
+        if (auto_arm) {
+            ch.seq->set_active_phrase_id(static_cast<uint8_t>(sl + 1));
+        }
+        if (auto_audition && !ch.seq->is_loop_deck_enabled()) {
+            audition_channel(c, kRootMidiNote, 0.92f, true);
+        }
+        status_banner = std::string("Loaded Phrase Z0") + std::to_string(sl + 1) + ": " + pr.name;
+    }
+
+    bool import_phrase_file(int ch_idx, int slot_idx, const std::string& path, bool auto_arm = true) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int sl = std::clamp(slot_idx, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1);
+        std::string ext = std::filesystem::path(path).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char x) {
+            return static_cast<char>(std::tolower(x));
+        });
+        audio_core::sequencer::RtPhrase tmp{};
+        bool ok = false;
+        if (ext == ".mid" || ext == ".midi") {
+            ok = import_midi_file_to_phrase(path, tmp, is_sfz_drum_kit(c));
+        } else if (ext == ".xrnp") {
+            ok = import_xrnp_file_to_phrase(path, tmp);
+        }
+        if (!ok) {
+            status_banner = "Could not import phrase file: " + std::filesystem::path(path).filename().string();
+            return false;
+        }
+        push_undo("Import Phrase " + std::filesystem::path(path).stem().string());
+        auto& ch = channels[c];
+        ch.seq->phrase(static_cast<size_t>(sl)) = tmp;
+        if (tmp.num_cols > 1) {
+            ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
+            if (ch.kind == ChannelKind::SynthVoice && ch.synth) {
+                ch.synth->voice_mode.store(static_cast<int>(SynthVoiceMode::Poly), std::memory_order_relaxed);
+            }
+        }
+        phrase_edit_slot = sl;
+        phrase_cursor_row = 0;
+        phrase_cursor_col = 0;
+        if (auto_arm) ch.seq->set_active_phrase_id(static_cast<uint8_t>(sl + 1));
+        status_banner = "Imported -> Z0" + std::to_string(sl + 1) + ": " + std::string(tmp.name);
+        return true;
+    }
+
+    // Bake active Phrase directly into the channel's active Pattern (polyphonic + Undoable!)
+    void stamp_phrase_to_pattern(int ch_idx, int slot_idx, int root_midi = kRootMidiNote) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int sl = std::clamp(slot_idx, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1);
+        auto& ch = channels[c];
+        const auto& ph = ch.seq->phrase(static_cast<size_t>(sl));
+        if (!ph.has_any_active()) {
+            status_banner = "Phrase Z0" + std::to_string(sl + 1) + " is empty";
+            return;
+        }
+        push_undo(std::string("Stamp Phrase -> P") + std::to_string(active_pattern + 1));
+        auto& pat = effective_pattern_for_edit(c, active_pattern);
+        const int8_t preserved_alias = pat.alias_source;
+        pat.clear();
+        pat.alias_source = preserved_alias;
+
+        const uint32_t nl = std::clamp<uint32_t>(ph.num_lines, 1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
+        pat.num_steps = nl;
+        pat.swing = ph.swing;
+        pat.gate = ph.gate;
+        if (ph.lpb <= 1) pat.subdivision = audio_core::sequencer::StepSubdivision::Quarter;
+        else if (ph.lpb == 2) pat.subdivision = audio_core::sequencer::StepSubdivision::Eighth;
+        else if (ph.lpb == 3) pat.subdivision = audio_core::sequencer::StepSubdivision::EighthTriplet;
+        else if (ph.lpb == 6) pat.subdivision = audio_core::sequencer::StepSubdivision::SixteenthTriplet;
+        else if (ph.lpb >= 8) pat.subdivision = audio_core::sequencer::StepSubdivision::ThirtySecond;
+        else pat.subdivision = audio_core::sequencer::StepSubdivision::Sixteenth;
+
+        uint8_t max_col_used = 1u;
+        for (uint32_t li = 0; li < nl; ++li) {
+            for (size_t ci = 0; ci < audio_core::sequencer::PhraseSlotLine::kMaxCols; ++ci) {
+                const auto& cn = ph.lines[li].cols[ci];
+                if (!cn.active && !cn.note_off) continue;
+                max_col_used = std::max<uint8_t>(max_col_used, static_cast<uint8_t>(ci + 1u));
+                if (cn.note_off && !cn.active) {
+                    pat.set_note_off_col(li, ci);
+                    continue;
+                }
+                const uint32_t sid = (ph.mode == audio_core::sequencer::PhraseMode::Slices || cn.is_slice)
+                    ? static_cast<uint32_t>(cn.slice_id) : 0u;
+                const int effective_root = (ph.mode == audio_core::sequencer::PhraseMode::Direct)
+                    ? kRootMidiNote : root_midi;
+                const float pr = (ph.mode == audio_core::sequencer::PhraseMode::Slices || cn.is_slice)
+                    ? 1.0f
+                    : midi_to_pitch_ratio(std::clamp(effective_root + static_cast<int>(cn.note_offset), 12, 96));
+                const float mt = std::clamp(cn.delay * 0.5f, 0.0f, 0.48f);
+                if (ci == 0) {
+                    pat.set_step(li, sid, cn.velocity, pr, cn.probability, cn.reverse, cn.pan, mt, 0.0f, 0,
+                                 cn.cutoff, 0.707f, audio_core::dsp::FilterType::Lowpass, 0.0f, 0.0f, 0.0f, 0.0f,
+                                 std::clamp<uint8_t>(cn.ratchet, 1u, 8u), 0.85f);
+                } else {
+                    pat.set_note_col(li, ci, sid, cn.velocity, pr, mt);
+                }
+            }
+        }
+        set_track_note_cols(c, static_cast<int>(max_col_used));
+        if (max_col_used > 1u) {
+            ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
+        }
+        // Turn off sub-sequencer Phrase arm so stamped notes play directly without double-triggering!
+        ch.seq->set_active_phrase_id(0);
+        if (static_cast<int>(nl) > num_steps && nl <= 64) {
+            // Keep track polyrhythmic length cleanly without forcing global num_steps unless empty
+        }
+        status_banner = std::string("Stamped '") + ph.name + "' -> CH" + std::to_string(c + 1) +
+                        " P" + std::to_string(active_pattern + 1) + " (" + std::to_string(nl) + "st, " +
+                        std::to_string(max_col_used) + "v)";
     }
 
     // ------------------------------------------------------------------------

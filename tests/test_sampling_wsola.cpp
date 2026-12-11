@@ -12,6 +12,7 @@
 #include "audio_core/sampling/waveform_overview.hpp"
 #include "audio_core/sampling/sample_asset_manager.hpp"
 #include "audio_core/sampling/sample_tap.hpp"
+#include "audio_core/sampling/sfz_engine.hpp"
 #include "audio_core/sequencer/arranger_track.hpp"
 #include "audio_core/clock/timeline_clock.hpp"
 #include <cmath>
@@ -2982,6 +2983,97 @@ void test_arranger_warp_pins_and_nonlinear_elastic_audio() {
 }
 
 // ============================================================================
+// TEST 20: Smart O(1) GM Drum-Role Fallback in SfzInstrument & SfzPlayer
+// ============================================================================
+void test_sfz_smart_gm_drum_role_fallback() {
+    std::cout << "[TEST] Running SFZ Smart O(1) GM Drum-Role Fallback Test..." << std::endl;
+    using namespace audio_core;
+    using namespace audio_core::sampling;
+
+    auto make_pulse = [](const char* name, float amp) {
+        auto clip = std::make_shared<AudioClip>(name, 48000, 2, 1024);
+        for (uint32_t i = 0; i < 1024; ++i) {
+            const float env = amp * std::exp(-static_cast<float>(i) / 250.0f);
+            clip->channel(0)[i] = env;
+            clip->channel(1)[i] = env;
+        }
+        return clip;
+    };
+
+    // Minimal 3-pad vintage box (Kick=36, Snare=38, Closed HH=42)
+    auto kit = std::make_shared<SfzInstrument>();
+    kit->name = "MinimalVintage3Pad";
+    kit->is_drum_kit = true;
+    auto add_pad = [&](int key, const char* nm, float amp) {
+        SfzRegion r{};
+        r.lokey = key;
+        r.hikey = key;
+        r.pitch_keycenter = key;
+        r.loop_mode = SfzLoopMode::OneShot;
+        r.clip = make_pulse(nm, amp);
+        kit->regions.push_back(r);
+        kit->drum_keys.push_back(key);
+        kit->drum_key_names.push_back(nm);
+    };
+    add_pad(36, "Kick", 0.90f);
+    add_pad(38, "Snare", 0.65f);
+    add_pad(42, "ClosedHH", 0.35f);
+    kit->build_drum_fallback_map();
+
+    // Direct hits stay untouched
+    TEST_CHECK(kit->drum_fallback_map[36] == 36);
+    TEST_CHECK(kit->drum_fallback_map[38] == 38);
+    TEST_CHECK(kit->drum_fallback_map[42] == 42);
+    // Sibling GM roles resolve musically in O(1)
+    TEST_CHECK(kit->drum_fallback_map[35] == 36); // Kick 2 -> Kick
+    TEST_CHECK(kit->drum_fallback_map[39] == 38); // Clap -> Snare
+    TEST_CHECK(kit->drum_fallback_map[40] == 38); // Snare 2 -> Snare
+    TEST_CHECK(kit->drum_fallback_map[37] == 38); // Rimshot -> Snare
+    TEST_CHECK(kit->drum_fallback_map[44] == 42); // Pedal HH -> Closed HH
+    TEST_CHECK(kit->drum_fallback_map[46] == 42); // Open HH -> Closed HH
+    TEST_CHECK(kit->drum_fallback_map[49] == 42); // Crash -> Closed HH
+    TEST_CHECK(kit->drum_fallback_map[51] == 42); // Ride -> Closed HH
+    // Out-of-GM melodic keys remain unmapped
+    TEST_CHECK(kit->drum_fallback_map[72] == -1);
+
+    // Live RT SfzPlayer playback uses fallback transparently
+    SfzPlayer player;
+    player.init(48000);
+    player.set_instrument(kit);
+
+    std::vector<float> l(256, 0.0f), r(256, 0.0f);
+    player.note_on_midi(39, 0.95f); // Clap -> Snare (region 1, key 38)
+    TEST_CHECK(player.last_region_idx() == 1);
+    TEST_CHECK(player.last_midi_note() == 38);
+    player.render_stereo(l.data(), r.data(), 256);
+    float peak_clap = 0.0f;
+    for (float s : l) peak_clap = std::max(peak_clap, std::abs(s));
+    TEST_CHECK(peak_clap > 0.1f);
+
+    player.note_on_midi(51, 0.85f); // Ride -> Closed HH (region 2, key 42)
+    TEST_CHECK(player.last_region_idx() == 2);
+    TEST_CHECK(player.last_midi_note() == 42);
+    player.render_stereo(l.data(), r.data(), 256);
+    float peak_ride = 0.0f;
+    for (float s : l) peak_ride = std::max(peak_ride, std::abs(s));
+    TEST_CHECK(peak_ride > 0.05f);
+
+    // Chromatic melodic SFZ must NOT apply drum fallback chains
+    auto synth = std::make_shared<SfzInstrument>();
+    synth->is_drum_kit = false;
+    SfzRegion mr{};
+    mr.lokey = 60; mr.hikey = 60; mr.pitch_keycenter = 60;
+    mr.clip = make_pulse("C4", 0.7f);
+    synth->regions.push_back(mr);
+    synth->build_drum_fallback_map();
+    TEST_CHECK(synth->drum_fallback_map[60] == 60);
+    TEST_CHECK(synth->drum_fallback_map[39] == -1);
+    TEST_CHECK(synth->drum_fallback_map[51] == -1);
+
+    std::cout << "  -> SFZ Smart GM Drum-Role Fallback: PASSED" << std::endl;
+}
+
+// ============================================================================
 // TEST 89: Sovereign Real-Time Transient Shaper Insert Processor
 // Dual-envelope differential onset and sustain shaping (zero latency, zero alloc)
 // ============================================================================
@@ -3009,9 +3101,10 @@ int main() {
     test_transient_warp_wsola_and_drum_punch_preservation();
     test_multiband_transient_span_and_ghost_note_resolution();
     test_arranger_warp_pins_and_nonlinear_elastic_audio();
+    test_sfz_smart_gm_drum_role_fallback();
 
     std::cout << "========================================" << std::endl;
-    std::cout << "   PASSED (19 / 19 TESTS)" << std::endl;
+    std::cout << "   PASSED (20 / 20 TESTS)" << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }
