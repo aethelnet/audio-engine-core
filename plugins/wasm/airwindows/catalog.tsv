@@ -1,0 +1,506 @@
+file	name	category	recommended	params	size_bytes	description
+Acceleration.wasm	Acceleration	Comp	0	2	20503	is an acceleration limiter that tames edge, leaves brightness.
+Acceleration2.wasm	Acceleration2	Comp	0	2	30514	is Acceleration, better! Updated for high sample rate and more extreme effect.
+ADClip7.wasm	ADClip7	Comp	0	4	38908	is the original Airwindows loudness maximizer/ peak control.
+ADClip8.wasm	ADClip8	Comp	0	3	23272	is the ultimate Airwindows loudenator/biggenator.
+ADT.wasm	ADT	Delay	0	6	34178	is a double short delay tap with saturation.
+Air.wasm	Air	EQ	0	6	25766	is a different bright EQ from any other. Requires 44.1K.
+Air2.wasm	Air2	EQ	0	5	36901	is a different bright EQ with silk tone and high sample rate support.
+Air3.wasm	Air3	EQ	0	2	20673	creates a new form of air-band EQ based on Kalman filtering.
+Air4.wasm	Air4	EQ	1	4	31372	extends Air3 with controllable high frequency limiting.
+AngleEQ.wasm	AngleEQ	EQ	0	8	25300	is a strange and colorful EQ.
+AngleFilter.wasm	AngleFilter	Filter	0	4	30673	is the synth-style extension of AngleEQ.
+Apicolypse.wasm	Apicolypse	Drive	0	4	28277	is a re-release of my old API-style color adder, exacly as it was.
+AQuickVoiceClip.wasm	AQuickVoiceClip	EQ	0	1	27303	softens headset mic recordings that have been super hard clipped on capture.
+AtmosphereBuss.wasm	AtmosphereBuss	Mod	0	1	17071	is Console5 processing with powerful new acoustic distance effects.
+AtmosphereChannel.wasm	AtmosphereChannel	Console	0	1	24887	is Console5 processing with powerful new acoustic distance effects.
+Aura.wasm	Aura	EQ	0	2	28114	is a new kind of resonant lowpass EQ.
+AutoPan.wasm	AutoPan	Mod	0	4	29963	is for getting some organic stereo movement into your mix.
+Average.wasm	Average	Filter	0	2	14566	is a distinctive sort of lowpass filter.
+AverMatrix.wasm	AverMatrix	EQ	0	3	15512	turns averaging into a full-featured EQ.
+Balanced.wasm	Balanced	Utility	0	1	10527	lets you run an XLR input into a stereo input, sum it to mono, and use it.
+BassAmp.wasm	BassAmp	Drive	0	4	23884	is an old plugin with new tweaks, that gives some bass guitar tones.
+BassDrive.wasm	BassDrive	Drive	0	5	40617	is an old secret weapon, like a kind of bass amp.
+BassKit.wasm	BassKit	EQ	0	4	17533	is centered bass reinforcement with subs fill. Clean and controllable.
+Baxandall.wasm	Baxandall	EQ	0	3	33269	is a killer general-purpose EQ.
+Baxandall2.wasm	Baxandall2	EQ	0	2	31028	is Baxandall, extended and made more powerful.
+Baxandall3.wasm	Baxandall3	EQ	0	3	24268	is for new tone colors.
+Beam.wasm	Beam	LoFi	0	3	17356	is a wordlength reducer that tries to heighten sonority.
+BezEQ.wasm	BezEQ	EQ	0	5	23636	is a strange, alien three-band shelving EQ.
+BezEQ2.wasm	BezEQ2	EQ	0	5	17119	is a unique, subtle three-band shelving EQ.
+BeziComp.wasm	BeziComp	Comp	1	3	23633	is a radical compressor that eliminates aliasing!
+BigAmp.wasm	BigAmp	Drive	0	4	47520	is a very flexible amplike thing with a taste for the bizarre.
+Biquad.wasm	Biquad	Filter	0	4	24562	is the Airwindows implementation of a biquad filter.
+Biquad2.wasm	Biquad2	Filter	0	5	30765	is the Airwindows biquad filter that's more sweepable and synthy.
+BiquadDouble.wasm	BiquadDouble	Filter	0	4	25134	is a handy Airwindows cascaded biquad filter: steeper roll-off before resonance.
+BiquadHiLo.wasm	BiquadHiLo	Filter	0	2	23234	is the highpass and lowpass filter in ConsoleX.
+BiquadNonLin.wasm	BiquadNonLin	Filter	0	5	23731	is Capacitor2, but for biquad filtering.
+BiquadOneHalf.wasm	BiquadOneHalf	Filter	0	4	25351	is an interleaved biquad filter like Biquad.
+BiquadPlus.wasm	BiquadPlus	Filter	0	4	23782	is Biquad plus zipper noise suppression! For twiddling the controls.
+BiquadStack.wasm	BiquadStack	EQ	1	3	31882	is a way of making a parametric EQ out of stacked biquad filters.
+BiquadTriple.wasm	BiquadTriple	Delay	0	4	25552	is a handy Airwindows cascaded biquad filter: steeper roll-off before resonance.
+BitDualPan.wasm	BitDualPan	Mod	0	4	9058	Airwindows MIT DSP plugin.
+Bite.wasm	Bite	Drive	0	2	21245	is an unusual edge-maker.
+BitGlitter.wasm	BitGlitter	LoFi	0	4	34070	is an old-sampler style digital lo-fi plugin.
+BitShiftGain.wasm	BitShiftGain	LoFi	1	1	6135	is the ‘One Weird Trick’ perfect boost/pad, but in 6db increments ONLY.
+BitShiftPan.wasm	BitShiftPan	Mod	1	2	7250	gives you a gain and a pan control that are ONLY done using bit shifts.
+BlockParty.wasm	BlockParty	Comp	0	2	26134	is like a moderately saturated analog limiter.
+BrassRider.wasm	BrassRider	Comp	0	2	22182	is One Weird Trick for drum overheads in metal!
+BrightAmbience.wasm	BrightAmbience	Reverb	0	3	48573	is a plugin for very bright gated reverbs.
+BrightAmbience2.wasm	BrightAmbience2	Reverb	0	4	26960	is more BrightAmbience with better tone and more slapbacky effects.
+BrightAmbience3.wasm	BrightAmbience3	Reverb	0	4	30463	adds undersampling for high sample rates, and better feedback.
+BuildATPDF.wasm	BuildATPDF	LoFi	0	10	13574	is a dither-making toolkit.
+BussColors4.wasm	BussColors4	Console	0	4	76012	is the Airwindows console emulations, now working up to 192K correctly.
+ButterComp.wasm	ButterComp	Comp	0	2	22515	is my softest, smoothest compressor.
+ButterComp2.wasm	ButterComp2	Comp	0	3	24383	is improved ButterComp with an output control and sound upgrades.
+C5RawBuss.wasm	C5RawBuss	Utility	0	1	28727	is the original Console5 algorithm, with optional very gentle DC suppression.
+C5RawChannel.wasm	C5RawChannel	Console	0	1	28729	is the original Console5 algorithm, with optional very gentle DC suppression.
+Cabs.wasm	Cabs	Drive	0	6	93011	is an Airwindows guitar speaker cabinet simulator.
+Cabs2.wasm	Cabs2	Drive	0	2	21406	uses really phasey filters to be a speaker cabinet simulator.
+Calibre.wasm	Calibre	Utility	0	4	28256	is a re-release of another old Character plugin.
+Cans.wasm	Cans	Utility	1	5	39966	is a room simulator for headphone mixers.
+CansAW.wasm	CansAW	Utility	1	1	29872	is Chris's Airwindows room, in a plugin, for headphone mixers.
+Capacitor.wasm	Capacitor	Filter	0	3	17201	is a lowpass/highpass filter of a new type.
+Capacitor2.wasm	Capacitor2	Filter	0	4	18360	is Capacitor with extra analog modeling and mojo.
+Chamber.wasm	Chamber	Reverb	1	5	30270	is a feedforward reverb based on the golden ratio.
+Chamber2.wasm	Chamber2	Reverb	0	4	21588	is a feedforward reverb, a blur delay, and a glitch topping!
+Channel4.wasm	Channel4	Console	0	2	17445	is a tone coloring plugin that gives more of an analog feel.
+Channel5.wasm	Channel5	Console	0	3	17800	is Channel for 2018, with new subtleties.
+Channel6.wasm	Channel6	Console	0	3	22412	uses the Spiral algorithm.
+Channel7.wasm	Channel7	Console	0	3	22772	improves slew clipping and lets you blend Channel 6 and 5.
+Channel8.wasm	Channel8	Console	0	3	22984	is Channel7 with updates from Capacitor2 and Slew3. More and better of what Channel is.
+Channel9.wasm	Channel9	Console	0	3	26086	is Channel8 with ultrasonic filtering, and new Teac and Mackie 'low end' settings.
+ChimeyDeluxe.wasm	ChimeyDeluxe	Comp	1	10	36076	is a very flexible compressed DI conditioner.
+ChimeyGuitar.wasm	ChimeyGuitar	Comp	1	10	39302	is a supremely compressible instrument amp.
+ChimeyGuitar2.wasm	ChimeyGuitar2	Drive	0	10	40928	is a wilder ChimeyGuitar.
+Chorus.wasm	Chorus	Mod	0	3	31488	is a mono chorus, also works as a vibrato.
+ChorusEnsemble.wasm	ChorusEnsemble	Mod	0	3	33084	is a more complex, multi-tap mono chorus.
+ChromeOxide.wasm	ChromeOxide	Utility	0	2	22681	is an alternate path to vibey old tape sonics.
+Cider.wasm	Cider	Utility	0	4	28252	is a re-release of another old Character plugin.
+ClearCoat.wasm	ClearCoat	Reverb	1	2	34771	is an array of bright ambience reverbs.
+ClipOnly.wasm	ClipOnly	Comp	0	0	5791	is a clipper plugin that suppresses the brightness of digital clipping without affecting unclipped samples.
+ClipOnly2.wasm	ClipOnly2	Comp	0	0	6826	suppresses the brightness of digital clipping without affecting unclipped samples, at any sample rate.
+ClipOnly3.wasm	ClipOnly3	Comp	1	0	9959	is just plain stinkin' loud.
+ClipSoftly.wasm	ClipSoftly	Comp	0	0	19611	is ClipOnly2 but as a softclipper: a very handy building block.
+CloudCoat.wasm	CloudCoat	Drive	0	3	38020	is an array of blur effects with a taste for evil.
+Coils.wasm	Coils	Drive	0	3	22226	models the types of distortion you'll find in transformers.
+Coils2.wasm	Coils2	Drive	0	3	23744	is a transformer overdrive emulator.
+Cojones.wasm	Cojones	Drive	0	5	14966	is a new kind of distorty.
+Compresaturator.wasm	Compresaturator	Comp	0	5	32990	fades between compressing and soft clipping.
+Console0Buss.wasm	Console0Buss	Console	1	2	12823	is a radical, minimalist Console system.
+Console0Channel.wasm	Console0Channel	Console	1	2	12865	is a radical, minimalist Console system.
+Console4Buss.wasm	Console4Buss	Console	0	1	11683	is the original Airwindows ITB mixing system, a two-plugin mix buss replacement for DAWs.
+Console4Channel.wasm	Console4Channel	Console	0	1	11261	is the original Airwindows ITB mixing system, a two-plugin mix buss replacement for DAWs.
+Console5Buss.wasm	Console5Buss	Console	0	1	22248	is a richer, warmer Console system.
+Console5Channel.wasm	Console5Channel	Console	0	1	22258	is a richer, warmer Console system.
+Console5DarkCh.wasm	Console5DarkCh	Console	0	1	21666	is a richer, warmer Console system.
+Console6Buss.wasm	Console6Buss	Console	0	1	11084	is a new more intense Console that peaks at lower dB.
+Console6Channel.wasm	Console6Channel	Console	0	1	11320	is a new more intense Console that peaks at lower dB.
+Console7Buss.wasm	Console7Buss	Console	0	1	22480	adds anti-alias filtering and special saturation curves.
+Console7Cascade.wasm	Console7Cascade	Console	0	1	26677	is a drop-in replacement for Console7Channel that allows for MUCH higher gain.
+Console7Channel.wasm	Console7Channel	Console	0	1	29707	adds anti-alias filtering and special saturation curves.
+Console7Crunch.wasm	Console7Crunch	Console	0	1	26695	shows you Cascade but with its EQ weighted for more edge and grit.
+Console8BussHype.wasm	Console8BussHype	Console	0	0	22951	swaps out just the In section of Console8BussIn, for a brighter sparklier circuit.
+Console8BussIn.wasm	Console8BussIn	Console	0	0	23319	moves to a channel/submix/buss topology and adds analog simulation.
+Console8BussOut.wasm	Console8BussOut	Console	0	1	23571	moves to a channel/submix/buss topology and adds analog simulation.
+Console8ChannelHype.wasm	Console8ChannelHype	Console	0	0	22176	swaps out just the In section of Console8ChannelIn, for a brighter sparklier circuit.
+Console8ChannelIn.wasm	Console8ChannelIn	Console	0	0	22527	moves to a channel/submix/buss topology and adds analog simulation.
+Console8ChannelOut.wasm	Console8ChannelOut	Console	0	1	21343	moves to a channel/submix/buss topology and adds analog simulation.
+Console8LiteBuss.wasm	Console8LiteBuss	Console	0	1	28065	is simplified Console8, working with just a single mix buss.
+Console8LiteChannel.wasm	Console8LiteChannel	Console	0	1	25047	is simplified Console8, working with just a single mix buss.
+Console8SubHype.wasm	Console8SubHype	Console	0	0	22962	swaps out just the In section of Console8SubIn, for a brighter sparklier circuit.
+Console8SubIn.wasm	Console8SubIn	Console	0	0	23324	moves to a channel/submix/buss topology and adds analog simulation.
+Console8SubOut.wasm	Console8SubOut	Console	0	1	21325	moves to a channel/submix/buss topology and adds analog simulation.
+Console9Buss.wasm	Console9Buss	Console	1	2	22427	is just the summing from ConsoleX.
+Console9Channel.wasm	Console9Channel	Console	1	2	22503	is just the summing from ConsoleX.
+ConsoleHBuss.wasm	ConsoleHBuss	Console	0	8	52694	Airwindows MIT DSP plugin.
+ConsoleHChannel.wasm	ConsoleHChannel	Console	0	26	67508	Airwindows MIT DSP plugin.
+ConsoleHPre.wasm	ConsoleHPre	Console	0	25	65098	Airwindows MIT DSP plugin.
+ConsoleLABuss.wasm	ConsoleLABuss	Console	1	1	22155	is the Airwindows take on the Quad Eight console.
+ConsoleLAChannel.wasm	ConsoleLAChannel	Console	1	5	32544	is the Airwindows take on the Quad Eight console.
+ConsoleMCBuss.wasm	ConsoleMCBuss	Console	1	1	22759	is the initial, bright take on the MCI console.
+ConsoleMCChannel.wasm	ConsoleMCChannel	Console	1	6	40369	is the initial, bright take on the MCI console.
+ConsoleMDBuss.wasm	ConsoleMDBuss	Console	0	1	21271	goes for the tone shaping of the classic MCI console!
+ConsoleMDChannel.wasm	ConsoleMDChannel	Console	0	6	40895	goes for the tone shaping of the classic MCI console!
+ConsoleX2Buss.wasm	ConsoleX2Buss	Console	0	11	51644	Airwindows MIT DSP plugin.
+ConsoleX2Channel.wasm	ConsoleX2Channel	Console	0	18	59741	Airwindows MIT DSP plugin.
+ConsoleX2Pre.wasm	ConsoleX2Pre	Console	0	17	57405	Airwindows MIT DSP plugin.
+ConsoleXBuss.wasm	ConsoleXBuss	Console	0	37	92661	Airwindows MIT DSP plugin.
+ConsoleXChannel.wasm	ConsoleXChannel	Console	0	37	90158	Airwindows MIT DSP plugin.
+ConsoleXPre.wasm	ConsoleXPre	Console	0	37	87077	Airwindows MIT DSP plugin.
+ContentHideD.wasm	ContentHideD	Utility	0	0	13835	mutes audio except for brief glimpses.
+CreamCoat.wasm	CreamCoat	Reverb	1	5	26611	is a swiss army knife reverb with soft undersampling.
+Creature.wasm	Creature	Drive	0	3	29780	is a soft slew saturator, a new class of noisechanger.
+CrickBass.wasm	CrickBass	Utility	0	2	44986	is a flexible but aggressive bass tone for dual pickups.
+CrunchCoat.wasm	CrunchCoat	Reverb	1	4	24841	is a cursed retro digital reverb!
+CrunchyGrooveWear.wasm	CrunchyGrooveWear	Drive	1	2	27114	is a version of GrooveWear for more edge and distortion.
+Crystal.wasm	Crystal	Comp	0	4	26492	is a tone shaper and buss soft-clipper.
+CStrip.wasm	CStrip	Console	0	12	47131	is an Airwindows channel strip.
+CStrip2.wasm	CStrip2	Console	0	10	45264	refines and optimizes CStrip, by request!
+curve.wasm	curve	Comp	0	0	26448	is the simplest, purest form of Recurve with no extra boosts.
+Dark.wasm	Dark	LoFi	0	2	16677	is a wordlength reducer that gives your music a blacker backdrop.
+DarkNoise.wasm	DarkNoise	LoFi	0	4	27524	is an alternative method for producing bassier noise directly. Sound design stuff.
+Dattorro.wasm	Dattorro	Filter	1	3	30176	is the resonant lowpass filter out of Donut.
+DCVoltage.wasm	DCVoltage	Utility	0	1	5733	is literally a DC control voltage, in a plugin.
+DeBess.wasm	DeBess	Utility	1	5	25390	is an improved DeEss, with perfect rejection of non-ess audio.
+DeBez.wasm	DeBez	Utility	1	3	23615	gives you retro sampley textures!
+Deckwrecka.wasm	Deckwrecka	Utility	0	1	24474	fattens and dirties up beats.
+DeCrackle.wasm	DeCrackle	LoFi	0	5	36884	isolates clicks and vinyl crackles to remove them.
+DeEss.wasm	DeEss	Utility	0	3	23361	is the best de-essing solution there is. A go-to utility plugin.
+DeHiss.wasm	DeHiss	Utility	0	2	23401	tries to suppress background hiss, like a hiss gate.
+DeNoise.wasm	DeNoise	LoFi	1	8	29935	can work as a multiband gate and as a wild effect.
+Density.wasm	Density	Drive	0	4	31384	is a Swiss Army Knife of saturation/antisaturation.
+Density2.wasm	Density2	Drive	0	4	32977	is a different color for Density, some old code I had that people wanted.
+Density3.wasm	Density3	Drive	0	4	22353	Airwindows MIT DSP plugin.
+DeRez.wasm	DeRez	LoFi	0	2	20847	is an analog-style bit and sample rate crusher with continuous adjustments.
+DeRez2.wasm	DeRez2	LoFi	0	4	28921	brings more authentic retro-digital hardware tones.
+DeRez3.wasm	DeRez3	LoFi	1	3	22768	reinvents retro digital tones.
+Desk.wasm	Desk	Console	0	0	19435	is classic Airwindows subtle analog modeling.
+Desk4.wasm	Desk4	Console	0	6	34899	is distinctive analog coloration (a tuneable version of the control-less Desk plugins)
+DigitalBlack.wasm	DigitalBlack	Comp	1	2	29369	is a quick, staccato gate.
+Dirt.wasm	Dirt	Drive	0	5	35222	is a soft-clip distortion in the spirit of Edge.
+Discontapeity.wasm	Discontapeity	Tape	1	1	20560	combines air modeling with tape-style overdrive.
+Discontinuity.wasm	Discontinuity	Mod	1	1	21684	models air under intense loudness.
+Disintegrate.wasm	Disintegrate	Utility	0	5	23373	is Discontinuity on steroids.
+Distance.wasm	Distance	Reverb	0	2	29116	is a sound design or reverb far-away-izer.
+Distance2.wasm	Distance2	Drive	0	3	25929	is a versatile space shaper for creating depth.
+Distance3.wasm	Distance3	Drive	1	3	24996	combines the best parts of Distance and Discontinuity.
+Distortion.wasm	Distortion	Drive	0	4	33267	is a slightly dark analog-style distortion with several presets, like Focus.
+Ditherbox.wasm	Ditherbox	LoFi	0	1	48058	is a switchable selection of dithers in 16 and 24 bit, plus monitoring tools.
+DitherFloat.wasm	DitherFloat	LoFi	0	2	12435	is a demo of floating point truncation: can also dither to 32 bit float output.
+DitherMeDiskers.wasm	DitherMeDiskers	LoFi	0	0	5583	is dark deep 'dither' in a 16 bit version.
+DitherMeTimbers.wasm	DitherMeTimbers	LoFi	0	0	5583	is dark deep 'dither' in a 24 bit version.
+Donut.wasm	Donut	Utility	0	7	35217	is in memory of Dilla.
+Doublelay.wasm	Doublelay	Delay	0	5	36708	is StereoDoubler with independent delays and feedback.
+DoublePaul.wasm	DoublePaul	Utility	0	0	5857	is like PaulDither but more so.
+Drive.wasm	Drive	Drive	0	4	21974	is the angry distortion!
+DrumSlam.wasm	DrumSlam	Comp	0	3	23358	is a heavy-processing tape modeler.
+DubCenter.wasm	DubCenter	Utility	0	10	22997	is a version of DubSub where the bass reinforcement is purely mono.
+Dubly.wasm	Dubly	Tape	0	2	34859	is a retro vibe and atmosphere maker.
+Dubly2.wasm	Dubly2	Tape	0	7	38651	is a key part of seventies sonics!
+Dubly3.wasm	Dubly3	Tape	1	4	29827	refines and transforms the Dubly sound.
+DubPlate.wasm	DubPlate	Utility	1	0	20534	is ruthless dubplate mastering for electronic music.
+DubPlate2.wasm	DubPlate2	Utility	1	3	26705	is like an ITB mastering house for electronic music.
+DubSub.wasm	DubSub	Utility	0	10	26736	is a fully featured bass doctor.
+DubSub2.wasm	DubSub2	Utility	1	3	22257	is the essence of the Airwindows head bump.
+DustBunny.wasm	DustBunny	Drive	0	1	16376	is unpredictable distorty noise, like dust wedged under your turntable needle.
+Dynamics.wasm	Dynamics	Comp	0	4	32867	is a combination compressor gate.
+Dynamics2.wasm	Dynamics2	Comp	0	4	24118	is the compressor gate for new Console plugins!
+Dynamics3.wasm	Dynamics3	Comp	0	4	22482	Airwindows MIT DSP plugin.
+Dyno.wasm	Dyno	Utility	0	1	27313	is a lot like Mojo, but for intensity instead of loudness.
+Edge.wasm	Edge	Drive	0	5	35744	is a seven-stage distortion with Hypersonic filtering and tone shaping controls.
+EdIsDim.wasm	EdIsDim	Utility	0	1	10497	is mid/side conversion utility plugins.
+Elation.wasm	Elation	Utility	0	4	29695	is a re-release of another old Character plugin.
+ElectroHat.wasm	ElectroHat	Utility	0	5	15316	is a hi-hat tone generator that uses the original sound as a control voltage.
+Elliptical.wasm	Elliptical	Utility	1	2	22291	highpasses the side channel.
+Energy.wasm	Energy	Utility	0	9	39265	is electrifying fixed-frequency treble boosts.
+Energy2.wasm	Energy2	Utility	1	9	41521	is electrifying fixed-frequency treble boosts for high sample rate.
+Ensemble.wasm	Ensemble	Mod	0	4	32409	is a weird flangey little modulation effect.
+EQ.wasm	EQ	EQ	0	8	40843	is just the EQ parts of CStrip.
+EveryConsole.wasm	EveryConsole	Console	0	3	34373	is mix-and-match Airwindows Console.
+EverySlew.wasm	EverySlew	Drive	0	4	22267	is a wide variety of unique sound processing tools.
+EveryTrim.wasm	EveryTrim	Utility	0	5	21740	is Left/Right, Mid/Side, and Master in one plugin.
+Exciter.wasm	Exciter	Utility	0	2	21871	is an Aural Exciter plugin that can be both subtle and extreme.
+Facet.wasm	Facet	Utility	0	1	10551	is a new kind of hard clip that adds two sharp corners into the wave.
+FatEQ.wasm	FatEQ	EQ	1	5	31153	balances bands only with density.
+FathomFive.wasm	FathomFive	EQ	0	4	17657	is a way of supplementing extreme bass that’s not just EQ.
+FinalClip.wasm	FinalClip	Comp	0	0	7069	is one stage of ADClip8 set up to clip +6dB for Final Cut Pro.
+FireAmp.wasm	FireAmp	Drive	0	4	49251	is a bright, loud, tubey amp sim for leads and dirt guitar.
+Flipity.wasm	Flipity	Utility	0	1	5705	is a channel phase flipper/swapper utility.
+Floor.wasm	Floor	Utility	0	3	25746	is fake bottom octave for fun and profit!
+Flutter.wasm	Flutter	Tape	0	1	20475	is the flutter from ToTape6, standalone.
+Flutter2.wasm	Flutter2	Tape	1	3	30748	is the flutter from ToTape7, standalone.
+Focus.wasm	Focus	Drive	0	5	33912	brings out clarity by distorting. Aggressive, subtle, flexible.
+Fracture.wasm	Fracture	Utility	0	4	22001	is a frequency multiplier/waveshaper with a soft disruption to the sound.
+Fracture2.wasm	Fracture2	Utility	0	5	24515	is a wavefolder that allows more extreme disruption.
+FromTape.wasm	FromTape	Tape	0	5	27170	is a minimalist, cleaner analog tape emulation.
+Galactic.wasm	Galactic	Reverb	1	5	38658	is a super-reverb designed specially for pads and space ambient.
+Galactic2.wasm	Galactic2	Reverb	0	4	45086	is a super-reverb REdesigned specially for pads and space ambient.
+Galactic3.wasm	Galactic3	Reverb	0	6	39206	is exactly Galactic again, but with better undersampling.
+GalacticVibe.wasm	GalacticVibe	Reverb	0	2	29774	is the stereo vibrato from the original Galactic reverb.
+Gatelope.wasm	Gatelope	Comp	1	5	24511	is a special gate that applies filters.
+GlitchShifter.wasm	GlitchShifter	Delay	1	5	29519	is a really gnarly, raw-sounding pitch shifter with a dose of insanity!
+GoldenSlew.wasm	GoldenSlew	Comp	0	1	20878	is a multistage slew clipper based on the Golden Ratio.
+Golem.wasm	Golem	Utility	1	3	20845	lets you blend a stereo track of two mics on an amp.
+GrindAmp.wasm	GrindAmp	Drive	0	4	50651	is a heavier amp sim for many purposes.
+Gringer.wasm	Gringer	Utility	0	0	20747	is a full-wave rectifier plugin, like a Green Ringer guitar effect.
+GrooveWear.wasm	GrooveWear	Utility	1	2	27191	is for scrubbing highs off mechanically like a stylus would.
+GuitarConditioner.wasm	GuitarConditioner	Drive	0	0	11389	is like a Tube Screamer voicing without the squishiness and indistinctness.
+HardVacuum.wasm	HardVacuum	Drive	0	5	23422	is tube style saturation effects.
+Hermepass.wasm	Hermepass	EQ	0	2	22602	is a mastering highpass to set by ear only.
+HermeTrim.wasm	HermeTrim	Utility	0	5	21740	is Very Fine Adjustments, otherwise just like EveryTrim.
+HighGlossDither.wasm	HighGlossDither	LoFi	0	0	4960	is a hybrid between shiny dither and truncation! Unnatural science experiment.
+HighImpact.wasm	HighImpact	Drive	0	3	22662	is distorted grit and punch without fatness.
+Highpass.wasm	Highpass	Filter	0	3	16848	is a time warp, for retro midrangey sounds.
+Highpass2.wasm	Highpass2	Filter	0	4	16346	is an unusual-sounding variable-slope highpass filter.
+HipCrush.wasm	HipCrush	Utility	1	10	39409	is the de-rez section for ConsoleH.
+Holt.wasm	Holt	Drive	0	5	32644	is a synth-like resonant lowpass filter focussed on bass frequencies.
+Holt2.wasm	Holt2	Drive	0	5	26043	is a bass-cab-like resonant lowpass filter.
+Hombre.wasm	Hombre	Reverb	0	2	13189	is atmosphere and texture (through very short delays).
+Huge.wasm	Huge	Utility	0	2	21997	is a dirty, dirty loudenator.
+Hull.wasm	Hull	Filter	0	2	22318	is an alternate form of highpass/lowpass filter.
+Hull2.wasm	Hull2	EQ	0	3	15598	is a very clear three-band EQ.
+Hype.wasm	Hype	Utility	0	0	20246	is a treble softening experiment gone strangely awry :)
+Hypersoft.wasm	Hypersoft	Comp	1	4	30168	is a more extreme form of soft-clipper.
+Hypersonic.wasm	Hypersonic	EQ	0	0	22097	is Ultrasonic, but steeper and higher cutoff.
+HypersonX.wasm	HypersonX	Utility	0	1	20110	is like UltrasonX but with seven stages instead of five.
+Infinity.wasm	Infinity	Reverb	0	4	32318	is a MatrixVerb specifically designed to sustain and layer sounds forever.
+Infinity2.wasm	Infinity2	Reverb	0	6	42710	expands Infinity with more tone shaping and a much-requested kill-switch!
+Inflamer.wasm	Inflamer	Utility	1	3	21053	is an Airwindowsized take on the waveshapers in Oxford Inflator.
+Infrasonic.wasm	Infrasonic	Filter	0	0	21809	is a very steep subsonic filter, built like Ultrasonic.
+Interstage.wasm	Interstage	Utility	1	0	11011	is a subtle and sophisticated analogifier.
+IronOxide5.wasm	IronOxide5	Tape	0	7	39935	is the old school, heavily colored Airwindows tape emulation.
+IronOxideClassic.wasm	IronOxideClassic	Tape	0	3	35149	is the purer, simpler, early form of Iron Oxide before all the features.
+IronOxideClassic2.wasm	IronOxideClassic2	Tape	0	3	38942	is my bandpassy tape sim, updated for high sample rate and aliasing control.
+Isolator.wasm	Isolator	Filter	0	3	32322	is a steep highpass or lowpass filter, like you might find in a speaker crossover.
+Isolator2.wasm	Isolator2	Filter	0	4	36696	is Isolator, but with control smoothing and a new resonance booster.
+Isolator3.wasm	Isolator3	Filter	1	2	43957	is Isolator2, but on one slider, with a band-narrower control.
+kAlienSpaceship.wasm	kAlienSpaceship	Reverb	1	6	47301	is an unreal realistic reverb.
+Kalman.wasm	Kalman	Filter	0	2	13359	is not a real filter!
+kBeyond.wasm	kBeyond	Reverb	1	6	56799	is a recital hall.
+kCathedral.wasm	kCathedral	Reverb	0	1	56752	is a giant reverby space.
+kCathedral2.wasm	kCathedral2	Reverb	0	1	51189	is a giant reverby space modeled after the Bricasti Cathedral.
+kCathedral3.wasm	kCathedral3	Reverb	0	5	57633	is a giant cathedral-like space using Bezier undersampling.
+kCathedral4.wasm	kCathedral4	Reverb	0	6	44904	is the Cathedral sound expressed as distant space.
+kCathedral5.wasm	kCathedral5	Reverb	1	6	47040	lets you place yourself anywhere you like in the space.
+kChamberAR.wasm	kChamberAR	Reverb	0	5	53666	is a take on tape echo into chamber echo.
+kCosmos.wasm	kCosmos	Utility	1	6	55784	is infinite space ambient, or titanic hall.
+kGuitarHall.wasm	kGuitarHall	Reverb	0	5	55514	accentuates loud midrange skronk!
+kGuitarHall2.wasm	kGuitarHall2	Reverb	1	6	46672	puts things in a Loud Room.
+kPlate140.wasm	kPlate140	Reverb	1	5	49569	is a next-generation Airwindows plate reverb.
+kPlate240.wasm	kPlate240	Reverb	1	5	49541	is for the texture of smaller, gold foil reverb.
+kPlateA.wasm	kPlateA	Reverb	0	5	56612	is a plate reverb, not unlike its namesake atop Abbey Road.
+kPlateB.wasm	kPlateB	Reverb	0	5	56929	is a plate reverb, not unlike its namesake atop Abbey Road.
+kPlateC.wasm	kPlateC	Reverb	0	5	56300	is a plate reverb, not unlike its namesake atop Abbey Road.
+kPlateD.wasm	kPlateD	Reverb	0	5	56978	is a plate reverb, not unlike its namesake atop Abbey Road.
+kStation.wasm	kStation	Reverb	1	6	47101	is a realistic small room modeled after David Bowie's vocal reverb.
+kWoodRoom.wasm	kWoodRoom	Reverb	1	6	45383	is a small wooden performing space.
+LeadAmp.wasm	LeadAmp	Drive	0	4	50137	is an amp sim with a clear, penetrating, vocal tone.
+LeftoMono.wasm	LeftoMono	Utility	0	0	4610	copies one channel to both, losslessly.
+LilAmp.wasm	LilAmp	Drive	0	4	45191	is a tiny amp sim, like a little bitty practice amp without that much gain.
+Logical4.wasm	Logical4	Comp	0	5	47469	is a classic 2-buss compressor.
+Loud.wasm	Loud	Drive	0	3	29756	is distortion and demolition of air molecules, modeled.
+Lowpass.wasm	Lowpass	Filter	0	3	8869	deepens the tone, leaves a gloss and textural modifications.
+Lowpass2.wasm	Lowpass2	Filter	0	4	16245	is an unusual-sounding variable-slope lowpass filter.
+LRConvolve.wasm	LRConvolve	Utility	0	0	9574	multiplies each channel by the other!
+LRConvolve2.wasm	LRConvolve2	Utility	0	1	10994	multiplies each channel by the other, plus Soar!
+LRConvolve3.wasm	LRConvolve3	Utility	0	2	19369	Airwindows MIT DSP plugin.
+LRFlipTimer.wasm	LRFlipTimer	Utility	0	1	6273	is a utility that swaps Left with Right every few (1-10) minutes.
+Luxor.wasm	Luxor	Utility	0	4	28252	is a re-release of another old Character plugin.
+MackEQ.wasm	MackEQ	Console	0	5	36214	is the Mackie distortion but with treble and bass controls added.
+Mackity.wasm	Mackity	Console	1	2	30390	is an emulation of the input stage of a vintage Mackie 1202!
+Mastering.wasm	Mastering	Utility	0	6	82434	is Airwindows style, and can do things nothing else can!
+Mastering2.wasm	Mastering2	EQ	1	7	84971	is Airwindows style, and can do elliptical EQ now!
+MatrixVerb.wasm	MatrixVerb	Reverb	0	7	50134	is a wildly adjustable, strangely colorful reverb for deep and flexible spaces.
+Melt.wasm	Melt	Utility	0	4	24701	is a wobbly chorusy weird diffuse effect.
+MidAmp.wasm	MidAmp	Drive	0	4	47024	is a clean amp sim meant to work like a loud Twin or something of that nature.
+MidSide.wasm	MidSide	Mod	0	1	10457	is the other side of the EdIsDim mid/side conversion utility plugin.
+Mojo.wasm	Mojo	Drive	0	1	27393	is a biggenator that also works as a loudenator.
+Monitoring.wasm	Monitoring	LoFi	0	1	38615	is your one-stop shop for final 2-buss work!
+Monitoring2.wasm	Monitoring2	LoFi	0	1	36334	is Monitoring, but with Dark as the wordlength reducer.
+Monitoring3.wasm	Monitoring3	LoFi	1	1	35322	is Monitoring, but with Ten Nines into Dark as the wordlength reducer.
+MoNoam.wasm	MoNoam	Utility	0	1	11562	gives you variations on mono, mid, and side in different channels.
+MSFlipTimer.wasm	MSFlipTimer	Utility	0	1	6377	is a utility that swaps stereo with mono every few (1-10) minutes.
+MultiBandDistortion.wasm	MultiBandDistortion	Drive	0	9	38001	is an old weird gnarly sound wrecker :)
+MV.wasm	MV	Reverb	0	5	40275	is a dual-mono reverb based on BitShiftGain and the old Midiverbs.
+MV2.wasm	MV2	Reverb	0	5	41654	is a dual-mono reverb based on BitShiftGain and the old Midiverbs, adapted to high sample rates.
+NaturalizeDither.wasm	NaturalizeDither	LoFi	0	0	11347	is deterministic dither that uses Benford Realness calculations for each sample.
+NCSeventeen.wasm	NCSeventeen	Utility	0	2	34257	is Dirty Loud!
+Neverland.wasm	Neverland	Utility	0	4	28583	is a re-release of my old Neve-style color adder, exacly as it was.
+Nikola.wasm	Nikola	Utility	0	2	23872	is an Audio Tesla Coil plugin! Note: audio tesla coils don't sound nice.
+NodeDither.wasm	NodeDither	LoFi	0	2	7230	is adjusta-TPDF-dither, like a dither flanger. Can do Paul and Tape settings.
+Noise.wasm	Noise	LoFi	0	6	28779	is the Airwindows deep noise oscillator, as a sound reinforcer.
+NonlinearSpace.wasm	NonlinearSpace	Reverb	1	6	55500	is a flexible reverb plugin.
+NotJustAnotherCD.wasm	NotJustAnotherCD	Utility	0	0	11667	is a next-gen wordlength reducers for 16 bit with DeRez.
+NotJustAnotherDither.wasm	NotJustAnotherDither	LoFi	0	2	19924	is a next-gen wordlength reducers for 24 bit with DeRez.
+OneCornerClip.wasm	OneCornerClip	Comp	1	5	23268	is an ultimate full-bandwidth clipper.
+OrbitKick.wasm	OrbitKick	LoFi	1	6	31865	is a bass generator and kick drum reinforcer.
+Overheads.wasm	Overheads	Comp	0	3	29740	is for compressing only part of the sound, strangely!
+Pafnuty.wasm	Pafnuty	Filter	0	13	23490	is a Chebyshev filter, that adds harmonics.
+Pafnuty2.wasm	Pafnuty2	Filter	0	10	19878	is a Chebyshev filter, that adds harmonics, and fits in the VCV Rack port.
+Parametric.wasm	Parametric	EQ	1	10	40912	is three bands of ConsoleX EQ in advance.
+PaulDither.wasm	PaulDither	LoFi	1	2	14693	is a highpassed TPDF dither. (quieter, airier)
+PaulWide.wasm	PaulWide	LoFi	1	2	15284	is a highpassed TPDF wide dither. (quieter, airier AND wider)
+PDBuss.wasm	PDBuss	Utility	0	2	21743	is Console5 and PurestDrive, sittin’ in a tree (i.e. both at once, on channels and buss)
+PDChannel.wasm	PDChannel	Console	0	2	20961	is Console5 and PurestDrive, sittin’ in a tree (i.e. both at once, on channels and buss)
+PeaksOnly.wasm	PeaksOnly	Utility	0	0	14079	is a transformative mix check tool.
+Pear.wasm	Pear	Filter	0	3	13276	is the testbed for a new filter, implemented as a highpass/lowpass shelf.
+Pear2.wasm	Pear2	Filter	0	4	22403	is my Pear filter plus nonlinearity.
+PearEQ.wasm	PearEQ	EQ	1	6	25165	is a six-band Pear-based graphic EQ.
+PearLiteEQ.wasm	PearLiteEQ	EQ	0	4	22399	Airwindows MIT DSP plugin.
+PhaseNudge.wasm	PhaseNudge	Filter	0	2	29888	is a phase rotator/allpass filter.
+PitchDelay.wasm	PitchDelay	Delay	1	6	38207	is TapeDelay2 but with pitch shift instead of flutter.
+PitchNasty.wasm	PitchNasty	Mod	1	6	19559	is a primitive pitch shifter that also has primitive time-stretch artifacts.
+PlatinumSlew.wasm	PlatinumSlew	Comp	0	1	19541	is the best easy-to-use slew clipper.
+PocketVerbs.wasm	PocketVerbs	Reverb	0	4	300766	is my popular old special effects reverbs plugin!
+Pockey.wasm	Pockey	Utility	0	3	29745	is 12 bit (and under) lo-fi hiphop in a plugin.
+Pockey2.wasm	Pockey2	Utility	1	3	28128	is more efficient, more intense lo-fi hiphop in a plugin.
+Podcast.wasm	Podcast	Comp	0	2	24405	is a simpler pile of curve-style compressors with hard clipping.
+PodcastDeluxe.wasm	PodcastDeluxe	Comp	0	1	25773	is a pile of compressors (curve style) and phase rotators.
+Point.wasm	Point	Utility	0	3	21667	is an explosive transient designer.
+PointyDeluxe.wasm	PointyDeluxe	Utility	0	10	21563	devours all mix space.
+PointyGuitar.wasm	PointyGuitar	Utility	1	10	41477	is a supremely adaptable instrument amp.
+Pop.wasm	Pop	Comp	0	3	32600	is a crazy overcompressor with a very exaggerated sound.
+Pop2.wasm	Pop2	Comp	1	5	25591	adds control and punch to Pop.
+Pop3.wasm	Pop3	Comp	1	8	33561	is the dynamics from ConsoleX.
+PowerSag.wasm	PowerSag	Utility	0	2	29988	is for emulating power supply limitations in analog modeling.
+PowerSag2.wasm	PowerSag2	Utility	0	2	20837	is my improved circuit-starve plugin, now with inverse effect!
+Precious.wasm	Precious	Utility	0	4	28259	is a re-release of another old Character plugin.
+Preponderant.wasm	Preponderant	Utility	0	5	37181	is Airwindows Anti-Soothe, a strange tone intensifier and balancer.
+Pressure4.wasm	Pressure4	Comp	0	4	31164	is a compressor adjustable between vari-mu and ‘new york’ peak-retaining behaviors.
+Pressure5.wasm	Pressure5	Comp	0	6	37004	expands Pressure4 with after-boost and built-in ClipOnly2.
+Pressure6.wasm	Pressure6	Comp	0	2	28918	refines the Pressure compressor and how it moves.
+PrimeFIR.wasm	PrimeFIR	Utility	0	3	28214	is a mostly linear-phase brickwall with a taste for the bizarre!
+PunchyDeluxe.wasm	PunchyDeluxe	Drive	0	10	30561	Airwindows MIT DSP plugin.
+PunchyGuitar.wasm	PunchyGuitar	Drive	0	10	44042	Airwindows MIT DSP plugin.
+PurestAir.wasm	PurestAir	EQ	0	3	21541	is a brightness experiment.
+PurestConsole2Buss.wasm	PurestConsole2Buss	Console	0	0	19834	is the distributed filter version of PurestConsole.
+PurestConsole2Channel.wasm	PurestConsole2Channel	Console	0	0	19793	is the distributed filter version of PurestConsole.
+PurestConsole3Buss.wasm	PurestConsole3Buss	Console	0	0	17821	is an alternate algorithm for minimalist Console.
+PurestConsole3Channel.wasm	PurestConsole3Channel	Console	0	0	17828	is an alternate algorithm for minimalist Console.
+PurestConsoleBuss.wasm	PurestConsoleBuss	Console	1	0	10233	is the most free from coloration Console system.
+PurestConsoleChannel.wasm	PurestConsoleChannel	Console	1	0	18042	is the most free from coloration Console system.
+PurestDrive.wasm	PurestDrive	Drive	0	1	19423	is the magic saturation plugin of subtlety and French House tone.
+PurestDualPan.wasm	PurestDualPan	Mod	1	4	36713	is an updated PurestGain but as a dual pan.
+PurestEcho.wasm	PurestEcho	Delay	0	5	15496	is optimized Airwindows echo with exactly four evenly spaced taps on tap.
+PurestFade.wasm	PurestFade	Utility	1	2	20393	is just like PurestGain, but for LONG fades.
+PurestGain.wasm	PurestGain	Utility	1	2	20348	is a high-res noise shaped gain, with smoothed fader.
+PurestSaturation.wasm	PurestSaturation	Utility	0	2	16416	is an experiment in softclipping.
+PurestSquish.wasm	PurestSquish	Comp	0	4	26852	is an open-sounding compressor with bass bloom.
+PurestWarm.wasm	PurestWarm	Comp	0	1	21296	is a subtle tone shaper and warmth adder.
+PurestWarm2.wasm	PurestWarm2	Comp	1	2	21588	adds dual dry/wet controls for each side of the waveform.
+Pyewacket.wasm	Pyewacket	Comp	1	3	30401	is an old school compressor for high definition transients. Adds no fatness, just energy.
+RawGlitters.wasm	RawGlitters	Utility	0	2	14913	is just the quantization from Dither Me Timbers and the opposite, as a brightener.
+RawTimbers.wasm	RawTimbers	Utility	0	2	14911	is just the quantization from Dither Me Timbers and the opposite, as a brightener.
+Recurve.wasm	Recurve	Comp	0	0	26656	is a special buss compressor with no threshold point.
+Remap.wasm	Remap	Utility	0	3	21074	puts the guts back into overloudenated audio!
+ResEQ.wasm	ResEQ	EQ	0	9	36723	is a bank of mostly midrange resonances.
+ResEQ2.wasm	ResEQ2	EQ	0	2	32206	is a single, sharp, sonorous mid peak.
+Reverb.wasm	Reverb	Reverb	0	2	46742	is simplified and tuned MatrixVerb, adjusting everything for each optimum verb size.
+Righteous4.wasm	Righteous4	Utility	0	2	39142	is a final output stage for targeting dynamic range.
+RightoMono.wasm	RightoMono	Utility	0	0	4619	copies one channel to both, losslessly.
+RingModulator.wasm	RingModulator	Mod	0	4	31292	repitches sounds mathematically, not harmonically.
+SampleDelay.wasm	SampleDelay	Delay	0	4	13454	is three delays combined: millisecond, sample and subsample.
+Shape.wasm	Shape	Utility	1	2	22458	is an asymmetrical waveshaper for peak manipulating.
+ShortBuss.wasm	ShortBuss	Utility	0	2	28357	chases second harmonic, to add or remove it.
+SideDull.wasm	SideDull	Mod	0	1	18986	is like Sidepass, but a lowpass on the side channel. Treble-centerer.
+Sidepass.wasm	Sidepass	Mod	0	1	19007	is a simple utility plugin, a highpass on the side channel. Mono-maker.
+Silhouette.wasm	Silhouette	Utility	0	1	28599	replaces the sound with raw noise sculpted to match its dynamics.
+Silken.wasm	Silken	Utility	1	3	28792	is a high frequency boost that gives ambience and texture.
+Sinew.wasm	Sinew	Utility	1	1	27590	combines sines and slew clipping for a tape bias effect!
+SingleEndedTriode.wasm	SingleEndedTriode	Utility	1	4	30354	is unusual analog modeling effects.
+Slew.wasm	Slew	Comp	0	1	13782	is a slew clipper, which darkens treble in an unusual way.
+Slew2.wasm	Slew2	Comp	1	1	16503	works like a de-esser or acceleration limiter: controls extreme highs.
+Slew3.wasm	Slew3	Drive	0	1	19288	is a new approach to slew clipping meant for a more analog-like darkening effect.
+Slew4.wasm	Slew4	Comp	1	1	31233	is tape compression without the tape, for brightness control.
+SlewOnly.wasm	SlewOnly	Drive	0	0	4876	is a mix check plugin that shows you only the extreme highs.
+SlewSonic.wasm	SlewSonic	Drive	1	2	24334	combines SlewOnly with ultrasonic filtering to solo brightness.
+Smooth.wasm	Smooth	Utility	1	3	23402	can tame pointy sounds or make drums explode.
+SmoothEQ.wasm	SmoothEQ	EQ	0	5	34787	is a sharp, accurate, transparent three-band filter.
+SmoothEQ2.wasm	SmoothEQ2	EQ	1	8	40250	is a wildly intuitive vibe EQ with clarity and intensity.
+SmoothEQ3.wasm	SmoothEQ3	EQ	1	3	23167	is the most approachable EQ.
+SoftClock.wasm	SoftClock	Utility	0	8	27717	is a groove-oriented time reference.
+SoftClock2.wasm	SoftClock2	Utility	1	9	29228	is a groove-oriented time reference.
+SoftClock3.wasm	SoftClock3	Utility	0	5	35871	Airwindows MIT DSP plugin.
+SoftGate.wasm	SoftGate	Utility	1	3	21227	is a gate that can mute hiss and smooth sample tails.
+SpatializeDither.wasm	SpatializeDither	Mod	0	2	15680	is a high-performance clarity and accuracy dither.
+Spiral.wasm	Spiral	Drive	0	0	18131	is the new best smoothest distortion algorithm.
+Spiral2.wasm	Spiral2	Drive	0	5	31619	is Spiral with controls including Presence.
+SquareRoot.wasm	SquareRoot	Drive	0	4	13283	has new discoveries in soft saturation!
+Srsly.wasm	Srsly	Utility	1	5	27450	is a psychoacoustic stereo processor.
+Srsly2.wasm	Srsly2	Utility	0	5	27870	is a revisit of Srsly, to make the stereo widening more extreme.
+Srsly3.wasm	Srsly3	Filter	1	6	27575	is Srsly2, with a Nonlin control to analogify the filters.
+StarChild.wasm	StarChild	Reverb	0	3	68619	is a weird digital ambience/echo plugin.
+StarChild2.wasm	StarChild2	Reverb	0	3	70093	is a weird digital ambience/echo plugin adapted to high sample rates.
+StereoChorus.wasm	StereoChorus	Mod	0	2	32803	is a nice basic stereo chorus.
+StereoDoubler.wasm	StereoDoubler	Mod	0	2	33853	is like GlitchShifter optimized for pitch shift doubling and tripling.
+StereoEnsemble.wasm	StereoEnsemble	Mod	0	2	16814	is a sort of hyperchorus blast from the past.
+StereoFX.wasm	StereoFX	Mod	0	3	29954	is an aggressive stereo widener.
+Stonefire.wasm	Stonefire	EQ	1	4	25443	is the non-EQ EQ designed for ConsoleX.
+StoneFireComp.wasm	StoneFireComp	Comp	1	10	29060	is some of the dynamics for ConsoleX.
+StudioTan.wasm	StudioTan	LoFi	0	1	15655	is all the 'non-dither' dithers, up to date and convenient.
+SubsOnly.wasm	SubsOnly	Utility	0	0	13212	is a mix check plugin that shows you only the extreme lows.
+SubTight.wasm	SubTight	EQ	0	2	28759	uses a variation on the Creature algorithm to tighten sub-lows.
+Surge.wasm	Surge	Comp	0	2	12546	is a compressor for accentuating beats and pulses.
+SurgeTide.wasm	SurgeTide	Comp	0	3	12948	is a surge and flow dynamics plugin.
+Sweeten.wasm	Sweeten	Utility	1	1	12512	is where you can find super-clean second harmonic.
+SweetWide.wasm	SweetWide	Utility	0	2	11875	is a strange grungy stereo widener.
+Swell.wasm	Swell	Utility	0	3	20659	is Dial-an-attack, like sidechaining.
+TakeCare.wasm	TakeCare	Utility	1	8	48167	is a lush chorus ensemble universe.
+Tape.wasm	Tape	Tape	0	2	36854	is simplified, all-purpose tape mojo: my personal jam.
+TapeBias.wasm	TapeBias	Tape	0	1	21958	is a new piece of ToTape allowing you to underbias or overbias.
+TapeDelay.wasm	TapeDelay	Tape	0	6	18718	is an old school tape echo with pitch swerve effects.
+TapeDelay2.wasm	TapeDelay2	Tape	1	6	37079	is a new implementation of a flexible tape echo.
+TapeDither.wasm	TapeDither	Tape	0	2	15283	is TPDF dither with noise like reel-to-reel tape.
+TapeDust.wasm	TapeDust	Tape	1	2	14666	is just a special treble-erode noise, a ‘slew noise’ plugin.
+TapeFat.wasm	TapeFat	Tape	0	2	14862	is the tone control from TapeDelay.
+TapeHack.wasm	TapeHack	Tape	0	3	12464	is a new dimension in tape realism, abstracted to software.
+TapeHack2.wasm	TapeHack2	Tape	1	3	18790	brings Airwindows tape to a new level.
+Texturize.wasm	Texturize	Utility	0	3	31895	is a hidden-noise plugin for adding sonic texture to things.
+TexturizeMS.wasm	TexturizeMS	Utility	0	6	34515	is a hidden-noise plugin for adding mid-side sonic texture to things.
+Thunder.wasm	Thunder	Comp	0	2	22568	is a compressor that retains or exaggerates subsonic bass when you push it.
+ToneSlant.wasm	ToneSlant	EQ	1	2	12553	is a super-transparent ‘tilt EQ’ with very low Q.
+ToTape5.wasm	ToTape5	Tape	0	6	39825	is Airwindows analog tape emulation.
+ToTape6.wasm	ToTape6	Tape	0	6	42286	is Airwindows tape emulation for 2020!
+ToTape7.wasm	ToTape7	Tape	0	10	48475	is Airwindows tape emulation with bias and Dubly.
+ToTape8.wasm	ToTape8	Tape	0	9	48444	is Airwindows tape emulation with gain staging, bias and optimized Dubly!
+ToTape9.wasm	ToTape9	Tape	1	9	57607	is Airwindows tape emulation and brightness compression.
+ToVinyl4.wasm	ToVinyl4	Tape	1	4	34466	is a vinyl-mastering simulator bringing several vinyl-type colors.
+TPDFDither.wasm	TPDFDither	LoFi	1	2	14771	is TPDF dither. With 16/24 bit output and a DeRez control.
+TPDFWide.wasm	TPDFWide	LoFi	0	2	15245	is still TPDF dither but better and wider. With 16/24 bit output and a DeRez control.
+TransDesk.wasm	TransDesk	Console	0	0	21474	is more of a transistory, rock desk analog modeling.
+Tremolo.wasm	Tremolo	Drive	1	2	30021	is fluctuating saturation curves for a tubey tremolo.
+TremoSquare.wasm	TremoSquare	Mod	1	2	19983	is a squarewave tremolo effect that only switches on zero crossings.
+Trianglizer.wasm	Trianglizer	Utility	1	2	13193	is a special waveshaper that can transform sines into triangles.
+TripleSpread.wasm	TripleSpread	Delay	1	3	28013	is a stereo tripler with extra wideness and GlitchShifter processing.
+Tube.wasm	Tube	Drive	1	1	12235	is a tube style SoundBetterIzer using a new algorithm for analog modeling!
+Tube2.wasm	Tube2	Drive	1	2	14194	extends Tube, with more sophisticated processing and input trim.
+TubeDesk.wasm	TubeDesk	Console	0	0	21517	is a tube recording console type tone coloring.
+uLawDecode.wasm	uLawDecode	Utility	0	2	14774	is a Console-like encode/decode pair, but much more extreme.
+uLawEncode.wasm	uLawEncode	Utility	0	2	17296	is a Console-like encode/decode pair, but much more extreme.
+Ultrasonic.wasm	Ultrasonic	EQ	0	0	21789	is a very clean, plain, high quality supersonic filter, for using inside digital mixes.
+UltrasonicLite.wasm	UltrasonicLite	EQ	0	0	18998	is just one stage of supersonic filter, for using inside digital mixes.
+UltrasonicMed.wasm	UltrasonicMed	EQ	0	0	19885	is two stages of supersonic filter, for using inside digital mixes.
+UltrasonX.wasm	UltrasonX	Filter	0	1	20092	is a method for rolling your own Console-type systems with total control over your ultrasonic filtering.
+UnBox.wasm	UnBox	Drive	0	3	26536	is a distortion where only the harmonics that don't alias are allowed to distort.
+VariMu.wasm	VariMu	Comp	0	4	24559	is a more organic variation on Pressure (a compressor)
+Verbity.wasm	Verbity	Reverb	0	4	21366	is a dual-mono reverb, which uses feedforward reverb topology.
+Verbity2.wasm	Verbity2	Reverb	0	4	38346	adds stereo crossmodulation and expands Verbity's feedforward reverb topology.
+VerbSixes.wasm	VerbSixes	Reverb	0	0	34855	is a calibrated reference reverb plugin for Householder matrices.
+VerbThic.wasm	VerbThic	Reverb	0	5	29141	is a classic artificial reverb for being opaque and textured.
+VerbTiny.wasm	VerbTiny	Reverb	1	5	26335	is a classic artificial reverb that expands reverb shape.
+Vibrato.wasm	Vibrato	Mod	1	5	32792	lets you vibrato, chorus, flange, and make odd FM noises.
+VinylDither.wasm	VinylDither	LoFi	0	2	20248	is a high-performance dither that converts digital noise to ‘groove noise’.
+VoiceOfTheStarship.wasm	VoiceOfTheStarship	EQ	0	2	24555	is a deep noise tone source.
+VoiceTrick.wasm	VoiceTrick	EQ	0	1	12356	lets you record vocals while monitoring over speakers.
+Weight.wasm	Weight	EQ	1	2	23118	is a very accurate sub-bass boost based on Holt.
+Wider.wasm	Wider	Mod	1	3	30446	is Airwindows stereo space shaping.
+Wolfbot.wasm	Wolfbot	Utility	0	0	22027	is an aggressive Kalman bandpass with evil in its heart.
+WoodenBox.wasm	WoodenBox	Reverb	0	3	23473	is like a miniature reverb for converting DI to acoustic.
+X2Buss.wasm	X2Buss	Utility	0	10	48884	Airwindows MIT DSP plugin.
+XBandpass.wasm	XBandpass	Drive	1	4	35166	is a distorted digital EQ, inspired by retro sampler DSP.
+XHighpass.wasm	XHighpass	Drive	1	4	33899	is a distorted digital EQ, inspired by retro sampler DSP.
+XLowpass.wasm	XLowpass	Drive	1	4	35287	is a distorted digital EQ, inspired by retro sampler DSP.
+XNotch.wasm	XNotch	Drive	1	4	35413	is a distorted digital EQ, not as glitchy as the others.
+XRegion.wasm	XRegion	Drive	1	5	37686	is distorted staggered bandpasses, for extreme soundmangling.
+YBandpass.wasm	YBandpass	Filter	1	6	35623	is soft and smooth to nasty, edgy texture-varying filtering.
+YHighpass.wasm	YHighpass	Filter	1	6	35751	is soft and smooth to nasty, edgy texture-varying filtering.
+YLowpass.wasm	YLowpass	Filter	1	6	35738	is soft and smooth to nasty, edgy texture-varying filtering.
+YNotBandpass.wasm	YNotBandpass	Filter	0	6	34055	is soft and smooth to nasty, edgy texture-varying filtering, no control smoothing.
+YNotch.wasm	YNotch	Filter	1	6	35747	is soft and smooth to nasty, edgy texture-varying filtering.
+YNotHighpass.wasm	YNotHighpass	Filter	0	6	34125	is soft and smooth to nasty, edgy texture-varying filtering, no control smoothing.
+YNotLowpass.wasm	YNotLowpass	Filter	0	6	34126	is soft and smooth to nasty, edgy texture-varying filtering, no control smoothing.
+YNotNotch.wasm	YNotNotch	Filter	0	6	34129	is soft and smooth to nasty, edgy texture-varying filtering, no control smoothing.
+ZAcidLowpass.wasm	ZAcidLowpass	Filter	0	6	34102	is like if an e6400 went insane and grew shark teeth.
+ZBandpass.wasm	ZBandpass	Filter	0	4	36023	is a bandpass made to sound and act like the Emu e6400 Ultra bandpass.
+ZBandpass2.wasm	ZBandpass2	Filter	1	4	36771	acts more like the Emu e6400 Ultra bandpass in motion, with control smoothing.
+ZHighpass.wasm	ZHighpass	Filter	0	4	35877	is a highpass made to sound and act like the Emu e6400 Ultra highpass.
+ZHighpass2.wasm	ZHighpass2	Filter	1	4	36479	acts more like the Emu e6400 Ultra highpass in motion, with control smoothing.
+ZLowpass.wasm	ZLowpass	Filter	0	4	36016	is a lowpass made to sound and act like the Emu e6400 Ultra lowpass.
+ZLowpass2.wasm	ZLowpass2	Filter	1	4	36654	acts more like the Emu e6400 Ultra lowpass in motion, with control smoothing.
+ZNotch.wasm	ZNotch	Filter	0	4	36028	is a notch filter made to sound and act like the Emu e6400 Phaser.
+ZNotch2.wasm	ZNotch2	Filter	1	4	36652	acts more like the Emu e6400 Ultra phaser in motion, with control smoothing.
+Zoom.wasm	Zoom	Utility	0	1	20887	is a bank of Density-like waveshapers for subtly modulating peak energy.
+ZOutputStage.wasm	ZOutputStage	Filter	0	2	22063	is the output clipping from the Emu e6400 style Z filters.
+ZRegion.wasm	ZRegion	Filter	0	5	39690	is an Emu e6400 style Airwindows Region filter.
+ZRegion2.wasm	ZRegion2	Filter	1	5	42388	is an Emu e6400 style Airwindows Region filter, with control smoothing.

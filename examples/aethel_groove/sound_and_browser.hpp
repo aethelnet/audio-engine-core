@@ -427,35 +427,138 @@ inline void render_right_inspector(GrooveApp& app) {
     }
 
     // ========================================================================
-    // 04 // FX 3: SOVEREIGN WASM3 PLUGIN SLOT (.wasm — Sandboxed & Modulatable!)
+    // 04 // FX 3: SOVEREIGN & AIRWINDOWS WASM3 PLUGIN SLOT (.wasm — Sandboxed!)
     // ========================================================================
-    char wasm_hdr[64];
+    char wasm_hdr[80];
     if (ch.wasm_fx) {
         std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX: %s###WasmFxHdr", ch.wasm_fx->plugin_name().c_str());
     } else {
-        std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX SLOT (Empty)###WasmFxHdr");
+        std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX SLOT (%zu)###WasmFxHdr", app.wasm_fx_entries.size());
     }
     if (ImGui::CollapsingHeader(wasm_hdr, ImGuiTreeNodeFlags_DefaultOpen)) {
-        const std::string cur_wasm_lbl = ch.wasm_fx ? (ch.wasm_fx->plugin_name() + ".wasm") : "(Load .wasm FX...)";
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - app.sc(62.0f));
-        if (ImGui::BeginCombo("##WasmFxPick", cur_wasm_lbl.c_str())) {
-            if (ImGui::Selectable("(None / Unload)", !ch.wasm_fx)) {
-                app.unload_wasm_fx(app.selected_ch);
+        const std::string cur_wasm_lbl = ch.wasm_fx
+            ? ch.wasm_fx->plugin_name()
+            : ("Load WASM / Airwindows (" + std::to_string(app.wasm_fx_entries.size()) + ")...");
+        const float pick_w = std::max(app.sc(120.0f), ImGui::GetContentRegionAvail().x - app.sc(52.0f));
+        if (ImGui::Button((cur_wasm_lbl + "##WasmFxPickBtn").c_str(), ImVec2(pick_w, sh))) {
+            ImGui::OpenPopup("##WasmFxBrowserPopup");
+        }
+        if (ImGui::IsItemHovered()) {
+            if (const auto* meta = app.find_wasm_fx_entry(ch.wasm_fx_path)) {
+                ImGui::SetTooltip("%s [%s]\n%s", meta->name.c_str(), meta->category.c_str(), meta->description.c_str());
+            } else {
+                ImGui::SetTooltip("Open searchable Sovereign & Airwindows WASM3 FX browser (519+ plugins)");
             }
-            ImGui::Separator();
-            for (const auto& wp : app.wasm_catalog) {
-                const std::string fn = wp.filename().string();
-                const bool is_cur = (ch.wasm_fx && ch.wasm_fx_path == wp.string());
-                if (ImGui::Selectable(fn.c_str(), is_cur)) {
-                    app.load_wasm_fx(app.selected_ch, wp.string());
-                }
-            }
-            ImGui::EndCombo();
         }
         ImGui::SameLine(0.0f, 4.0f);
         if (ImGui::Button("Scan", ImVec2(-1.0f, sh))) app.refresh_wasm_catalog();
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Rescans ./plugins/wasm/ and ~/.config/aethel_groove/plugins/ for .wasm FX");
+            ImGui::SetTooltip("Rescans ./plugins/wasm/, ./plugins/wasm/airwindows/ and ~/.config/aethel_groove/plugins/");
+        }
+
+        // Calm searchable & categorized Popup Browser (handles 500+ Airwindows + Sovereign WASM FX effortlessly)
+        ImGui::SetNextWindowSize(ImVec2(app.sc(430.0f), app.sc(450.0f)), ImGuiCond_Appearing);
+        if (ImGui::BeginPopup("##WasmFxBrowserPopup")) {
+            static constexpr const char* kWasmCats[] = {
+                "All", "Sovereign", "Tape", "Console", "Reverb", "Delay",
+                "Comp", "Drive", "EQ", "Filter", "Mod", "LoFi", "Utility"
+            };
+            static constexpr int kNumWasmCats = static_cast<int>(sizeof(kWasmCats) / sizeof(kWasmCats[0]));
+
+            if (ImGui::IsWindowAppearing()) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - app.sc(118.0f));
+            ImGui::InputTextWithHint("##WasmSearch", "Search Galactic, ToTape, Console, Density...",
+                                     app.wasm_fx_search, sizeof(app.wasm_fx_search));
+            ImGui::SameLine(0.0f, 4.0f);
+            if (app.wasm_fx_only_recommended) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.36f, 0.78f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button("Top", ImVec2(app.sc(44.0f), sh))) {
+                app.wasm_fx_only_recommended = !app.wasm_fx_only_recommended;
+            }
+            if (app.wasm_fx_only_recommended) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Filter to Sovereign + Chris Johnson's Recommended/Basic Airwindows picks");
+
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("None", ImVec2(-1.0f, sh))) {
+                app.unload_wasm_fx(app.selected_ch);
+                ImGui::CloseCurrentPopup();
+            }
+
+            // Compact wrapped category pills
+            const float avail_x = ImGui::GetContentRegionAvail().x;
+            float row_x = 0.0f;
+            for (int ci = 0; ci < kNumWasmCats; ++ci) {
+                const float bw = ImGui::CalcTextSize(kWasmCats[ci]).x + app.sc(12.0f);
+                if (ci > 0 && (row_x + bw) <= avail_x) {
+                    ImGui::SameLine(0.0f, 3.0f);
+                    row_x += bw + 3.0f;
+                } else {
+                    row_x = bw;
+                }
+                const bool sel = (app.wasm_fx_cat_idx == ci);
+                if (sel) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.24f, 0.36f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::SmallButton(kWasmCats[ci])) app.wasm_fx_cat_idx = ci;
+                if (sel) ImGui::PopStyleColor(2);
+            }
+
+            // Build filtered index list (fast string match)
+            std::string q(app.wasm_fx_search);
+            std::transform(q.begin(), q.end(), q.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const char* want_cat = kWasmCats[std::clamp(app.wasm_fx_cat_idx, 0, kNumWasmCats - 1)];
+            std::vector<size_t> filtered;
+            filtered.reserve(app.wasm_fx_entries.size());
+            for (size_t i = 0; i < app.wasm_fx_entries.size(); ++i) {
+                const auto& e = app.wasm_fx_entries[i];
+                if (app.wasm_fx_only_recommended && !e.recommended) continue;
+                if (app.wasm_fx_cat_idx > 0 && e.category != want_cat) continue;
+                if (!q.empty()) {
+                    std::string hay = e.name + " " + e.category + " " + e.description;
+                    std::transform(hay.begin(), hay.end(), hay.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (hay.find(q) == std::string::npos) continue;
+                }
+                filtered.push_back(i);
+            }
+
+            ImGui::TextDisabled("%zu / %zu plugins  (Airwindows MIT + Sovereign WASM3)", filtered.size(), app.wasm_fx_entries.size());
+            ImGui::Separator();
+
+            if (ImGui::BeginChild("##WasmFxList", ImVec2(0.0f, -1.0f), false)) {
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(filtered.size()));
+                while (clipper.Step()) {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                        const auto& e = app.wasm_fx_entries[filtered[static_cast<size_t>(row)]];
+                        const bool is_cur = (ch.wasm_fx && ch.wasm_fx_path == e.path.string());
+                        char rlbl[160];
+                        if (e.num_params >= 0) {
+                            std::snprintf(rlbl, sizeof(rlbl), "%s  [%s · %dp]%s##wrow%d",
+                                          e.name.c_str(), e.category.c_str(), e.num_params,
+                                          e.recommended ? " · Top" : "", row);
+                        } else {
+                            std::snprintf(rlbl, sizeof(rlbl), "%s  [%s]%s##wrow%d",
+                                          e.name.c_str(), e.category.c_str(),
+                                          e.recommended ? " · Top" : "", row);
+                        }
+                        if (ImGui::Selectable(rlbl, is_cur)) {
+                            app.load_wasm_fx(app.selected_ch, e.path.string());
+                            ImGui::CloseCurrentPopup();
+                        }
+                        if (ImGui::IsItemHovered() && !e.description.empty()) {
+                            ImGui::SetTooltip("%s [%s]\n%s", e.name.c_str(), e.category.c_str(), e.description.c_str());
+                        }
+                    }
+                }
+                clipper.End();
+            }
+            ImGui::EndChild();
+            ImGui::EndPopup();
         }
 
         if (ch.wasm_fx) {
@@ -479,15 +582,28 @@ inline void render_right_inspector(GrooveApp& app) {
                     ImGui::TextColored(ImVec4(0.84f, 0.20f, 0.20f, 1.0f), "WASM3 TRAP (%llu)",
                                        static_cast<unsigned long long>(ch.wasm_fx->trap_count()));
                 } else {
-                    ImGui::TextDisabled("WASM3 SANDBOX OK");
+                    ImGui::TextDisabled("WASM3 OK");
+                }
+
+                if (const auto* meta = app.find_wasm_fx_entry(ch.wasm_fx_path); meta && !meta->description.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.48f, 0.54f, 1.0f));
+                    ImGui::TextWrapped("%s", meta->description.c_str());
+                    ImGui::PopStyleColor();
                 }
 
                 const int np = ch.wasm_fx->num_params();
+                const bool use_scroll = (np > 8);
+                if (use_scroll) {
+                    ImGui::BeginChild("##WasmParamsScroll", ImVec2(0.0f, app.sc(230.0f)), true);
+                }
+                if (np == 0) {
+                    ImGui::TextDisabled("Zero-knob transparent processor (active in chain)");
+                }
                 for (int p = 0; p < np; ++p) {
                     float v = ch.wasm_fx->get_parameter(static_cast<uint32_t>(p));
                     float v_pct = v * 100.0f;
                     char s_id[24];
-                    char fmt[48];
+                    char fmt[64];
                     std::snprintf(s_id, sizeof(s_id), "##wasm_p%d", p);
                     std::snprintf(fmt, sizeof(fmt), "%s  %%.0f%%%%", ch.wasm_fx->param_label(p).c_str());
                     ImGui::SetNextItemWidth(-1.0f);
@@ -504,7 +620,7 @@ inline void render_right_inspector(GrooveApp& app) {
                             const float cur = c.wasm_fx->get_parameter(static_cast<uint32_t>(target_p));
                             const float nxt = std::clamp(cur + 0.025f * static_cast<float>(d), 0.0f, 1.0f);
                             c.wasm_fx->set_parameter(static_cast<uint32_t>(target_p), nxt);
-                            char b[64];
+                            char b[80];
                             std::snprintf(b, sizeof(b), "%s: %s %.0f%%",
                                           c.wasm_fx->plugin_name().c_str(), c.wasm_fx->param_label(target_p).c_str(), nxt * 100.0f);
                             return b;
@@ -518,6 +634,7 @@ inline void render_right_inspector(GrooveApp& app) {
                                                  v, ch.wasm_fx->eff_parameter(p), m_id);
                     }
                 }
+                if (use_scroll) ImGui::EndChild();
             }
         } else {
             ImGui::TextDisabled("Pick above, drop .wasm here, or add to ~/.config/aethel_groove/plugins/");

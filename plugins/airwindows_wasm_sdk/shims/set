@@ -1,0 +1,18 @@
+#pragma once
+// Minimal zero-allocation <set> shim for standalone Airwindows WASM3 builds.
+// Airwindows plugins only use std::set<std::string> _canDo for VST2 host queries.
+namespace std {
+
+template <typename T>
+class set {
+public:
+    struct iterator {
+        bool operator==(const iterator&) const noexcept { return true; }
+        bool operator!=(const iterator&) const noexcept { return false; }
+    };
+    void insert(const T&) noexcept {}
+    iterator find(const T&) const noexcept { return {}; }
+    iterator end() const noexcept { return {}; }
+};
+
+} // namespace std

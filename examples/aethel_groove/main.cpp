@@ -478,6 +478,82 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // Headless Airwindows MIT WASM3 Suite Verification (loads & runs EVERY plugin in plugins/wasm/airwindows/)
+    if (argc > 1 && std::string(argv[1]) == "--verify-airwindows") {
+        std::filesystem::path aw_dir = (argc > 2) ? std::filesystem::path(argv[2]) : std::filesystem::path("plugins/wasm/airwindows");
+        std::error_code ec;
+        if (!std::filesystem::is_directory(aw_dir, ec)) {
+            std::cerr << "[FAIL] Airwindows WASM dir not found: " << aw_dir << "\n";
+            return 1;
+        }
+        std::vector<std::filesystem::path> files;
+        for (const auto& e : std::filesystem::directory_iterator(aw_dir, ec)) {
+            if (e.is_regular_file(ec) && e.path().extension() == ".wasm") files.push_back(e.path());
+        }
+        std::sort(files.begin(), files.end());
+        if (files.empty()) {
+            std::cerr << "[FAIL] No .wasm files in " << aw_dir << "\n";
+            return 1;
+        }
+
+        std::vector<float> in_l(512, 0.0f), in_r(512, 0.0f), out_l(512, 0.0f), out_r(512, 0.0f);
+        for (size_t i = 0; i < 512; ++i) {
+            const float env = (i == 0) ? 0.5f : 0.25f;
+            in_l[i] = env * std::sin(2.0f * 3.14159265f * 220.0f * static_cast<float>(i) / 48000.0f);
+            in_r[i] = env * std::sin(2.0f * 3.14159265f * 330.0f * static_cast<float>(i) / 48000.0f);
+        }
+
+        int ok_cnt = 0;
+        int fail_cnt = 0;
+        int total_params = 0;
+        for (const auto& fp : files) {
+            audio_core::WasmDspPlugin plug;
+            if (!plug.load_from_file(fp.string())) {
+                std::cerr << "[FAIL] Load: " << fp.filename().string() << "\n";
+                ++fail_cnt;
+                continue;
+            }
+            plug.set_gas_limit_per_frame(12000.0);
+            if (!plug.init(48000)) {
+                std::cerr << "[FAIL] Init: " << fp.filename().string() << "\n";
+                ++fail_cnt;
+                continue;
+            }
+            const uint32_t np = plug.get_num_parameters();
+            total_params += static_cast<int>(np);
+            for (uint32_t p = 0; p < np; ++p) {
+                (void)plug.get_parameter_name(p);
+                const float cur = plug.get_parameter(p);
+                plug.set_parameter(p, std::clamp(cur, 0.0f, 1.0f));
+            }
+            bool bad_sample = false;
+            for (int blk = 0; blk < 2; ++blk) {
+                plug.process_stereo(in_l.data(), in_r.data(), out_l.data(), out_r.data(), 512);
+                if (plug.has_fault() || plug.trap_count() > 0) break;
+                for (size_t i = 0; i < 512; ++i) {
+                    if (!std::isfinite(out_l[i]) || !std::isfinite(out_r[i])) {
+                        bad_sample = true;
+                        break;
+                    }
+                }
+                if (bad_sample) break;
+            }
+            if (plug.has_fault() || plug.trap_count() > 0 || bad_sample) {
+                std::cerr << "[FAIL] DSP: " << fp.filename().string()
+                          << " fault=" << plug.has_fault()
+                          << " traps=" << plug.trap_count()
+                          << " err=" << (plug.last_error() ? plug.last_error() : "")
+                          << " bad_sample=" << bad_sample << "\n";
+                ++fail_cnt;
+                continue;
+            }
+            ++ok_cnt;
+        }
+        std::cout << "[AIRWINDOWS WASM3] Verified " << ok_cnt << "/" << files.size()
+                  << " plugins (" << total_params << " total params, failures=" << fail_cnt << ")\n";
+        return (fail_cnt == 0) ? 0 : 1;
+    }
+
     // Headless GrooveApp verification: Universal Auto-Diff Undo, Matrix Copy/Drag/Alias, Polyphony & Kit Roundtrip!
     if (argc > 1 && std::string(argv[1]) == "--verify-groove") {
         auto check = [](bool cond, const char* msg) -> bool {
@@ -713,8 +789,18 @@ int main(int argc, char** argv) {
             if (!check(xph.lines[4].cols[0].note_off, "XRNP line 4 OFF preserved")) return 1;
         }
 
+        // 5. Airwindows MIT WASM3 Suite Integration (Fast Catalog Scan + 37-Param ConsoleXChannel Load!)
+        if (std::filesystem::is_directory("plugins/wasm/airwindows", ec)) {
+            app2.refresh_wasm_catalog();
+            if (!check(app2.wasm_fx_entries.size() >= 505, "Catalog discovered >= 505 Airwindows + Sovereign WASM FX")) return 1;
+            if (!check(app2.load_wasm_fx(3, "plugins/wasm/airwindows/Galactic.wasm") && app2.channels[3].wasm_fx && app2.channels[3].wasm_fx->num_params() == 5,
+                       "Loaded Airwindows Galactic.wasm (5 params)")) return 1;
+            if (!check(app2.load_wasm_fx(4, "plugins/wasm/airwindows/ConsoleXChannel.wasm") && app2.channels[4].wasm_fx && app2.channels[4].wasm_fx->num_params() == 37,
+                       "Loaded Airwindows ConsoleXChannel.wasm (37 params)")) return 1;
+        }
+
         std::cout << "[SUCCESS] Verified Universal Undo/Redo, Matrix Copy/Drag-Down/Aliases, Polyphony, Kit Roundtrip, "
-                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid & .xrnp Importers!\n";
+                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid/.xrnp Importers & Airwindows WASM3 Suite!\n";
         return 0;
     }
 

@@ -1417,9 +1417,22 @@ struct GrooveApp {
     std::chrono::steady_clock::time_point undo_debounce_until{};
     std::chrono::steady_clock::time_point undo_last_poll{};
 
-    // Discovered Sovereign WASM3 FX & Synth Plugins (./plugins/wasm, ./plugins/wasm_synths, ~/.config/aethel_groove/plugins)
+    // Discovered Sovereign & Airwindows WASM3 FX & Synth Plugins
+    struct WasmPluginEntry {
+        std::filesystem::path path;
+        std::string name;
+        std::string category;
+        std::string description;
+        bool is_airwindows{false};
+        bool recommended{false};
+        int num_params{-1};
+    };
     std::vector<std::filesystem::path> wasm_catalog;
+    std::vector<WasmPluginEntry> wasm_fx_entries;
     std::vector<std::filesystem::path> wasm_synth_catalog;
+    char wasm_fx_search[64]{};
+    int wasm_fx_cat_idx{0};
+    bool wasm_fx_only_recommended{false};
 
     // Sample browser & Right Inspector state
     bool show_browser{false};
@@ -3020,40 +3033,165 @@ struct GrooveApp {
     }
 
     // ------------------------------------------------------------------------
-    // Sovereign WASM3 FX & Synth Plugin Catalog & Lock-Free Hot-Swapping
+    // Sovereign & Airwindows WASM3 FX & Synth Plugin Catalog (Fast Zero-Lag Scan)
     // ------------------------------------------------------------------------
+    static bool has_wasm_magic(const std::filesystem::path& p) noexcept {
+        std::ifstream in(p, std::ios::binary);
+        if (!in.is_open()) return false;
+        char hdr[4]{};
+        in.read(hdr, 4);
+        return in.gcount() == 4 && hdr[0] == '\0' && hdr[1] == 'a' && hdr[2] == 's' && hdr[3] == 'm';
+    }
+
+    const WasmPluginEntry* find_wasm_fx_entry(const std::string& path_str) const noexcept {
+        if (path_str.empty()) return nullptr;
+        for (const auto& e : wasm_fx_entries) {
+            if (e.path.string() == path_str) return &e;
+        }
+        const std::string stem = std::filesystem::path(path_str).stem().string();
+        for (const auto& e : wasm_fx_entries) {
+            if (e.name == stem) return &e;
+        }
+        return nullptr;
+    }
+
     void refresh_wasm_catalog() {
         wasm_catalog.clear();
+        wasm_fx_entries.clear();
         wasm_synth_catalog.clear();
-        std::vector<std::filesystem::path> dirs;
-        dirs.emplace_back("plugins/wasm");
-        dirs.emplace_back("plugins/wasm_synths");
+
+        auto lower_ext = [](const std::filesystem::path& p) {
+            std::string ext = p.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) {
+                return static_cast<char>(std::tolower(ch));
+            });
+            return ext;
+        };
+
+        // 1. Core Sovereign WASM3 FX (./plugins/wasm/*.wasm)
+        {
+            std::error_code ec;
+            std::filesystem::path sov_dir("plugins/wasm");
+            if (std::filesystem::is_directory(sov_dir, ec)) {
+                for (const auto& entry : std::filesystem::directory_iterator(sov_dir, ec)) {
+                    if (ec) break;
+                    if (!entry.is_regular_file(ec) || lower_ext(entry.path()) != ".wasm") continue;
+                    if (!has_wasm_magic(entry.path())) continue;
+                    wasm_catalog.push_back(entry.path());
+                    wasm_fx_entries.push_back(WasmPluginEntry{
+                        entry.path(),
+                        entry.path().stem().string(),
+                        "Sovereign",
+                        "Aethel Sovereign zero-dependency WASM3 FX.",
+                        false,
+                        true,
+                        -1
+                    });
+                }
+            }
+        }
+
+        // 2. Airwindows MIT WASM3 Suite (./plugins/wasm/airwindows/*.wasm + catalog.tsv)
+        {
+            std::error_code ec;
+            std::filesystem::path aw_dir("plugins/wasm/airwindows");
+            if (std::filesystem::is_directory(aw_dir, ec)) {
+                std::unordered_map<std::string, WasmPluginEntry> meta_by_file;
+                std::ifstream tsv(aw_dir / "catalog.tsv");
+                std::string line;
+                if (tsv.is_open()) {
+                    std::getline(tsv, line); // header
+                    while (std::getline(tsv, line)) {
+                        if (line.empty()) continue;
+                        std::vector<std::string> cols;
+                        size_t start = 0;
+                        while (start <= line.size()) {
+                            size_t tab = line.find('\t', start);
+                            if (tab == std::string::npos) {
+                                cols.push_back(line.substr(start));
+                                break;
+                            }
+                            cols.push_back(line.substr(start, tab - start));
+                            start = tab + 1;
+                        }
+                        if (cols.size() >= 7) {
+                            WasmPluginEntry e{};
+                            e.path = aw_dir / cols[0];
+                            e.name = cols[1];
+                            e.category = cols[2];
+                            e.recommended = (cols[3] == "1");
+                            e.num_params = std::atoi(cols[4].c_str());
+                            e.description = cols[6];
+                            e.is_airwindows = true;
+                            meta_by_file[cols[0]] = std::move(e);
+                        }
+                    }
+                }
+                for (const auto& entry : std::filesystem::directory_iterator(aw_dir, ec)) {
+                    if (ec) break;
+                    if (!entry.is_regular_file(ec) || lower_ext(entry.path()) != ".wasm") continue;
+                    const std::string fn = entry.path().filename().string();
+                    wasm_catalog.push_back(entry.path());
+                    auto it = meta_by_file.find(fn);
+                    if (it != meta_by_file.end()) {
+                        it->second.path = entry.path();
+                        wasm_fx_entries.push_back(std::move(it->second));
+                    } else if (has_wasm_magic(entry.path())) {
+                        wasm_fx_entries.push_back(WasmPluginEntry{
+                            entry.path(), entry.path().stem().string(), "Utility",
+                            "Airwindows MIT WASM3 plugin.", true, false, -1
+                        });
+                    }
+                }
+            }
+        }
+
+        // 3. Sovereign WASM3 Synths (./plugins/wasm_synths/*.wasm)
+        {
+            std::error_code ec;
+            std::filesystem::path syn_dir("plugins/wasm_synths");
+            if (std::filesystem::is_directory(syn_dir, ec)) {
+                for (const auto& entry : std::filesystem::directory_iterator(syn_dir, ec)) {
+                    if (ec) break;
+                    if (!entry.is_regular_file(ec) || lower_ext(entry.path()) != ".wasm") continue;
+                    if (has_wasm_magic(entry.path())) wasm_synth_catalog.push_back(entry.path());
+                }
+            }
+        }
+
+        // 4. User custom plugins (~/.config/aethel_groove/plugins/, recursive)
         {
             std::filesystem::path user_dir = std::filesystem::path(config_dir_path()) / "plugins";
             std::error_code ec;
             std::filesystem::create_directories(user_dir, ec);
-            dirs.push_back(user_dir);
-        }
-        for (const auto& d : dirs) {
-            std::error_code ec;
-            if (!std::filesystem::is_directory(d, ec)) continue;
-            for (const auto& entry : std::filesystem::directory_iterator(d, ec)) {
-                if (ec) break;
-                if (!entry.is_regular_file(ec)) continue;
-                std::string ext = entry.path().extension().string();
-                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) {
-                    return static_cast<char>(std::tolower(ch));
-                });
-                if (ext != ".wasm") continue;
-                audio_core::WasmDspPlugin probe;
-                if (probe.load_from_file(entry.path().string())) {
-                    if (probe.is_instrument()) wasm_synth_catalog.push_back(entry.path());
-                    else wasm_catalog.push_back(entry.path());
+            if (std::filesystem::is_directory(user_dir, ec)) {
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                         user_dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                    if (ec) break;
+                    if (!entry.is_regular_file(ec) || lower_ext(entry.path()) != ".wasm") continue;
+                    audio_core::WasmDspPlugin probe;
+                    if (probe.load_from_file(entry.path().string())) {
+                        if (probe.is_instrument()) {
+                            wasm_synth_catalog.push_back(entry.path());
+                        } else {
+                            wasm_catalog.push_back(entry.path());
+                            wasm_fx_entries.push_back(WasmPluginEntry{
+                                entry.path(), entry.path().stem().string(), "User",
+                                "User custom WASM3 plugin.", false, true,
+                                static_cast<int>(probe.get_num_parameters())
+                            });
+                        }
+                    }
                 }
             }
         }
+
         std::sort(wasm_catalog.begin(), wasm_catalog.end());
         std::sort(wasm_synth_catalog.begin(), wasm_synth_catalog.end());
+        std::sort(wasm_fx_entries.begin(), wasm_fx_entries.end(), [](const WasmPluginEntry& a, const WasmPluginEntry& b) {
+            if (a.is_airwindows != b.is_airwindows) return !a.is_airwindows; // Sovereign & User first, then Airwindows A-Z
+            return a.name < b.name;
+        });
     }
 
     bool load_wasm_auto(int ch_idx, const std::string& path) {

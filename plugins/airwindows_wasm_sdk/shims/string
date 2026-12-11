@@ -1,0 +1,11 @@
+#pragma once
+// Minimal zero-allocation <string> shim for standalone Airwindows WASM3 builds.
+namespace std {
+
+class string {
+public:
+    string() noexcept = default;
+    string(const char*) noexcept {}
+};
+
+} // namespace std

@@ -1665,22 +1665,25 @@ private:
 // ============================================================================
 class WasmFxBridge : public audio_core::IProcessor {
 public:
-    static constexpr int kMaxParams = 8;
+    static constexpr int kMaxParams = 40;
 
     bool load_plugin(const std::string& filepath, uint32_t sample_rate) {
         auto plug = std::make_unique<audio_core::WasmDspPlugin>();
         if (!plug->load_from_file(filepath)) return false;
-        plug->set_gas_limit_per_frame(2000.0);
+        plug->set_gas_limit_per_frame(12000.0);
         if (!plug->init(sample_rate)) return false;
 
         const uint32_t n = std::min<uint32_t>(plug->get_num_parameters(), static_cast<uint32_t>(kMaxParams));
         m_num_params = static_cast<int>(n);
+        m_pushed_valid.fill(false);
         for (int i = 0; i < m_num_params; ++i) {
             std::string pname = plug->get_parameter_name(static_cast<uint32_t>(i));
             m_param_names[i] = pname.empty() ? ("Param " + std::to_string(i + 1)) : std::move(pname);
             const float def_v = std::clamp(plug->get_parameter(static_cast<uint32_t>(i)), 0.0f, 1.0f);
             m_base_params[i].store(def_v, std::memory_order_relaxed);
             m_eff_params[i].store(def_v, std::memory_order_relaxed);
+            m_pushed_params[i] = def_v;
+            m_pushed_valid[i] = true;
         }
         m_filepath = filepath;
         m_plugin_name = std::filesystem::path(filepath).stem().string();
@@ -1753,6 +1756,7 @@ public:
         audio_core::platform::ScopedNoDenormals no_denormals;
 
         // Single-writer RT parameter update: Pattern Automation base + live cross-modulation on top!
+        // Only push across WASM boundary when value actually changed (0 overhead for 37-param ConsoleX steady state!)
         for (int p = 0; p < m_num_params; ++p) {
             const float base = (p < 4 && m_mod_source && m_mod_source->is_auto_wasm_active(p))
                 ? m_mod_source->auto_wasm_val(p)
@@ -1760,7 +1764,11 @@ public:
             const float mod = (p < 4 && m_mod_source) ? m_mod_source->wasm_mod_offset(p) : 0.0f;
             const float eff = std::clamp(base + mod, 0.0f, 1.0f);
             m_eff_params[p].store(eff, std::memory_order_relaxed);
-            m_plugin->set_parameter(static_cast<uint32_t>(p), eff);
+            if (!m_pushed_valid[p] || std::abs(eff - m_pushed_params[p]) > 1e-6f) {
+                m_plugin->set_parameter(static_cast<uint32_t>(p), eff);
+                m_pushed_params[p] = eff;
+                m_pushed_valid[p] = true;
+            }
         }
 
         m_plugin->process_stereo(left, right, left, right, frames);
@@ -1785,6 +1793,8 @@ private:
     std::array<std::string, kMaxParams> m_param_names{};
     std::array<std::atomic<float>, kMaxParams> m_base_params{};
     std::array<std::atomic<float>, kMaxParams> m_eff_params{};
+    std::array<float, kMaxParams> m_pushed_params{};
+    std::array<bool, kMaxParams> m_pushed_valid{};
     std::atomic<bool> m_bypassed{false};
     std::atomic<bool> m_has_fault{false};
     std::atomic<uint64_t> m_trap_count{0};
