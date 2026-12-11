@@ -1249,7 +1249,7 @@ inline void render_automation_subview(GrooveApp& app, GrooveChannel& ch, LiquidO
     ov.playhead_active = app.is_playing && (dsp.auto_active_pattern() == pat_idx);
     ov.playhead_phase = dsp.auto_playhead_phase();
     ov.has_parallel_mods = has_par_mods;
-    ov.step_ref = &ch.seq->pattern(pat_idx);
+    ov.step_ref = &ch.seq->effective_pattern(static_cast<size_t>(pat_idx));
     ov.param_name = ap_name.c_str();
 
     const ImU32 trace_col = ov.lane_enabled ? cad_col::kSignal : IM_COL32(148, 158, 174, 210);

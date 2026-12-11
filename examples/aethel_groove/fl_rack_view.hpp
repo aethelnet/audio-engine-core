@@ -29,7 +29,7 @@ inline bool is_step_sustained(const audio_core::sequencer::Pattern& pat, int s) 
 inline void render_fl_graph_editor(GrooveApp& app, float left_col_w, float avail_w,
                                    float step_w, float spacing, float group_gap, uint32_t live_step, int view_steps) {
     auto& ch = app.channels[app.selected_ch];
-    auto& pat = ch.seq->pattern(app.active_pattern);
+    auto& pat = app.effective_pattern_for_edit(app.selected_ch, app.active_pattern);
     const int steps = std::max(1, view_steps);
 
     ImGui::Separator();
@@ -241,7 +241,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
         } else if (app.rec_armed && (ImGui::IsKeyPressed(ImGuiKey_A) || ImGui::IsKeyPressed(ImGuiKey_CapsLock) || ImGui::IsKeyPressed(ImGuiKey_Backslash))) {
             app.push_undo("FL Insert OFF");
             const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
-            app.channels[app.selected_ch].seq->pattern(app.active_pattern).set_note_off(static_cast<size_t>(s));
+            app.effective_pattern_for_edit(app.selected_ch, app.active_pattern).set_note_off(static_cast<size_t>(s));
             app.release_channel(app.selected_ch);
             app.selected_step = (s + 1) % app.num_steps;
             app.tracker_row = app.selected_step;
@@ -249,7 +249,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
                    (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
             app.push_undo("FL Clear Step");
             const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
-            app.channels[app.selected_ch].seq->pattern(app.active_pattern).clear_step(static_cast<size_t>(s));
+            app.effective_pattern_for_edit(app.selected_ch, app.active_pattern).clear_step(static_cast<size_t>(s));
         }
     }
 
@@ -294,7 +294,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
 
         // Active Track Sequencer Mode / Rate / Length / Gate Pill (1:1 synced with BeatStep SHIFT + Pads!)
         {
-            auto& sel_pat = app.channels[app.selected_ch].seq->pattern(app.active_pattern);
+            auto& sel_pat = app.effective_pattern_for_edit(app.selected_ch, app.active_pattern);
             auto dir_tag = [](audio_core::sequencer::PlayDirection d) -> const char* {
                 switch (d) {
                     case audio_core::sequencer::PlayDirection::Forward:     return "FWD";
@@ -567,7 +567,8 @@ inline void render_fl_rack_view(GrooveApp& app) {
     ImGui::BeginChild("##FlChannelsScroll", ImVec2(0.0f, channels_h), false, ImGuiWindowFlags_HorizontalScrollbar);
     for (int c = 0; c < app.num_channels; ++c) {
         auto& ch = app.channels[c];
-        auto& pat = ch.seq->pattern(app.active_pattern);
+        auto& pat = app.effective_pattern_for_edit(c, app.active_pattern);
+        const int alias_src = ch.seq->pattern_alias_source(static_cast<size_t>(app.active_pattern));
         const bool is_sel_ch = (app.selected_ch == c);
 
         ImGui::PushID(c);
@@ -616,7 +617,8 @@ inline void render_fl_rack_view(GrooveApp& app) {
         }
         ImGui::SameLine(0.0f, app.sc(5.0f));
 
-        const std::string btn_text = app.channel_display_name(c, true, true, 19);
+        std::string btn_text = app.channel_display_name(c, true, true, alias_src >= 0 ? 14 : 19);
+        if (alias_src >= 0) btn_text += " =P" + std::to_string(alias_src + 1);
 
         if (is_sel_ch) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.18f));
@@ -818,7 +820,7 @@ inline void render_fl_rack_view(GrooveApp& app) {
             if (is_live) {
                 dl->AddRectFilled(p0, ImVec2(p0.x + step_w, p0.y + 4.0f), IM_COL32(235, 130, 10, 255));
             }
-            if (st.active) {
+            if (st.active || st.has_poly_notes()) {
                 const float vw = std::max(2.0f, step_w * st.velocity);
                 dl->AddRectFilled(ImVec2(p0.x, p0.y + pad_h - 4.0f), ImVec2(p0.x + vw, p0.y + pad_h), IM_COL32(255, 255, 255, 185));
                 // P-Lock indicator dot (Cutoff / Prob / Micro-timing / Reverse)
@@ -826,6 +828,12 @@ inline void render_fl_rack_view(GrooveApp& app) {
                                      std::abs(st.micro_timing) > 0.02f || st.reverse || st.ratchet_count > 1);
                 if (has_fx) {
                     dl->AddCircleFilled(ImVec2(p0.x + step_w - 5.0f, p0.y + 6.0f), 3.0f, IM_COL32(255, 220, 70, 255));
+                }
+                const int n_voices = st.active_note_count();
+                if (n_voices > 1) {
+                    char vtag[8];
+                    std::snprintf(vtag, sizeof(vtag), "%dv", n_voices);
+                    dl->AddText(ImVec2(p0.x + 3.0f, p0.y + 3.0f), IM_COL32(255, 255, 255, 235), vtag);
                 }
             }
 

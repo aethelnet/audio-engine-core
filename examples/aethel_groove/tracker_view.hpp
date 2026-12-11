@@ -18,10 +18,12 @@ inline void handle_tracker_navigation(GrooveApp& app) {
 
     const int steps = app.num_steps;
     auto& ch = app.channels[app.tracker_ch];
-    auto& pat = ch.seq->pattern(app.active_pattern);
+    const int cur_ncols = static_cast<int>(ch.seq->note_cols());
+    app.tracker_note_col = std::clamp(app.tracker_note_col, 0, cur_ncols - 1);
+    auto& pat = app.effective_pattern_for_edit(app.tracker_ch, app.active_pattern);
     auto& st = pat.steps[app.tracker_row];
 
-    auto move_cursor = [&](int next_ch, int next_row) {
+    auto move_cursor = [&](int next_ch, int next_row, int next_col = -1) {
         if (io.KeyShift) {
             if (!app.selection.active) {
                 app.selection.set_from_anchor(app.tracker_ch, app.tracker_row, next_ch, next_row);
@@ -33,6 +35,9 @@ inline void handle_tracker_navigation(GrooveApp& app) {
         }
         app.tracker_ch = next_ch;
         app.tracker_row = next_row;
+        const int target_ncols = static_cast<int>(app.channels[next_ch].seq->note_cols());
+        if (next_col >= 0) app.tracker_note_col = std::clamp(next_col, 0, target_ncols - 1);
+        else app.tracker_note_col = std::clamp(app.tracker_note_col, 0, target_ncols - 1);
         app.selected_ch = next_ch;
         app.selected_step = next_row;
     };
@@ -46,11 +51,22 @@ inline void handle_tracker_navigation(GrooveApp& app) {
         return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-        move_cursor((app.tracker_ch - 1 + app.num_channels) % app.num_channels, app.tracker_row);
+        if (!io.KeyShift && app.tracker_note_col > 0) {
+            app.tracker_note_col--;
+        } else {
+            const int prev_ch = (app.tracker_ch - 1 + app.num_channels) % app.num_channels;
+            const int prev_cols = static_cast<int>(app.channels[prev_ch].seq->note_cols());
+            move_cursor(prev_ch, app.tracker_row, io.KeyShift ? 0 : (prev_cols - 1));
+        }
         return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-        move_cursor((app.tracker_ch + 1) % app.num_channels, app.tracker_row);
+        if (!io.KeyShift && app.tracker_note_col + 1 < cur_ncols) {
+            app.tracker_note_col++;
+        } else {
+            const int next_ch = (app.tracker_ch + 1) % app.num_channels;
+            move_cursor(next_ch, app.tracker_row, 0);
+        }
         return;
     }
     const int beat_jump = std::max(2, app.steps_per_beat);
@@ -71,13 +87,14 @@ inline void handle_tracker_navigation(GrooveApp& app) {
         return;
     }
 
-    // Clear selection (if active) or current row on Delete / Backspace (requires Edit Mode [ESC]!)
+    // Clear selection (if active) or current note column on Delete / Backspace (Shift+Del clears whole row!)
     if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
         if (app.selection.active) {
             app.clear_selection();
         } else if (app.rec_armed) {
-            app.push_undo("Clear Row");
-            pat.clear_step(static_cast<size_t>(app.tracker_row));
+            app.push_undo(io.KeyShift ? "Clear Row (All Cols)" : "Clear Note");
+            if (io.KeyShift) pat.clear_step(static_cast<size_t>(app.tracker_row));
+            else pat.clear_note_col(static_cast<size_t>(app.tracker_row), static_cast<size_t>(app.tracker_note_col));
             app.tracker_row = (app.tracker_row + app.tracker_edit_step) % steps;
             app.selected_step = app.tracker_row;
         } else {
@@ -94,7 +111,7 @@ inline void handle_tracker_navigation(GrooveApp& app) {
         app.release_channel(app.tracker_ch);
         if (app.rec_armed) {
             app.push_undo("Insert OFF");
-            pat.set_note_off(static_cast<size_t>(app.tracker_row));
+            pat.set_note_off_col(static_cast<size_t>(app.tracker_row), static_cast<size_t>(app.tracker_note_col));
             app.tracker_row = (app.tracker_row + app.tracker_edit_step) % steps;
             app.selected_step = app.tracker_row;
         } else {
@@ -170,8 +187,47 @@ inline void render_tracker_view(GrooveApp& app) {
     if (ImGui::Button("+##es", ImVec2(app.sc(26.0f), sh))) app.tracker_edit_step = std::clamp(app.tracker_edit_step + 1, 0, 4);
 
     ImGui::SameLine(0.0f, app.sc(12.0f));
-    if (ImGui::Button("Insert OFF [A]", ImVec2(0.0f, sh))) {
-        app.channels[app.tracker_ch].seq->pattern(app.active_pattern).set_note_off(static_cast<size_t>(app.tracker_row));
+    {
+        const int cur_cols = static_cast<int>(app.channels[app.tracker_ch].seq->note_cols());
+        ImGui::Text("Poly:%d", cur_cols);
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("-##pcol", ImVec2(app.sc(24.0f), sh))) {
+            app.set_track_note_cols(app.tracker_ch, cur_cols - 1);
+        }
+        ImGui::SameLine(0.0f, app.sc(2.0f));
+        if (ImGui::Button("+##pcol", ImVec2(app.sc(24.0f), sh))) {
+            app.set_track_note_cols(app.tracker_ch, cur_cols + 1);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Track Polyphony (1..4 Note Columns)\nHold multiple keys simultaneously in Edit Mode to record chords automatically!");
+        }
+    }
+
+    // Live Pattern Alias Pill when active track is aliased (1-click Unlink / Make Unique!)
+    {
+        const int asrc = app.channels[app.tracker_ch].seq->pattern_alias_source(static_cast<size_t>(app.active_pattern));
+        if (asrc >= 0) {
+            ImGui::SameLine(0.0f, app.sc(8.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.28f, 0.74f, 0.94f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            char al_btn[36];
+            std::snprintf(al_btn, sizeof(al_btn), "Alias =P%d · Unlink", asrc + 1);
+            if (ImGui::Button(al_btn, ImVec2(0.0f, sh))) {
+                app.make_channel_pattern_unique(app.tracker_ch, app.active_pattern);
+            }
+            ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("CH%d in P%d is a live Alias of P%d.\nEdits update all linked aliases. Click to Make Unique.",
+                                  app.tracker_ch + 1, app.active_pattern + 1, asrc + 1);
+            }
+        }
+    }
+
+    ImGui::SameLine(0.0f, app.sc(10.0f));
+    if (ImGui::Button("OFF [A]", ImVec2(0.0f, sh))) {
+        app.push_undo("Insert OFF");
+        app.effective_pattern_for_edit(app.tracker_ch, app.active_pattern)
+            .set_note_off_col(static_cast<size_t>(app.tracker_row), static_cast<size_t>(app.tracker_note_col));
         app.tracker_row = (app.tracker_row + app.tracker_edit_step) % app.num_steps;
         app.selected_step = app.tracker_row;
     }
@@ -233,9 +289,10 @@ inline void render_tracker_view(GrooveApp& app) {
 
     const uint32_t live_row = app.is_playing ? app.live_step_index() : 9999u;
 
-    // Tap-&-Vertical-Drag pitch editing + Ctrl/Shift rectangular drag selection
+    // Tap-&-Vertical-Drag pitch editing (per Note Column!) + Ctrl/Shift rectangular drag selection
     static int s_tdrag_r = -1;
     static int s_tdrag_c = -1;
+    static int s_tdrag_nc = 0;
     static int s_tdrag_midi = kRootMidiNote;
     static float s_tdrag_y = 0.0f;
     static bool s_tsel_dragging = false;
@@ -260,21 +317,29 @@ inline void render_tracker_view(GrooveApp& app) {
     if (ImGui::BeginTable("##RenoiseGrid", app.num_channels + 1, flags, ImVec2(0, 0))) {
         ImGui::TableSetupScrollFreeze(1, 1);
         ImGui::TableSetupColumn("ROW", ImGuiTableColumnFlags_WidthFixed, app.sc(50.0f));
-        const float col_w = std::max(app.sc(142.0f), (ImGui::GetContentRegionAvail().x - app.sc(60.0f)) / static_cast<float>(std::min(app.num_channels, 8)));
+        const float base_col_w = std::max(app.sc(142.0f), (ImGui::GetContentRegionAvail().x - app.sc(60.0f)) / static_cast<float>(std::min(app.num_channels, 8)));
+        const float poly_sub_w = app.sc(68.0f);
         for (int c = 0; c < app.num_channels; ++c) {
+            const int ncols = static_cast<int>(app.channels[c].seq->note_cols());
+            const float cw = base_col_w + static_cast<float>(std::max(0, ncols - 1)) * poly_sub_w;
             const std::string col_hdr = app.channel_display_name(c, true, false, 16);
-            ImGui::TableSetupColumn(col_hdr.c_str(), ImGuiTableColumnFlags_WidthFixed, col_w);
+            ImGui::TableSetupColumn(col_hdr.c_str(), ImGuiTableColumnFlags_WidthFixed, cw);
         }
-        // Custom CAD color-coded Tracker headers (Right-click any track header to Rename & Color!)
+        // Custom CAD color-coded Tracker headers (Alias badge, Polyphony badge, Right-click Rename/Color/Poly!)
         ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
         ImGui::TableSetColumnIndex(0);
         ImGui::TableHeader("ROW");
         for (int c = 0; c < app.num_channels; ++c) {
             ImGui::TableSetColumnIndex(c + 1);
             const auto& ch = app.channels[c];
+            const int ncols = static_cast<int>(ch.seq->note_cols());
+            const int asrc = ch.seq->pattern_alias_source(static_cast<size_t>(app.active_pattern));
             ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg,
-                ImGui::ColorConvertFloat4ToU32(ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.16f)));
-            const std::string col_hdr = app.channel_display_name(c, true, false, 16);
+                ImGui::ColorConvertFloat4ToU32(ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2],
+                                                     asrc >= 0 ? 0.24f : 0.16f)));
+            std::string col_hdr = app.channel_display_name(c, true, false, 14);
+            if (ncols > 1) col_hdr += " [" + std::to_string(ncols) + "v]";
+            if (asrc >= 0) col_hdr += " =P" + std::to_string(asrc + 1);
             ImGui::PushID(3000 + c);
             ImGui::TableHeader(col_hdr.c_str());
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
@@ -282,8 +347,10 @@ inline void render_tracker_view(GrooveApp& app) {
                 open_trk_ch_edit = true;
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s\nRight-Click: Rename & Color-Code Track",
-                                  app.channel_display_name(c, true, true).c_str());
+                ImGui::SetTooltip("%s (%d note col%s%s)\nRight-Click: Rename, Color & Polyphony Columns",
+                                  app.channel_display_name(c, true, true).c_str(),
+                                  ncols, ncols == 1 ? "" : "s",
+                                  asrc >= 0 ? (", Alias of P" + std::to_string(asrc + 1)).c_str() : "");
             }
             ImGui::PopID();
         }
@@ -329,54 +396,64 @@ inline void render_tracker_view(GrooveApp& app) {
             for (int c = 0; c < app.num_channels; ++c) {
                 ImGui::TableSetColumnIndex(c + 1);
                 auto& ch = app.channels[c];
-                auto& pat = ch.seq->pattern(app.active_pattern);
+                auto& pat = app.effective_pattern_for_edit(c, app.active_pattern);
                 auto& st = pat.steps[r];
-                const bool is_cursor = (app.tracker_row == r && app.tracker_ch == c);
+                const int ncols = static_cast<int>(ch.seq->note_cols());
+                const bool is_trk_cursor = (app.tracker_row == r && app.tracker_ch == c);
                 const bool has_slices = (ch.kind == ChannelKind::SampleSlot && ch.seq->clip() && ch.seq->clip()->slices().size() > 1);
+                const bool in_sel = app.selection.contains(c, r);
+                const bool use_sel_drag = (app.tracker_select_mode || io.KeyCtrl || io.KeyShift);
 
-                char cell[64];
-                if (st.note_off && !st.active) {
-                    std::snprintf(cell, sizeof(cell), "=== .. .. OFF");
-                } else if (st.active) {
-                    const std::string note = midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio));
-                    const int vel_hex = std::clamp(static_cast<int>(std::lround(st.velocity * 127.0f)), 0, 127);
-                    char fx_str[16] = "....";
+                auto format_fx = [&](char* fx_str, size_t fx_sz, char* rat_str, size_t rat_sz) {
+                    std::snprintf(fx_str, fx_sz, "....");
+                    std::snprintf(rat_str, rat_sz, "..");
+                    if (!st.active) return;
                     if (st.phrase_id == 255u) {
-                        std::snprintf(fx_str, sizeof(fx_str), "0Z00");
+                        std::snprintf(fx_str, fx_sz, "0Z00");
                     } else if (st.phrase_id > 0 && st.phrase_id <= audio_core::sequencer::StepSequencer::kMaxPhrases) {
-                        std::snprintf(fx_str, sizeof(fx_str), "0Z%02u", static_cast<unsigned>(st.phrase_id));
+                        std::snprintf(fx_str, fx_sz, "0Z%02u", static_cast<unsigned>(st.phrase_id));
                     } else if (st.reverse) {
-                        std::snprintf(fx_str, sizeof(fx_str), "0B00");
+                        std::snprintf(fx_str, fx_sz, "0B00");
                     } else if (st.filter_cutoff < 19000.0f) {
                         const int cut_hex = std::clamp(static_cast<int>(std::lround(st.filter_cutoff / 100.0f)), 0, 255);
-                        std::snprintf(fx_str, sizeof(fx_str), "0F%02X", cut_hex);
+                        std::snprintf(fx_str, fx_sz, "0F%02X", cut_hex);
                     } else if (st.probability < 100) {
-                        std::snprintf(fx_str, sizeof(fx_str), "0Y%02X", static_cast<unsigned>(st.probability));
+                        std::snprintf(fx_str, fx_sz, "0Y%02X", static_cast<unsigned>(st.probability));
                     } else if (std::abs(st.micro_timing) > 0.02f) {
                         const int d_hex = std::clamp(static_cast<int>(std::lround((st.micro_timing + 0.5f) * 255.0f)), 0, 255);
-                        std::snprintf(fx_str, sizeof(fx_str), "0D%02X", d_hex);
+                        std::snprintf(fx_str, fx_sz, "0D%02X", d_hex);
                     } else if (has_slices || st.slice_id > 0) {
-                        std::snprintf(fx_str, sizeof(fx_str), "0S%02u", static_cast<unsigned>(st.slice_id + 1u));
+                        std::snprintf(fx_str, fx_sz, "0S%02u", static_cast<unsigned>(st.slice_id + 1u));
                     }
-                    char rat_str[8] = "..";
                     if (st.ratchet_count > 1) {
-                        std::snprintf(rat_str, sizeof(rat_str), "R%u", static_cast<unsigned>(st.ratchet_count));
+                        std::snprintf(rat_str, rat_sz, "R%u", static_cast<unsigned>(st.ratchet_count));
                     }
-                    std::snprintf(cell, sizeof(cell), "%s %02X %s %s", note.c_str(), vel_hex, rat_str, fx_str);
-                } else {
-                    std::snprintf(cell, sizeof(cell), "--- .. .. ....");
+                };
+
+                if (in_sel && !is_trk_cursor) {
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(31, 97, 217, 52));
                 }
 
-                const bool in_sel = app.selection.contains(c, r);
-                if (is_cursor) {
-                    ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg,
-                        edit_armed ? IM_COL32(204, 46, 48, 225) : IM_COL32(31, 97, 217, 230));
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                } else {
-                    if (in_sel) {
-                        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(31, 97, 217, 52));
+                if (ncols <= 1) {
+                    // Classic single-column Renoise cell
+                    char cell[64];
+                    if (st.note_off && !st.active) {
+                        std::snprintf(cell, sizeof(cell), "=== .. .. OFF");
+                    } else if (st.active) {
+                        const std::string note = midi_to_note_name(pitch_ratio_to_midi(st.pitch_ratio));
+                        const int vel_hex = std::clamp(static_cast<int>(std::lround(st.velocity * 127.0f)), 0, 127);
+                        char fx_str[16], rat_str[8];
+                        format_fx(fx_str, sizeof(fx_str), rat_str, sizeof(rat_str));
+                        std::snprintf(cell, sizeof(cell), "%s %02X %s %s", note.c_str(), vel_hex, rat_str, fx_str);
+                    } else {
+                        std::snprintf(cell, sizeof(cell), "--- .. .. ....");
                     }
-                    if (st.note_off) {
+
+                    if (is_trk_cursor) {
+                        ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg,
+                            edit_armed ? IM_COL32(204, 46, 48, 225) : IM_COL32(31, 97, 217, 230));
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                    } else if (st.note_off) {
                         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.18f, 0.16f, 1.0f));
                     } else if (st.active) {
                         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(
@@ -384,84 +461,171 @@ inline void render_tracker_view(GrooveApp& app) {
                     } else {
                         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.59f, 0.65f, 0.75f));
                     }
-                }
 
-                ImGui::PushID(r * 16 + c);
-                const bool use_sel_drag = (app.tracker_select_mode || io.KeyCtrl || io.KeyShift);
-                if (ImGui::Selectable(cell, is_cursor, ImGuiSelectableFlags_None, ImVec2(0, app.sc(22.0f)))) {
-                    if (io.KeyShift && !s_tsel_dragging) {
-                        const int ac = app.selection.active ? app.selection.anchor_ch : app.tracker_ch;
-                        const int ar = app.selection.active ? app.selection.anchor_row : app.tracker_row;
-                        app.selection.set_from_anchor(ac, ar, c, r);
-                    } else if (!use_sel_drag) {
-                        app.selection.clear();
+                    ImGui::PushID(r * 64 + c * 4);
+                    if (ImGui::Selectable(cell, is_trk_cursor, ImGuiSelectableFlags_None, ImVec2(0, app.sc(22.0f)))) {
+                        if (io.KeyShift && !s_tsel_dragging) {
+                            const int ac = app.selection.active ? app.selection.anchor_ch : app.tracker_ch;
+                            const int ar = app.selection.active ? app.selection.anchor_row : app.tracker_row;
+                            app.selection.set_from_anchor(ac, ar, c, r);
+                        } else if (!use_sel_drag) {
+                            app.selection.clear();
+                        }
+                        app.tracker_row = r;
+                        app.tracker_ch = c;
+                        app.tracker_note_col = 0;
+                        app.selected_ch = c;
+                        app.selected_step = r;
                     }
-                    app.tracker_row = r;
-                    app.tracker_ch = c;
-                    app.selected_ch = c;
-                    app.selected_step = r;
-                }
-
-                // Shift+Drag, Ctrl+Drag, or Select-Mode Drag -> rectangular multi-track selection!
-                if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && use_sel_drag) {
-                    s_tsel_dragging = true;
-                    if (io.KeyShift && !app.tracker_select_mode && !io.KeyCtrl) {
-                        s_tsel_anchor_c = app.selection.active ? app.selection.anchor_ch : app.tracker_ch;
-                        s_tsel_anchor_r = app.selection.active ? app.selection.anchor_row : app.tracker_row;
+                    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && use_sel_drag) {
+                        s_tsel_dragging = true;
+                        if (io.KeyShift && !app.tracker_select_mode && !io.KeyCtrl) {
+                            s_tsel_anchor_c = app.selection.active ? app.selection.anchor_ch : app.tracker_ch;
+                            s_tsel_anchor_r = app.selection.active ? app.selection.anchor_row : app.tracker_row;
+                            app.selection.set_from_anchor(s_tsel_anchor_c, s_tsel_anchor_r, c, r);
+                        } else {
+                            s_tsel_anchor_c = c; s_tsel_anchor_r = r;
+                            app.selection.set_from_anchor(c, r, c, r);
+                        }
+                        app.tracker_ch = c; app.tracker_row = r; app.tracker_note_col = 0;
+                        app.selected_ch = c; app.selected_step = r;
+                    }
+                    if (s_tsel_dragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
                         app.selection.set_from_anchor(s_tsel_anchor_c, s_tsel_anchor_r, c, r);
-                    } else {
-                        s_tsel_anchor_c = c;
-                        s_tsel_anchor_r = r;
-                        app.selection.set_from_anchor(c, r, c, r);
                     }
-                    app.tracker_ch = c; app.tracker_row = r;
-                    app.selected_ch = c; app.selected_step = r;
-                }
-                if (s_tsel_dragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
-                    app.selection.set_from_anchor(s_tsel_anchor_c, s_tsel_anchor_r, c, r);
-                }
-
-                // Touch-friendly Tap & Vertical Drag to dial pitch right on the tracker cell (Scale-Locked!)
-                if (!use_sel_drag && ImGui::IsItemActivated()) {
-                    s_tdrag_r = r;
-                    s_tdrag_c = c;
-                    s_tdrag_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio)
-                                             : quantize_midi_to_scale((app.tracker_octave + 1) * 12, app.scale_root, app.scale_type);
-                    s_tdrag_y = ImGui::GetMousePos().y;
-                }
-                if (!s_tsel_dragging && ImGui::IsItemActive() && s_tdrag_r == r && s_tdrag_c == c) {
-                    const float dy = s_tdrag_y - ImGui::GetMousePos().y;
-                    if (std::abs(dy) > 10.0f) {
-                        if (!st.active) {
-                            pat.set_step(static_cast<size_t>(r), 0, 0.90f, midi_to_pitch_ratio(s_tdrag_midi));
-                        }
-                        const int deg_delta = static_cast<int>(dy / 9.0f);
-                        const int new_midi = step_midi_in_scale(s_tdrag_midi, deg_delta, app.scale_root, app.scale_type);
-                        if (new_midi != pitch_ratio_to_midi(st.pitch_ratio)) {
-                            st.pitch_ratio = midi_to_pitch_ratio(new_midi);
-                            app.audition_channel(c, new_midi, st.velocity);
+                    if (!use_sel_drag && ImGui::IsItemActivated()) {
+                        s_tdrag_r = r; s_tdrag_c = c; s_tdrag_nc = 0;
+                        s_tdrag_midi = st.active ? pitch_ratio_to_midi(st.pitch_ratio)
+                                                 : quantize_midi_to_scale((app.tracker_octave + 1) * 12, app.scale_root, app.scale_type);
+                        s_tdrag_y = ImGui::GetMousePos().y;
+                    }
+                    if (!s_tsel_dragging && ImGui::IsItemActive() && s_tdrag_r == r && s_tdrag_c == c && s_tdrag_nc == 0) {
+                        const float dy = s_tdrag_y - ImGui::GetMousePos().y;
+                        if (std::abs(dy) > 10.0f) {
+                            if (!st.active) pat.set_step(static_cast<size_t>(r), 0, 0.90f, midi_to_pitch_ratio(s_tdrag_midi));
+                            const int deg_delta = static_cast<int>(dy / 9.0f);
+                            const int new_midi = step_midi_in_scale(s_tdrag_midi, deg_delta, app.scale_root, app.scale_type);
+                            if (new_midi != pitch_ratio_to_midi(st.pitch_ratio)) {
+                                st.pitch_ratio = midi_to_pitch_ratio(new_midi);
+                                app.audition_channel(c, new_midi, st.velocity);
+                            }
                         }
                     }
-                }
-                if (ImGui::IsItemDeactivated()) {
-                    s_tdrag_r = -1;
-                    s_tdrag_c = -1;
-                }
+                    if (ImGui::IsItemDeactivated()) { s_tdrag_r = -1; s_tdrag_c = -1; }
+                    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        if (!st.active) pat.set_step(static_cast<size_t>(r), 0, 0.9f, 1.0f);
+                        else pat.clear_step(static_cast<size_t>(r));
+                    }
+                    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                        app.tracker_row = r; app.tracker_ch = c; app.tracker_note_col = 0;
+                        app.selected_ch = c; app.selected_step = r;
+                        if (ImGui::GetIO().KeyShift) pat.set_note_off(static_cast<size_t>(r));
+                        else pat.clear_step(static_cast<size_t>(r));
+                    }
+                    ImGui::PopID();
+                    ImGui::PopStyleColor();
+                } else {
+                    // Polyphonic Renoise Multi-Note Columns (2..4 side-by-side Note Columns + shared FX tag!)
+                    const float sub_w = app.sc(64.0f);
+                    ImDrawList* tdl = ImGui::GetWindowDrawList();
+                    for (int nc = 0; nc < ncols; ++nc) {
+                        if (nc > 0) ImGui::SameLine(0.0f, app.sc(4.0f));
+                        const bool c_act = st.col_active(static_cast<size_t>(nc));
+                        const bool c_off = st.col_note_off(static_cast<size_t>(nc));
+                        const bool is_sub_cur = (is_trk_cursor && app.tracker_note_col == nc);
 
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    if (!st.active) pat.set_step(static_cast<size_t>(r), 0, 0.9f, 1.0f);
-                    else pat.clear_step(static_cast<size_t>(r));
+                        char sub_lbl[24];
+                        if (c_off) {
+                            std::snprintf(sub_lbl, sizeof(sub_lbl), "=== ..");
+                        } else if (c_act) {
+                            const std::string nt = midi_to_note_name(pitch_ratio_to_midi(st.col_pitch_ratio(static_cast<size_t>(nc))));
+                            const int vh = std::clamp(static_cast<int>(std::lround(st.col_velocity(static_cast<size_t>(nc)) * 127.0f)), 0, 127);
+                            std::snprintf(sub_lbl, sizeof(sub_lbl), "%s %02X", nt.c_str(), vh);
+                        } else {
+                            std::snprintf(sub_lbl, sizeof(sub_lbl), "--- ..");
+                        }
+
+                        const ImVec2 sp0 = ImGui::GetCursorScreenPos();
+                        if (is_sub_cur) {
+                            tdl->AddRectFilled(sp0, ImVec2(sp0.x + sub_w, sp0.y + app.sc(22.0f)),
+                                edit_armed ? IM_COL32(204, 46, 48, 225) : IM_COL32(31, 97, 217, 230), 2.0f);
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                        } else if (c_off) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.18f, 0.16f, 1.0f));
+                        } else if (c_act) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(
+                                ch.accent_rgb[0] * 0.85f, ch.accent_rgb[1] * 0.85f, ch.accent_rgb[2] * 0.85f, 1.0f));
+                        } else {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.59f, 0.65f, 0.72f));
+                        }
+                        if (nc > 0) {
+                            tdl->AddLine(ImVec2(sp0.x - 2.0f, sp0.y + 2.0f), ImVec2(sp0.x - 2.0f, sp0.y + app.sc(20.0f)),
+                                         IM_COL32(198, 206, 218, 175), 1.0f);
+                        }
+
+                        ImGui::PushID(r * 64 + c * 4 + nc);
+                        if (ImGui::Selectable(sub_lbl, false, ImGuiSelectableFlags_None, ImVec2(sub_w, app.sc(22.0f)))) {
+                            if (io.KeyShift && !s_tsel_dragging) {
+                                const int ac = app.selection.active ? app.selection.anchor_ch : app.tracker_ch;
+                                const int ar = app.selection.active ? app.selection.anchor_row : app.tracker_row;
+                                app.selection.set_from_anchor(ac, ar, c, r);
+                            } else if (!use_sel_drag) {
+                                app.selection.clear();
+                            }
+                            app.tracker_row = r;
+                            app.tracker_ch = c;
+                            app.tracker_note_col = nc;
+                            app.selected_ch = c;
+                            app.selected_step = r;
+                        }
+                        if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && use_sel_drag) {
+                            s_tsel_dragging = true;
+                            s_tsel_anchor_c = c; s_tsel_anchor_r = r;
+                            app.selection.set_from_anchor(c, r, c, r);
+                            app.tracker_ch = c; app.tracker_row = r; app.tracker_note_col = nc;
+                            app.selected_ch = c; app.selected_step = r;
+                        }
+                        if (s_tsel_dragging && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+                            app.selection.set_from_anchor(s_tsel_anchor_c, s_tsel_anchor_r, c, r);
+                        }
+                        if (!use_sel_drag && ImGui::IsItemActivated()) {
+                            s_tdrag_r = r; s_tdrag_c = c; s_tdrag_nc = nc;
+                            s_tdrag_midi = c_act ? pitch_ratio_to_midi(st.col_pitch_ratio(static_cast<size_t>(nc)))
+                                                 : quantize_midi_to_scale((app.tracker_octave + 1) * 12, app.scale_root, app.scale_type);
+                            s_tdrag_y = ImGui::GetMousePos().y;
+                        }
+                        if (!s_tsel_dragging && ImGui::IsItemActive() && s_tdrag_r == r && s_tdrag_c == c && s_tdrag_nc == nc) {
+                            const float dy = s_tdrag_y - ImGui::GetMousePos().y;
+                            if (std::abs(dy) > 10.0f) {
+                                const int deg_delta = static_cast<int>(dy / 9.0f);
+                                const int new_midi = step_midi_in_scale(s_tdrag_midi, deg_delta, app.scale_root, app.scale_type);
+                                if (!c_act || new_midi != pitch_ratio_to_midi(st.col_pitch_ratio(static_cast<size_t>(nc)))) {
+                                    pat.set_note_col(static_cast<size_t>(r), static_cast<size_t>(nc), 0, 0.90f, midi_to_pitch_ratio(new_midi));
+                                    app.audition_channel(c, new_midi, 0.90f);
+                                }
+                            }
+                        }
+                        if (ImGui::IsItemDeactivated()) { s_tdrag_r = -1; s_tdrag_c = -1; }
+                        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                            if (!c_act) pat.set_note_col(static_cast<size_t>(r), static_cast<size_t>(nc), 0, 0.9f, 1.0f);
+                            else pat.clear_note_col(static_cast<size_t>(r), static_cast<size_t>(nc));
+                        }
+                        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                            app.tracker_row = r; app.tracker_ch = c; app.tracker_note_col = nc;
+                            app.selected_ch = c; app.selected_step = r;
+                            if (ImGui::GetIO().KeyShift) pat.set_note_off_col(static_cast<size_t>(r), static_cast<size_t>(nc));
+                            else pat.clear_note_col(static_cast<size_t>(r), static_cast<size_t>(nc));
+                        }
+                        ImGui::PopID();
+                        ImGui::PopStyleColor();
+                    }
+
+                    // Shared Track FX column (Ratchet / Zxx / Filter / Reverse) at the right edge
+                    ImGui::SameLine(0.0f, app.sc(4.0f));
+                    char fx_str[16], rat_str[8];
+                    format_fx(fx_str, sizeof(fx_str), rat_str, sizeof(rat_str));
+                    ImGui::TextDisabled("%s %s", rat_str, fx_str);
                 }
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-                    app.tracker_row = r;
-                    app.tracker_ch = c;
-                    app.selected_ch = c;
-                    app.selected_step = r;
-                    if (ImGui::GetIO().KeyShift) pat.set_note_off(static_cast<size_t>(r));
-                    else pat.clear_step(static_cast<size_t>(r));
-                }
-                ImGui::PopID();
-                ImGui::PopStyleColor();
             }
         }
         ImGui::EndTable();

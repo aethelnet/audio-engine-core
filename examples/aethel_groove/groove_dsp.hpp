@@ -1204,9 +1204,9 @@ public:
         const uint64_t end_pos = m_clock ? m_clock->sample_position() : 0;
         const uint64_t blk_start_samples = (end_pos >= frames) ? (end_pos - frames) : 0;
         const uint32_t cur_pat = m_seq
-            ? std::min<uint32_t>(m_seq->current_pattern_index(), static_cast<uint32_t>(kNumAutoPatterns - 1))
+            ? std::min<uint32_t>(m_seq->effective_pattern_index(), static_cast<uint32_t>(kNumAutoPatterns - 1))
             : 0u;
-        const uint32_t pat_steps = m_seq ? std::max<uint32_t>(1u, m_seq->pattern(cur_pat).num_steps) : 16u;
+        const uint32_t pat_steps = m_seq ? std::max<uint32_t>(1u, m_seq->effective_pattern(cur_pat).num_steps) : 16u;
         const double pat_beats = static_cast<double>(pat_steps) / 4.0;
         m_tel_auto_pat.store(static_cast<int>(cur_pat), std::memory_order_relaxed);
 

@@ -96,13 +96,18 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
     const int active_ch = (app.view == aethel_groove::Perspective::RenoiseTracker)
         ? app.tracker_ch : app.selected_ch;
     auto& ch = app.channels[active_ch];
-    auto& pat = ch.seq->pattern(app.active_pattern);
+    auto& pat = app.effective_pattern_for_edit(active_ch, app.active_pattern);
     const bool use_slice_keys =
         (ch.kind == aethel_groove::ChannelKind::SampleSlot &&
          ch.seq->clip() && ch.seq->clip()->slices().size() > 1 &&
          (app.view == aethel_groove::Perspective::SampleEditor || ch.sample_keys_as_slices));
 
-    // 1. Key-Down -> Note-On (or direct MPC/Renoise Slice-to-Keys Trigger!)
+    int held_count = 0;
+    for (int i = 0; i < kKeyCount; ++i) {
+        if (app.held_keys_midi[i] >= 0) ++held_count;
+    }
+
+    // 1. Key-Down -> Polyphonic Note-On & Multi-Key Chord Recording (or direct MPC/Renoise Slice-to-Keys!)
     for (int k = 0; k < kKeyCount; ++k) {
         if (ImGui::IsKeyPressed(kPianoKeys[k].key, false)) {
             if (use_slice_keys) {
@@ -122,7 +127,8 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                         } else if (app.view == aethel_groove::Perspective::RenoiseTracker) {
                             app.push_undo("Enter Slice");
                             const int r = app.tracker_row;
-                            pat.set_step(static_cast<size_t>(r), static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
+                            const size_t nc = static_cast<size_t>(std::clamp(app.tracker_note_col, 0, static_cast<int>(ch.seq->note_cols()) - 1));
+                            pat.set_note_col(static_cast<size_t>(r), nc, static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
                             app.selected_ch = active_ch;
                             app.selected_step = r;
                             app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
@@ -145,7 +151,7 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                         pat.set_step(static_cast<size_t>(s), static_cast<uint32_t>(sl_idx), 0.92f, 1.0f);
                     }
                 }
-                break;
+                continue;
             }
             int midi = 48;
             if (app.is_sfz_drum_kit(active_ch)) {
@@ -157,33 +163,79 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                 const int raw_midi = std::clamp((app.tracker_octave + 1) * 12 + kPianoKeys[k].semitone_offset, 12, 96);
                 midi = aethel_groove::quantize_midi_to_scale(raw_midi, app.scale_root, app.scale_type);
             }
+            // If user holds a second key simultaneously, auto-enable polyphony on this channel so chords ring out!
+            if (held_count > 0) {
+                if (ch.kind == aethel_groove::ChannelKind::SynthVoice && ch.synth &&
+                    ch.synth->voice_mode.load(std::memory_order_relaxed) != static_cast<int>(aethel_groove::SynthVoiceMode::Poly)) {
+                    ch.synth->voice_mode.store(static_cast<int>(aethel_groove::SynthVoiceMode::Poly), std::memory_order_relaxed);
+                } else if (ch.seq->voice_mode() == audio_core::sequencer::VoiceMode::Monophonic) {
+                    ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
+                }
+            }
             app.held_key_index = k;
             app.held_key_midi = midi;
+            app.held_keys_midi[k] = midi;
             app.set_brush_midi(midi);
             app.audition_channel(active_ch, midi, 0.90f, true);
 
             if (app.rec_armed) {
+                const int max_cols = static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols);
                 if (app.is_playing) {
-                    // Live quantized recording in Tracker, FL Rack & Synth Editor!
+                    // Polyphonic Live Quantized Recording (simultaneous keys fill Columns 0..3!)
                     const int live_s = static_cast<int>(app.live_step_index());
-                    pat.set_step(static_cast<size_t>(live_s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
+                    int target_row = live_s;
+                    int target_col = (app.view == aethel_groove::Perspective::RenoiseTracker)
+                        ? std::clamp(app.tracker_note_col, 0, static_cast<int>(ch.seq->note_cols()) - 1) : 0;
+                    if (held_count > 0 && app.chord_entry_row >= 0 && app.chord_entry_col_next < max_cols) {
+                        target_row = app.chord_entry_row;
+                        target_col = app.chord_entry_col_next;
+                        if (target_col >= static_cast<int>(ch.seq->note_cols())) {
+                            app.set_track_note_cols(active_ch, target_col + 1);
+                        }
+                        app.chord_entry_col_next = std::min(max_cols, target_col + 1);
+                    } else {
+                        app.chord_entry_row = live_s;
+                        app.chord_entry_col_next = std::min(max_cols, target_col + 1);
+                    }
+                    pat.set_note_col(static_cast<size_t>(target_row), static_cast<size_t>(target_col),
+                                     0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
                     app.rec_note_on_step = live_s;
                     app.selected_step = live_s;
                     app.tracker_row = live_s;
                 } else if (app.view == aethel_groove::Perspective::RenoiseTracker) {
-                    // Renoise Step-Entry (ONLY when Edit/Rec Mode [ESC] is ARMED!)
-                    app.push_undo("Enter Note");
-                    const int r = app.tracker_row;
-                    auto& st = pat.steps[r];
-                    const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
-                    const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
-                    pat.set_step(static_cast<size_t>(r), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
-                                 100, false, 0.0f, 0.0f, 0.0f, 0,
-                                 prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
-                                 0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
-                    app.selected_ch = active_ch;
-                    app.selected_step = r;
-                    app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
+                    // Renoise Polyphonic Step-Entry: holding multiple keys writes a chord across Columns 0..3 on the SAME row!
+                    const int cur_cols = static_cast<int>(ch.seq->note_cols());
+                    if (held_count == 0 || app.chord_entry_row < 0) {
+                        app.push_undo("Enter Note");
+                        const int r = app.tracker_row;
+                        const int nc = std::clamp(app.tracker_note_col, 0, cur_cols - 1);
+                        if (nc == 0) {
+                            auto& st = pat.steps[r];
+                            const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
+                            const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
+                            pat.set_step(static_cast<size_t>(r), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
+                                         100, false, 0.0f, 0.0f, 0.0f, 0,
+                                         prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
+                                         0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
+                        } else {
+                            pat.set_note_col(static_cast<size_t>(r), static_cast<size_t>(nc),
+                                             0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
+                        }
+                        app.chord_entry_row = r;
+                        app.chord_entry_col_next = nc + 1;
+                        app.selected_ch = active_ch;
+                        app.selected_step = r;
+                        app.tracker_row = (r + app.tracker_edit_step) % app.num_steps;
+                    } else if (app.chord_entry_col_next < max_cols) {
+                        const int r = std::clamp(app.chord_entry_row, 0, app.num_steps - 1);
+                        const int nc = app.chord_entry_col_next;
+                        if (nc >= cur_cols) {
+                            app.set_track_note_cols(active_ch, nc + 1);
+                        }
+                        pat.set_note_col(static_cast<size_t>(r), static_cast<size_t>(nc),
+                                         0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
+                        app.chord_entry_col_next = nc + 1;
+                    }
                 } else if (app.view == aethel_groove::Perspective::PhraseEditor) {
                     // Enter note offset (or slice in Slices mode) right into the active Phrase cell!
                     auto& ph = ch.seq->phrase(static_cast<size_t>(std::clamp(app.phrase_edit_slot, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1)));
@@ -198,18 +250,31 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                     }
                     app.phrase_cursor_row = (r + 1) % nl;
                 } else if (app.view == aethel_groove::Perspective::FlRack) {
-                    // FL Rack Keyboard Step-Entry into clicked slot (auto-advances!)
-                    app.push_undo("Enter FL Step");
-                    const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
-                    auto& st = pat.steps[s];
-                    const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
-                    const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
-                    pat.set_step(static_cast<size_t>(s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
-                                 100, false, 0.0f, 0.0f, 0.0f, 0,
-                                 prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
-                                 0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
-                    app.selected_step = (s + 1) % app.num_steps;
-                    app.tracker_row = app.selected_step;
+                    // FL Rack Keyboard Step-Entry (also supports polyphonic chord hits on the same step!)
+                    if (held_count == 0 || app.chord_entry_row < 0) {
+                        app.push_undo("Enter FL Step");
+                        const int s = std::clamp(app.selected_step, 0, app.num_steps - 1);
+                        auto& st = pat.steps[s];
+                        const uint8_t prev_rat = st.active ? st.ratchet_count : 1;
+                        const float prev_cut = st.active ? st.filter_cutoff : 20000.0f;
+                        pat.set_step(static_cast<size_t>(s), 0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi),
+                                     100, false, 0.0f, 0.0f, 0.0f, 0,
+                                     prev_cut, 0.707f, audio_core::dsp::FilterType::Lowpass,
+                                     0.0f, 0.0f, 0.0f, 0.0f, prev_rat, 0.82f);
+                        app.chord_entry_row = s;
+                        app.chord_entry_col_next = 1;
+                        app.selected_step = (s + 1) % app.num_steps;
+                        app.tracker_row = app.selected_step;
+                    } else if (app.chord_entry_col_next < max_cols) {
+                        const int s = std::clamp(app.chord_entry_row, 0, app.num_steps - 1);
+                        const int nc = app.chord_entry_col_next;
+                        if (nc >= static_cast<int>(ch.seq->note_cols())) {
+                            app.set_track_note_cols(active_ch, nc + 1);
+                        }
+                        pat.set_note_col(static_cast<size_t>(s), static_cast<size_t>(nc),
+                                         0, 0.90f, aethel_groove::midi_to_pitch_ratio(midi));
+                        app.chord_entry_col_next = nc + 1;
+                    }
                 }
             } else if (app.view == aethel_groove::Perspective::FlRack && io.KeyAlt) {
                 // Alt + Key in FL Rack -> directly pitch-lock the selected step even in Jam mode!
@@ -220,14 +285,17 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                     pat.steps[s].pitch_ratio = aethel_groove::midi_to_pitch_ratio(midi);
                 }
             }
-            break;
+            ++held_count;
         }
     }
 
-    // 2. Key-Up -> Real Note-Off ONLY for Synths, ADSR-gated samples, or looped clips!
-    // (One-Shot samples & drum slices MUST ring out naturally on key release!)
-    if (app.held_key_index >= 0 && app.held_key_index < kKeyCount) {
-        if (ImGui::IsKeyReleased(kPianoKeys[app.held_key_index].key)) {
+    // 2. Per-Key Polyphonic Key-Up -> Releases ONLY the released note's voice while other chord keys keep sustaining!
+    bool any_still_held = false;
+    for (int k = 0; k < kKeyCount; ++k) {
+        if (app.held_keys_midi[k] < 0) continue;
+        if (ImGui::IsKeyReleased(kPianoKeys[k].key)) {
+            const int rel_midi = app.held_keys_midi[k];
+            app.held_keys_midi[k] = -1;
             const bool is_synth_drone = (ch.kind == aethel_groove::ChannelKind::SynthVoice &&
                                          ch.synth && ch.synth->drone_hold.load(std::memory_order_relaxed));
             const bool is_drum_sfz = app.is_sfz_drum_kit(active_ch);
@@ -237,21 +305,27 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
                                       ch.seq->is_loop_clip() ||
                                       ch.seq->active_phrase_id() > 0);
             if (gated_voice) {
-                app.release_channel(active_ch);
+                app.release_channel_note(active_ch, rel_midi);
                 if ((app.view == aethel_groove::Perspective::FlRack ||
                      app.view == aethel_groove::Perspective::RenoiseTracker ||
                      app.view == aethel_groove::Perspective::SynthEditor) &&
                     app.rec_armed && app.is_playing) {
                     const int live_s = static_cast<int>(app.live_step_index());
-                    if (live_s != app.rec_note_on_step && !pat.steps[live_s].active) {
+                    if (live_s != app.rec_note_on_step && !pat.steps[live_s].active && held_count <= 1) {
                         pat.set_note_off(static_cast<size_t>(live_s));
                     }
                 }
             }
-            app.held_key_index = -1;
-            app.held_key_midi = -1;
-            app.rec_note_on_step = -1;
+        } else {
+            any_still_held = true;
         }
+    }
+    if (!any_still_held) {
+        app.held_key_index = -1;
+        app.held_key_midi = -1;
+        app.chord_entry_row = -1;
+        app.chord_entry_col_next = 0;
+        app.rec_note_on_step = -1;
     }
 }
 
@@ -396,6 +470,122 @@ int main(int argc, char** argv) {
             ++synth_ok;
         }
         std::cout << "[SUCCESS] Verified " << ok_count << "/4 WASM3 FX + " << synth_ok << "/3 WASM3 Synths!\n";
+        return 0;
+    }
+
+    // Headless GrooveApp verification: Universal Auto-Diff Undo, Matrix Copy/Drag/Alias, Polyphony & Kit Roundtrip!
+    if (argc > 1 && std::string(argv[1]) == "--verify-groove") {
+        auto check = [](bool cond, const char* msg) -> bool {
+            if (!cond) {
+                std::cerr << "[FAIL] " << msg << "\n";
+                return false;
+            }
+            return true;
+        };
+
+        aethel_groove::GrooveApp app;
+        app.init();
+        // Start clean in memory so user's saved kit never skews assertions
+        app.num_patterns = 2;
+        app.bpm = 124.0f;
+        app.mixer.clock().set_bpm(124.0f);
+        app.swing = 0.0f;
+        app.channels[4].track->set_gain(0.85f);
+        app.channels[4].track->set_mute(false);
+        app.channels[4].ode_lpg->set_cutoff_hz(1800.0f);
+        app.channels[4].synth->fm_amount.store(0.10f, std::memory_order_relaxed);
+        app.master_chain->set_tube_drive(0.0f);
+        app.channels[4].seq->set_note_cols(1);
+        for (int p = 0; p < 4; ++p) app.channels[4].seq->pattern(p).clear();
+        app.init_undo_baseline();
+
+        // 1. Auto-diff parameter logging (ZERO explicit push_undo calls!)
+        app.bpm = 136.0f;
+        app.mixer.clock().set_bpm(136.0f);
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.undo_stack.size() == 1, "BPM auto-logged")) return 1;
+
+        app.channels[4].track->set_gain(0.42f);
+        app.poll_auto_undo(false, true, false);
+        app.channels[4].ode_lpg->set_cutoff_hz(420.0f);
+        app.poll_auto_undo(false, true, false);
+        app.channels[4].synth->fm_amount.store(0.75f, std::memory_order_relaxed);
+        app.poll_auto_undo(false, true, false);
+        app.master_chain->set_tube_drive(0.60f);
+        app.poll_auto_undo(false, true, false);
+        app.channels[4].track->set_mute(true);
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.undo_stack.size() == 6, "All 6 diverse parameter changes logged")) return 1;
+
+        // Gesture coalescing: dragging slider for 5 frames -> commits ONLY 1 entry on release!
+        for (int f = 0; f < 5; ++f) {
+            app.channels[4].ode_lpg->set_cutoff_hz(500.0f + f * 200.0f);
+            app.poll_auto_undo(true, false, false);
+        }
+        if (!check(app.undo_stack.size() == 6, "Mid-drag must not spam undo stack")) return 1;
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.undo_stack.size() == 7, "Drag release commits exactly 1 undo step")) return 1;
+
+        // Undo back through ALL 7 steps & Redo forward!
+        if (!check(app.undo() && std::abs(app.channels[4].ode_lpg->cutoff_hz() - 420.0f) < 1.0f, "Undo coalesced drag")) return 1;
+        if (!check(app.undo() && !app.channels[4].track->is_muted(), "Undo mute")) return 1;
+        if (!check(app.undo() && std::abs(app.master_chain->tube_drive() - 0.0f) < 1e-3f, "Undo 2-Bus tube")) return 1;
+        if (!check(app.undo() && std::abs(app.channels[4].synth->fm_amount.load() - 0.10f) < 1e-3f, "Undo synth FM")) return 1;
+        if (!check(app.undo() && std::abs(app.channels[4].ode_lpg->cutoff_hz() - 1800.0f) < 1.0f, "Undo ODE cutoff")) return 1;
+        if (!check(app.undo() && std::abs(app.channels[4].track->gain() - 0.85f) < 1e-3f, "Undo mixer gain")) return 1;
+        if (!check(app.undo() && std::abs(app.bpm - 124.0f) < 1e-2f, "Undo BPM")) return 1;
+        if (!check(app.redo() && std::abs(app.bpm - 136.0f) < 1e-2f, "Redo BPM")) return 1;
+
+        // 2. Track Polyphony + Matrix Copy/Paste/Alias + Vertical Drag-Fill + Auto-Expand Patterns + Delete Promotion!
+        app.set_track_note_cols(4, 3);
+        app.channels[4].seq->pattern(0).set_note_col(0, 0, 0, 0.9f, 1.0f);
+        app.channels[4].seq->pattern(0).set_note_col(0, 1, 0, 0.85f, std::pow(2.0f, 3.0f / 12.0f));
+        app.channels[4].seq->pattern(0).set_note_col(0, 2, 0, 0.80f, std::pow(2.0f, 7.0f / 12.0f));
+        app.poll_auto_undo(false, true, false);
+
+        // Matrix Copy & Paste as Alias into P2 (index 1)
+        app.copy_matrix_range(0, 0, 4, 4);
+        app.paste_matrix_at(1, 4, true);
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.channels[4].seq->pattern_alias_source(1) == 0, "Matrix Paste as Alias -> P1")) return 1;
+        if (!check(app.effective_pattern_for_view(4, 1).steps[0].active_note_count() == 3, "Alias mirrors 3-note chord")) return 1;
+
+        // Vertical Drag-Down Copy past end of patterns (P1 -> P4, auto-creating P3 & P4!)
+        app.fill_matrix_block_vertical(0, 0, 4, 4, 3, false);
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.num_patterns == 4, "Drag-Down auto-expanded to 4 patterns")) return 1;
+        if (!check(!app.channels[4].seq->is_pattern_aliased(3), "Drag-Down Copy created independent P4")) return 1;
+        if (!check(app.channels[4].seq->pattern(3).steps[0].active_note_count() == 3, "Drag-Down copied 3-note chord into P4")) return 1;
+
+        // Vertical Drag-Down Alias on P1 -> P2..P3
+        app.fill_matrix_block_vertical(0, 0, 4, 4, 2, true);
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.channels[4].seq->pattern_alias_source(2) == 0, "Drag-Down Alias linked P3 = P1")) return 1;
+
+        // Delete Master P1 -> MUST promote P2 to new master (index 0) and repoint P3 (now index 1) to it!
+        app.delete_pattern(0);
+        app.poll_auto_undo(false, true, false);
+        if (!check(app.num_patterns == 3, "Delete pattern decremented count")) return 1;
+        if (!check(!app.channels[4].seq->is_pattern_aliased(0), "Promoted alias is now unique master")) return 1;
+        if (!check(app.channels[4].seq->pattern(0).steps[0].active_note_count() == 3, "Promoted master kept chord")) return 1;
+        if (!check(app.channels[4].seq->pattern_alias_source(1) == 0, "Remaining alias repointed to promoted master")) return 1;
+
+        // Undo Delete Pattern -> restores all 4 patterns & original aliases!
+        if (!check(app.undo() && app.num_patterns == 4 && app.channels[4].seq->pattern_alias_source(2) == 0, "Undo Delete Pattern restored aliases")) return 1;
+
+        // 3. Kit Save / Load Roundtrip preserving PAT_ALIAS, CH_COLS & POLYSTEP chords!
+        const std::string tmp_kit = "/tmp/aethel_groove_verify_kit.txt";
+        if (!check(app.save_kit(tmp_kit), "Save kit roundtrip")) return 1;
+        aethel_groove::GrooveApp app2;
+        app2.init();
+        if (!check(app2.load_kit(tmp_kit), "Load kit roundtrip")) return 1;
+        std::error_code ec;
+        std::filesystem::remove(tmp_kit, ec);
+        if (!check(app2.channels[4].seq->note_cols() == 3, "Roundtrip preserved 3 poly note columns")) return 1;
+        if (!check(app2.channels[4].seq->pattern(0).steps[0].active_note_count() == 3, "Roundtrip preserved 3-note chord")) return 1;
+        if (!check(app2.channels[4].seq->pattern_alias_source(2) == 0, "Roundtrip preserved PAT_ALIAS")) return 1;
+
+        std::cout << "[SUCCESS] Verified Universal Undo/Redo (auto-diff + drag coalescing), Matrix Copy/Drag-Down/Aliases, 3-Voice Polyphony & Kit Roundtrip!\n";
         return 0;
     }
 
@@ -664,8 +854,9 @@ int main(int argc, char** argv) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
                 if (io.KeyShift) {
                     app.panic_stop_all_voices(io.KeyCtrl);
-                } else if (app.selection.active || app.sample_has_sel) {
+                } else if (app.selection.active || app.sample_has_sel || app.matrix_sel.active) {
                     app.selection.clear();
+                    app.matrix_sel.clear();
                     app.sample_has_sel = false;
                 } else if (app.view == aethel_groove::Perspective::SynthEditor &&
                            app.channels[app.selected_ch].kind == aethel_groove::ChannelKind::SynthVoice) {
@@ -1039,13 +1230,9 @@ int main(int argc, char** argv) {
             ImGui::BulletText("Alt + F11 / F12   : Transpose Entire Pattern -1 / +1 Octave");
             ImGui::BulletText("Alt + Up / Down   : Transpose Step/Selection (+Shift = Octave)");
             ImGui::Separator();
-            ImGui::BulletText("Z..M / Q..U       : Play Notes (or Slice Pads in Sample Editor)");
-            ImGui::BulletText("[ / ] or Num / *  : Octave Down / Up");
-            ImGui::BulletText("A / Caps / \\      : Insert Note-Off (=== OFF) in Tracker");
-            ImGui::BulletText("PgUp/PgDn/Home/End: Jump Beat (+/-4 rows) / Top / Bottom");
-            ImGui::BulletText("Sample Editor     : Click=Select | Enter/Alt+Click=Play | ESC=Stop | Left/Right=Slice");
-            ImGui::Separator();
-            ImGui::BulletText("Ctrl + Z / Y      : Undo / Redo");
+            ImGui::BulletText("Z..M / Q..U       : Play Polyphonic Chords & Notes (hold keys to record chord columns!)");
+            ImGui::BulletText("Pattern Matrix    : Drag Down = Copy (+Alt = Alias) | Shift+Drag = Select | Ctrl+C/V/Shift+V");
+            ImGui::BulletText("Ctrl + Z / Y      : Universal Undo / Redo (logs EVERY action & parameter change!)");
             ImGui::BulletText("Ctrl + C / X / V / D / A : Copy / Cut / Paste / Duplicate / Select All");
             ImGui::BulletText("Ctrl + M / +Shift : Mute / Solo Active Track");
             ImGui::BulletText("Ctrl + S          : Save Kit");
@@ -1274,10 +1461,64 @@ int main(int argc, char** argv) {
         hw_lab.render_hw_lab_panel(app);
         fp2.render_panel(app);
 
-        ImGui::TextDisabled("Oct %d ([/])  |  %s  |  %s",
-                            app.tracker_octave, app.autosave_badge.c_str(), app.status_banner.c_str());
+        // Quiet Status Bar + Clickable Undo/Redo History Log Pill
+        {
+            char undo_pill[32];
+            std::snprintf(undo_pill, sizeof(undo_pill), "Undo (%zu)", app.undo_stack.size());
+            if (ImGui::SmallButton(undo_pill)) {
+                ImGui::OpenPopup("##UndoHistoryPopup");
+            }
+            if (ImGui::IsItemHovered()) {
+                const char* last_act = app.undo_stack.empty() ? "None yet" : app.undo_stack.back().label.c_str();
+                ImGui::SetTooltip("Universal Undo History (%zu actions, %zu redo)\nLast: %s\nClick: Inspect / Jump | Ctrl+Z: Undo | Ctrl+Y: Redo",
+                                  app.undo_stack.size(), app.redo_stack.size(), last_act);
+            }
+            if (ImGui::BeginPopup("##UndoHistoryPopup")) {
+                ImGui::TextDisabled("UNDO HISTORY (%zu / %zu)", app.undo_stack.size(), aethel_groove::GrooveApp::kMaxUndo);
+                ImGui::Separator();
+                if (ImGui::Button("Undo [Ctrl+Z]", ImVec2(app.sc(105.0f), app.sm_btn_h()))) {
+                    app.undo();
+                }
+                ImGui::SameLine(0.0f, app.sc(4.0f));
+                if (ImGui::Button("Redo [Ctrl+Y]", ImVec2(app.sc(105.0f), app.sm_btn_h()))) {
+                    app.redo();
+                }
+                ImGui::Separator();
+                ImGui::BeginChild("##UndoLogList", ImVec2(app.sc(230.0f), app.sc(210.0f)), false);
+                if (app.undo_stack.empty()) {
+                    ImGui::TextDisabled("No recorded actions yet.");
+                } else {
+                    for (int idx = static_cast<int>(app.undo_stack.size()) - 1; idx >= 0; --idx) {
+                        char row_b[96];
+                        std::snprintf(row_b, sizeof(row_b), "%02d. %s##uh_%d",
+                                      idx + 1, app.undo_stack[static_cast<size_t>(idx)].label.c_str(), idx);
+                        if (ImGui::Selectable(row_b, false)) {
+                            app.jump_to_undo_index(static_cast<size_t>(idx));
+                            ImGui::CloseCurrentPopup();
+                        }
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine(0.0f, app.sc(8.0f));
+            ImGui::TextDisabled("Oct %d ([/])  |  %s  |  %s",
+                                app.tracker_octave, app.autosave_badge.c_str(), app.status_banner.c_str());
+        }
 
         ImGui::End();
+
+        // Universal Auto-Diff Undo Logger: commits EVERY discrete action & coalesces drags/encoders!
+        {
+            const bool gesture_active = ImGui::IsAnyItemActive() ||
+                                        ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
+                                        ImGui::IsMouseDown(ImGuiMouseButton_Right);
+            const bool discrete_input = ImGui::IsMouseReleased(ImGuiMouseButton_Left) ||
+                                        ImGui::IsMouseReleased(ImGuiMouseButton_Right) ||
+                                        io.InputQueueCharacters.Size > 0;
+            const bool continuous_input = (std::abs(io.MouseWheel) > 0.01f);
+            app.poll_auto_undo(gesture_active, discrete_input, continuous_input);
+        }
 
         ImGui::Render();
         int fb_w = 0, fb_h = 0;

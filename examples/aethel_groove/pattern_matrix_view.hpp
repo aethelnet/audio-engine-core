@@ -90,6 +90,24 @@ inline void render_channel_customize_popup(GrooveApp& app, int ch_idx, const cha
         GrooveApp::default_channel_rgb(ch_idx, ch.accent_rgb);
     }
 
+    ImGui::Separator();
+    ImGui::TextDisabled("Polyphony (Note Columns):");
+    const int cur_cols = ch.seq ? static_cast<int>(ch.seq->note_cols()) : 1;
+    for (int nc = 1; nc <= static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols); ++nc) {
+        if (nc > 1) ImGui::SameLine(0.0f, app.sc(4.0f));
+        const bool is_nc = (cur_cols == nc);
+        if (is_nc) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.20f, 0.27f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        char nlbl[16];
+        std::snprintf(nlbl, sizeof(nlbl), "%d%s##poly_c", nc, (nc > 1) ? "v" : "");
+        if (ImGui::Button(nlbl, ImVec2(app.sc(42.0f), sh))) {
+            app.set_track_note_cols(ch_idx, nc);
+        }
+        if (is_nc) ImGui::PopStyleColor(2);
+    }
+
     ImGui::EndPopup();
 }
 
@@ -227,13 +245,64 @@ inline void render_pattern_matrix(GrooveApp& app) {
     const float mx_w = std::clamp(app.sc(288.0f), 236.0f, vp_w * 0.26f);
     ImGui::BeginChild("##CadPatternMatrix", ImVec2(mx_w, 0.0f), true);
 
+    const bool mx_hovered_window = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (mx_hovered_window && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        app.matrix_has_focus = true;
+    } else if (!mx_hovered_window && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        app.matrix_has_focus = false;
+    }
+
     ImGui::Text("PATTERNS (%d/%d)", app.num_patterns, kMaxPatterns);
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - app.sc(24.0f));
-    if (ImGui::Button("X##close_mx", ImVec2(app.sc(24.0f), app.sm_btn_h()))) {
-        app.show_matrix = false;
-        app.save_ui_prefs();
+    {
+        const float hdr_right = ImGui::GetContentRegionAvail().x;
+        const float mode_w = app.sc(62.0f);
+        const float close_w = app.sc(24.0f);
+        ImGui::SameLine(std::max(app.sc(128.0f), hdr_right - mode_w - close_w - app.sc(4.0f)));
+        if (app.matrix_drag_alias_mode) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.28f, 0.68f, 0.94f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button(app.matrix_drag_alias_mode ? "Drag:Alias" : "Drag:Copy", ImVec2(mode_w, app.sm_btn_h()))) {
+            app.matrix_drag_alias_mode = !app.matrix_drag_alias_mode;
+        }
+        if (app.matrix_drag_alias_mode) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Vertical Drag-Fill Mode: Copy (independent) vs Alias (live linked)\nTip: Hold Alt while dragging to toggle temporarily!");
+        }
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("X##close_mx", ImVec2(close_w, app.sm_btn_h()))) {
+            app.show_matrix = false;
+            app.matrix_has_focus = false;
+            app.save_ui_prefs();
+        }
     }
     ImGui::Separator();
+
+    // Matrix-Focused Keyboard Shortcuts: Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Shift+V (Alias) / Delete
+    {
+        ImGuiIO& mio = ImGui::GetIO();
+        if (app.matrix_has_focus && !mio.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+            if (mio.KeyCtrl && !mio.KeyAlt) {
+                if (ImGui::IsKeyPressed(ImGuiKey_C)) {
+                    app.copy_matrix_selection();
+                } else if (ImGui::IsKeyPressed(ImGuiKey_X)) {
+                    app.cut_matrix_selection();
+                } else if (ImGui::IsKeyPressed(ImGuiKey_V)) {
+                    const int dp = app.matrix_sel.active ? app.matrix_sel.pat_start : app.active_pattern;
+                    const int dc = app.matrix_sel.active ? app.matrix_sel.ch_start : app.selected_ch;
+                    app.paste_matrix_at(dp, dc, mio.KeyShift);
+                }
+            } else if (!mio.KeyCtrl && !mio.KeyAlt &&
+                       (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+                if (app.matrix_sel.active) {
+                    app.clear_matrix_range(app.matrix_sel.pat_start, app.matrix_sel.pat_end,
+                                           app.matrix_sel.ch_start, app.matrix_sel.ch_end);
+                } else {
+                    app.clear_channel_block(app.active_pattern, app.selected_ch);
+                }
+            }
+        }
+    }
 
     const int live_pat = app.live_pattern_index();
     const bool has_q = app.has_queued_pattern_any();
@@ -263,11 +332,21 @@ inline void render_pattern_matrix(GrooveApp& app) {
     }
 
     const bool shift_held = ImGui::GetIO().KeyShift;
+    const bool alt_held = ImGui::GetIO().KeyAlt;
 
     static int s_ctx_pat = -1;
     static int s_ctx_ch = -1;
     static int s_edit_pat = -1;
     bool open_pat_custom = false;
+
+    // Interactive Drag-Select & Drag-Down Copy/Alias State
+    enum class MxDragKind { None = 0, Pending, SelectRect, FillVertical };
+    static MxDragKind s_mx_drag = MxDragKind::None;
+    static int s_mx_src_p0 = 0, s_mx_src_p1 = 0;
+    static int s_mx_src_c0 = 0, s_mx_src_c1 = 0;
+    static int s_mx_dst_p = 0;
+    static int s_mx_anchor_p = 0, s_mx_anchor_c = 0;
+    static ImVec2 s_mx_start_pos(0.0f, 0.0f);
 
     // Scrollable Pattern Matrix Rows (1 .. 32 dynamic patterns) so Song Sequence stays pinned below!
     const float matrix_scroll_h = std::clamp(ImGui::GetContentRegionAvail().y * 0.56f, 150.0f, 410.0f);
@@ -275,6 +354,9 @@ inline void render_pattern_matrix(GrooveApp& app) {
     ImDrawList* mdl = ImGui::GetWindowDrawList();
     const float row_avail_w = ImGui::GetContentRegionAvail().x;
     const float row_tile_w = std::max(9.0f, (row_avail_w - pat_btn_w - 8.0f - static_cast<float>(n_ch - 1) * tile_gap) / static_cast<float>(n_ch));
+    const bool eff_drag_alias = (app.matrix_drag_alias_mode != alt_held);
+    ImVec2 last_row_p0(0.0f, 0.0f);
+    float last_row_y1 = 0.0f;
 
     for (int p = 0; p < app.num_patterns; ++p) {
         const auto& pm = app.pattern_meta[p];
@@ -388,50 +470,77 @@ inline void render_pattern_matrix(GrooveApp& app) {
             }
         }
 
-        // Miniature Renoise Block Tiles for CH1..CHN
+        // Miniature Renoise Block Tiles for CH1..CHN (with Pattern Aliases, Multi-Select & Drag-Down Copy/Alias!)
         for (int c = 0; c < n_ch; ++c) {
             ImGui::SameLine(0.0f, (c == 0) ? 6.0f : tile_gap);
             ImGui::PushID(c);
             const auto& ch = app.channels[c];
-            const auto& pat = ch.seq->pattern(p);
+            const bool is_alias = ch.seq->is_pattern_aliased(static_cast<size_t>(p));
+            const int alias_src = is_alias ? ch.seq->pattern_alias_source(static_cast<size_t>(p)) : -1;
+            const int eff_p = is_alias ? alias_src : p;
+            const auto& pat = ch.seq->pattern(static_cast<size_t>(eff_p));
 
             int active_cnt = 0;
             for (int s = 0; s < app.num_steps; ++s) {
-                if (pat.steps[s].active) ++active_cnt;
+                if (pat.steps[s].has_any_content()) ++active_cnt;
             }
 
             const ImVec2 tp0 = ImGui::GetCursorScreenPos();
             const ImVec2 tp1(tp0.x + row_tile_w, tp0.y + pat_row_h);
-            ImGui::InvisibleButton("##tile", ImVec2(row_tile_w, pat_row_h));
-            const bool thov = ImGui::IsItemHovered();
-            const bool is_cur_tile = (is_edit && app.selected_ch == c);
+            if (c == 0) last_row_p0 = tp0;
+            last_row_y1 = tp1.y;
 
-            // Tile background (light CAD paper vs tinted active block)
+            ImGui::InvisibleButton("##tile", ImVec2(row_tile_w, pat_row_h));
+            const bool thov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            const bool is_cur_tile = (is_edit && app.selected_ch == c);
+            const bool in_mx_sel = app.matrix_sel.contains(p, c);
+            const bool in_fill_preview =
+                (s_mx_drag == MxDragKind::FillVertical &&
+                 c >= s_mx_src_c0 && c <= s_mx_src_c1 &&
+                 ((s_mx_dst_p > s_mx_src_p1 && p > s_mx_src_p1 && p <= s_mx_dst_p) ||
+                  (s_mx_dst_p < s_mx_src_p0 && p < s_mx_src_p0 && p >= s_mx_dst_p)));
+
+            // Tile background (light CAD paper vs tinted active block vs soft violet Alias tint)
             ImU32 bg_col = has_pcol
                 ? ImGui::ColorConvertFloat4ToU32(ImVec4(
                     0.95f + (pcol.x - 0.95f) * 0.06f,
                     0.96f + (pcol.y - 0.96f) * 0.06f,
                     0.98f + (pcol.z - 0.98f) * 0.06f, 1.0f))
                 : IM_COL32(244, 246, 250, 255);
-            if (active_cnt > 0) {
+            if (is_alias) {
+                bg_col = ImGui::ColorConvertFloat4ToU32(ImVec4(
+                    0.46f * 0.45f + ch.accent_rgb[0] * 0.55f,
+                    0.34f * 0.45f + ch.accent_rgb[1] * 0.55f,
+                    0.78f * 0.45f + ch.accent_rgb[2] * 0.55f,
+                    active_cnt > 0 ? (is_live ? 0.28f : 0.20f) : 0.12f));
+            } else if (active_cnt > 0) {
                 bg_col = ImGui::ColorConvertFloat4ToU32(
                     ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], is_live ? 0.30f : 0.18f));
             }
-            if (thov) {
+            if (in_mx_sel) {
                 bg_col = ImGui::ColorConvertFloat4ToU32(
-                    ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.36f));
+                    ImVec4(0.14f, 0.38f, 0.85f, active_cnt > 0 ? 0.32f : 0.20f));
             }
-            const ImU32 brd_col = is_cur_tile ? IM_COL32(31, 97, 217, 240)
-                                : is_live     ? IM_COL32(150, 166, 194, 230)
-                                              : IM_COL32(204, 210, 220, 255);
+            if (in_fill_preview) {
+                bg_col = eff_drag_alias ? IM_COL32(124, 78, 198, 95) : IM_COL32(34, 108, 224, 92);
+            } else if (thov && s_mx_drag == MxDragKind::None) {
+                bg_col = ImGui::ColorConvertFloat4ToU32(
+                    ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.34f));
+            }
+            const ImU32 brd_col = in_fill_preview ? (eff_drag_alias ? IM_COL32(114, 68, 192, 245) : IM_COL32(28, 94, 212, 245))
+                                : in_mx_sel       ? IM_COL32(31, 97, 217, 245)
+                                : is_alias        ? IM_COL32(124, 88, 194, 215)
+                                : is_cur_tile     ? IM_COL32(31, 97, 217, 230)
+                                : is_live         ? IM_COL32(150, 166, 194, 230)
+                                                  : IM_COL32(204, 210, 220, 255);
 
             mdl->AddRectFilled(tp0, tp1, bg_col, 2.0f);
-            mdl->AddRect(tp0, tp1, brd_col, 2.0f, 0, is_cur_tile ? 1.6f : 1.0f);
+            mdl->AddRect(tp0, tp1, brd_col, 2.0f, 0, (in_mx_sel || in_fill_preview || is_cur_tile) ? 1.6f : 1.0f);
 
             // Miniature CAD step-activity barcode inside each block (scales cleanly for 4..64 steps!)
             if (active_cnt > 0) {
                 const ImU32 bar_col = ImGui::ColorConvertFloat4ToU32(
-                    ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], 0.90f));
+                    ImVec4(ch.accent_rgb[0], ch.accent_rgb[1], ch.accent_rgb[2], is_alias ? 0.65f : 0.90f));
                 const int rows_draw = std::min(app.num_steps, 16);
                 const float dy = (pat_row_h - 6.0f) / static_cast<float>(std::max(1, rows_draw));
                 for (int r_bin = 0; r_bin < rows_draw; ++r_bin) {
@@ -439,7 +548,7 @@ inline void render_pattern_matrix(GrooveApp& app) {
                     const int s1 = std::max(s0 + 1, ((r_bin + 1) * app.num_steps) / rows_draw);
                     bool has_s = false;
                     for (int s = s0; s < s1 && s < app.num_steps; ++s) {
-                        if (pat.steps[s].active) { has_s = true; break; }
+                        if (pat.steps[s].has_any_content()) { has_s = true; break; }
                     }
                     if (has_s) {
                         const float y = tp0.y + 3.0f + static_cast<float>(r_bin) * dy;
@@ -448,48 +557,235 @@ inline void render_pattern_matrix(GrooveApp& app) {
                 }
             }
 
+            // Crisp Alias Badge (=P1 or =1 when narrow) + top-left link notch on Aliased cells!
+            if (is_alias) {
+                mdl->AddTriangleFilled(tp0, ImVec2(tp0.x + 6.0f, tp0.y), ImVec2(tp0.x, tp0.y + 6.0f),
+                                       IM_COL32(114, 68, 192, 235));
+                char al_txt[12];
+                if (row_tile_w >= app.sc(25.0f)) std::snprintf(al_txt, sizeof(al_txt), "=P%d", alias_src + 1);
+                else std::snprintf(al_txt, sizeof(al_txt), "=%d", alias_src + 1);
+                const ImVec2 tsz = ImGui::CalcTextSize(al_txt);
+                if (tsz.x <= row_tile_w - 2.0f) {
+                    mdl->AddText(ImVec2(tp0.x + (row_tile_w - tsz.x) * 0.5f, tp0.y + (pat_row_h - tsz.y) * 0.5f),
+                                 IM_COL32(72, 36, 146, 245), al_txt);
+                }
+            }
+
             // Crisp Vermilion corner pip when this Pattern x Track block has active Automation curves!
-            const int auto_cnt = ch.ode_lpg->count_auto_in_pattern(p);
+            const int auto_cnt = ch.ode_lpg->count_auto_in_pattern(eff_p);
             if (auto_cnt > 0) {
                 mdl->AddRectFilled(ImVec2(tp1.x - 6.0f, tp0.y + 2.0f),
                                    ImVec2(tp1.x - 2.0f, tp0.y + 6.0f),
                                    IM_COL32(217, 91, 22, 240), 1.0f);
             }
 
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-                app.select_pattern(p, shift_held);
-                app.selected_ch = c;
-                app.tracker_ch = c;
+            // Subtle corner fill-handle grip on bottom-right cell of active Matrix selection!
+            const bool is_sel_br = (app.matrix_sel.active && p == app.matrix_sel.pat_end && c == app.matrix_sel.ch_end);
+            if (is_sel_br) {
+                const float gs = app.sc(5.0f);
+                mdl->AddRectFilled(ImVec2(tp1.x - gs, tp1.y - gs), tp1,
+                                   eff_drag_alias ? IM_COL32(114, 68, 192, 255) : IM_COL32(28, 94, 212, 255), 1.0f);
             }
+
+            // Left-Click: Focus + Start Selection / Drag-Down Copy/Alias Gesture
+            if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                app.matrix_has_focus = true;
+                const ImVec2 mp = ImGui::GetMousePos();
+                const bool hit_grip = is_sel_br && (mp.x >= tp1.x - app.sc(8.0f)) && (mp.y >= tp1.y - app.sc(8.0f));
+                if (hit_grip) {
+                    s_mx_drag = MxDragKind::FillVertical;
+                    s_mx_src_p0 = app.matrix_sel.pat_start;
+                    s_mx_src_p1 = app.matrix_sel.pat_end;
+                    s_mx_src_c0 = app.matrix_sel.ch_start;
+                    s_mx_src_c1 = app.matrix_sel.ch_end;
+                    s_mx_dst_p = p;
+                } else if (shift_held) {
+                    const int ap = app.matrix_sel.active ? app.matrix_sel.anchor_pat : app.active_pattern;
+                    const int ac = app.matrix_sel.active ? app.matrix_sel.anchor_ch : app.selected_ch;
+                    app.matrix_sel.set_from_anchor(ap, ac, p, c);
+                    s_mx_drag = MxDragKind::SelectRect;
+                    s_mx_anchor_p = ap;
+                    s_mx_anchor_c = ac;
+                } else {
+                    const bool clicked_in_existing_sel = app.matrix_sel.contains(p, c);
+                    if (!clicked_in_existing_sel) {
+                        app.matrix_sel.set_from_anchor(p, c, p, c);
+                    }
+                    s_mx_drag = MxDragKind::Pending;
+                    s_mx_anchor_p = p;
+                    s_mx_anchor_c = c;
+                    s_mx_src_p0 = app.matrix_sel.pat_start;
+                    s_mx_src_p1 = app.matrix_sel.pat_end;
+                    s_mx_src_c0 = app.matrix_sel.ch_start;
+                    s_mx_src_c1 = app.matrix_sel.ch_end;
+                    s_mx_dst_p = p;
+                    s_mx_start_pos = mp;
+                    app.select_pattern(p, false);
+                    app.selected_ch = c;
+                    app.tracker_ch = c;
+                    app.tracker_note_col = std::clamp(app.tracker_note_col, 0, static_cast<int>(ch.seq->note_cols()) - 1);
+                }
+            }
+
+            // Promote Pending Drag -> Vertical Drag-Copy/Alias (moving rows) OR Horizontal Multi-Track Select!
+            if (s_mx_drag == MxDragKind::Pending && ImGui::IsMouseDown(ImGuiMouseButton_Left) && thov) {
+                const ImVec2 mp = ImGui::GetMousePos();
+                const float dx = std::abs(mp.x - s_mx_start_pos.x);
+                const float dy = std::abs(mp.y - s_mx_start_pos.y);
+                if (p != s_mx_anchor_p && dy >= dx * 0.75f) {
+                    s_mx_drag = MxDragKind::FillVertical;
+                    s_mx_dst_p = p;
+                } else if (c != s_mx_anchor_c) {
+                    s_mx_drag = MxDragKind::SelectRect;
+                    app.matrix_sel.set_from_anchor(s_mx_anchor_p, s_mx_anchor_c, p, c);
+                }
+            } else if (s_mx_drag == MxDragKind::SelectRect && thov) {
+                app.matrix_sel.set_from_anchor(s_mx_anchor_p, s_mx_anchor_c, p, c);
+            } else if (s_mx_drag == MxDragKind::FillVertical && thov) {
+                s_mx_dst_p = p;
+            }
+
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                app.matrix_has_focus = true;
+                if (!app.matrix_sel.contains(p, c)) {
+                    app.matrix_sel.set_from_anchor(p, c, p, c);
+                }
                 s_ctx_pat = p;
                 s_ctx_ch = c;
                 ImGui::OpenPopup("##MatrixTileCtx");
             }
-            if (thov) {
+            if (thov && s_mx_drag == MxDragKind::None) {
                 const std::string pn = app.pattern_display_name(p, false);
                 const std::string cn = app.channel_display_name(c, true, false);
-                if (auto_cnt > 0) {
-                    ImGui::SetTooltip("%s  :  %s (%d notes, %d auto lane%s)\nClick: Focus | Right-click: Auto / Copy / Rename",
-                                      pn.c_str(), cn.c_str(), active_cnt, auto_cnt, auto_cnt == 1 ? "" : "s");
+                if (is_alias) {
+                    ImGui::SetTooltip("%s : %s  [ALIAS = P%d] (%d notes%s)\nDrag Down: Copy/Alias | Shift+Drag: Select | Ctrl+C/V/Shift+V | Right-Click: Menu",
+                                      pn.c_str(), cn.c_str(), alias_src + 1, active_cnt,
+                                      auto_cnt > 0 ? ", +auto" : "");
                 } else {
-                    ImGui::SetTooltip("%s  :  %s (%d notes)\nClick: Focus | Right-click: Auto / Copy / Rename",
-                                      pn.c_str(), cn.c_str(), active_cnt);
+                    ImGui::SetTooltip("%s : %s (%d notes%s)\nDrag Down: Copy (+Alt: Alias) | Shift+Drag: Select | Ctrl+C/V/Shift+V | Right-Click: Menu",
+                                      pn.c_str(), cn.c_str(), active_cnt,
+                                      auto_cnt > 0 ? ", +auto" : "");
                 }
             }
             ImGui::PopID();
         }
         ImGui::PopID();
     }
+
+    // Drag-Down Below Last Row -> Ghost "+ New P(N+1)" Extension Target!
+    if (s_mx_drag == MxDragKind::FillVertical && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const float my = ImGui::GetMousePos().y;
+        if (my > last_row_y1 + 2.0f && app.num_patterns < kMaxPatterns) {
+            const int extra_rows = std::max(1, static_cast<int>((my - last_row_y1) / std::max(12.0f, pat_row_h)) + 1);
+            s_mx_dst_p = std::min(kMaxPatterns - 1, app.num_patterns - 1 + extra_rows);
+            const ImVec2 gp0(last_row_p0.x, last_row_y1 + 3.0f);
+            const ImVec2 gp1(gp0.x + static_cast<float>(n_ch) * (row_tile_w + tile_gap) - tile_gap, gp0.y + pat_row_h * 0.85f);
+            mdl->AddRectFilled(gp0, gp1, eff_drag_alias ? IM_COL32(124, 78, 198, 70) : IM_COL32(34, 108, 224, 70), 3.0f);
+            mdl->AddRect(gp0, gp1, eff_drag_alias ? IM_COL32(114, 68, 192, 230) : IM_COL32(28, 94, 212, 230), 3.0f);
+            char glbl[48];
+            std::snprintf(glbl, sizeof(glbl), "+ New -> P%d (%s)", s_mx_dst_p + 1, eff_drag_alias ? "ALIAS" : "COPY");
+            mdl->AddText(ImVec2(gp0.x + 6.0f, gp0.y + 4.0f), IM_COL32(25, 32, 48, 240), glbl);
+        }
+        // Floating badge right next to cursor during vertical drag-fill
+        ImGui::SetTooltip("%s P%d..P%d -> P%d  (Hold Alt for %s)",
+                          eff_drag_alias ? "ALIAS" : "COPY",
+                          s_mx_src_p0 + 1, s_mx_src_p1 + 1, s_mx_dst_p + 1,
+                          eff_drag_alias ? "Copy" : "Alias");
+    }
+
+    // Complete Drag-Fill on Mouse Release!
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && s_mx_drag != MxDragKind::None) {
+        if (s_mx_drag == MxDragKind::FillVertical) {
+            app.fill_matrix_block_vertical(s_mx_src_p0, s_mx_src_p1, s_mx_src_c0, s_mx_src_c1, s_mx_dst_p, eff_drag_alias);
+        }
+        s_mx_drag = MxDragKind::None;
+    }
     ImGui::EndChild();
 
     bool defer_open_pat_custom = false;
     if (ImGui::BeginPopup("##MatrixTileCtx")) {
-        if (s_ctx_pat >= 0 && s_ctx_pat < app.num_patterns && s_ctx_ch >= 0) {
-            ImGui::TextDisabled("%s : %s",
-                                app.pattern_display_name(s_ctx_pat, false).c_str(),
-                                app.channel_display_name(s_ctx_ch, true, false, 18).c_str());
+        if (s_ctx_pat >= 0 && s_ctx_pat < app.num_patterns && s_ctx_ch >= 0 && s_ctx_ch < app.num_channels) {
+            const bool has_multi = app.matrix_sel.active &&
+                                   (app.matrix_sel.width_ch() > 1 || app.matrix_sel.height_pats() > 1);
+            const int sp0 = app.matrix_sel.active ? app.matrix_sel.pat_start : s_ctx_pat;
+            const int sp1 = app.matrix_sel.active ? app.matrix_sel.pat_end   : s_ctx_pat;
+            const int sc0 = app.matrix_sel.active ? app.matrix_sel.ch_start  : s_ctx_ch;
+            const int sc1 = app.matrix_sel.active ? app.matrix_sel.ch_end    : s_ctx_ch;
+            bool any_aliased = false;
+            for (int pp = sp0; pp <= sp1 && !any_aliased; ++pp) {
+                for (int cc = sc0; cc <= sc1; ++cc) {
+                    if (app.channels[cc].seq->is_pattern_aliased(static_cast<size_t>(pp))) {
+                        any_aliased = true; break;
+                    }
+                }
+            }
+
+            if (has_multi) {
+                ImGui::TextDisabled("MATRIX BLOCK %dx%d (P%d-P%d)",
+                                    app.matrix_sel.width_ch(), app.matrix_sel.height_pats(), sp0 + 1, sp1 + 1);
+            } else {
+                const int asrc = app.channels[s_ctx_ch].seq->pattern_alias_source(static_cast<size_t>(s_ctx_pat));
+                if (asrc >= 0) {
+                    ImGui::TextDisabled("%s : %s  [=P%d]",
+                                        app.pattern_display_name(s_ctx_pat, false).c_str(),
+                                        app.channel_display_name(s_ctx_ch, true, false, 16).c_str(), asrc + 1);
+                } else {
+                    ImGui::TextDisabled("%s : %s",
+                                        app.pattern_display_name(s_ctx_pat, false).c_str(),
+                                        app.channel_display_name(s_ctx_ch, true, false, 18).c_str());
+                }
+            }
             ImGui::Separator();
+
+            if (ImGui::MenuItem("Copy Block", "Ctrl+C")) {
+                app.copy_matrix_range(sp0, sp1, sc0, sc1);
+            }
+            if (ImGui::MenuItem("Cut Block", "Ctrl+X")) {
+                app.copy_matrix_range(sp0, sp1, sc0, sc1);
+                app.clear_matrix_range(sp0, sp1, sc0, sc1);
+            }
+            if (ImGui::MenuItem("Paste Copy", "Ctrl+V", false, !app.matrix_clip.empty())) {
+                app.paste_matrix_at(s_ctx_pat, s_ctx_ch, false);
+            }
+            if (ImGui::MenuItem("Paste as Alias (Live Linked)", "Ctrl+Shift+V", false, !app.matrix_clip.empty())) {
+                app.paste_matrix_at(s_ctx_pat, s_ctx_ch, true);
+            }
+            ImGui::Separator();
+
+            if (ImGui::BeginMenu("Set Alias of Pattern...")) {
+                for (int mp = 0; mp < app.num_patterns; ++mp) {
+                    if (mp == s_ctx_pat) continue;
+                    const std::string mlbl = app.pattern_display_name(mp, false);
+                    if (ImGui::MenuItem(mlbl.c_str())) {
+                        for (int pp = sp0; pp <= sp1; ++pp) {
+                            for (int cc = sc0; cc <= sc1; ++cc) {
+                                app.set_channel_pattern_alias(cc, pp, mp);
+                            }
+                        }
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (any_aliased && ImGui::MenuItem("Make Unique (Unlink Alias)")) {
+                for (int pp = sp0; pp <= sp1; ++pp) {
+                    for (int cc = sc0; cc <= sc1; ++cc) {
+                        app.make_channel_pattern_unique(cc, pp);
+                    }
+                }
+            }
+            if (sp1 < app.num_patterns - 1) {
+                if (ImGui::MenuItem("Fill Down to End (Copy)")) {
+                    app.fill_matrix_block_vertical(sp0, sp1, sc0, sc1, app.num_patterns - 1, false);
+                }
+                if (ImGui::MenuItem("Fill Down to End (Alias)")) {
+                    app.fill_matrix_block_vertical(sp0, sp1, sc0, sc1, app.num_patterns - 1, true);
+                }
+            }
+            if (ImGui::MenuItem("Clear Block", "Del")) {
+                app.clear_matrix_range(sp0, sp1, sc0, sc1);
+            }
+            ImGui::Separator();
+
             if (ImGui::MenuItem("Rename / Color / Section...")) {
                 s_edit_pat = s_ctx_pat;
                 defer_open_pat_custom = true;
@@ -501,16 +797,6 @@ inline void render_pattern_matrix(GrooveApp& app) {
                 if (app.view != Perspective::Modulation) app.last_seq_view = app.view;
                 app.view = Perspective::Modulation;
                 app.mod_tab_submode = 1;
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Copy Channel Block")) {
-                app.copy_channel_block(s_ctx_pat, s_ctx_ch);
-            }
-            if (ImGui::MenuItem("Paste Channel Block", nullptr, false, app.matrix_block_has_data)) {
-                app.paste_channel_block(s_ctx_pat, s_ctx_ch);
-            }
-            if (ImGui::MenuItem("Clear Channel Block")) {
-                app.clear_channel_block(s_ctx_pat, s_ctx_ch);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Clone Pattern -> New / Empty")) {
@@ -656,25 +942,29 @@ inline void render_pattern_matrix(GrooveApp& app) {
 // ============================================================================
 inline void handle_selection_shortcuts(GrooveApp& app, int cur_ch, int cur_row) {
     ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput) return;
+    if (io.WantTextInput || app.matrix_has_focus) return;
 
     // Note: ESC is handled globally in main.cpp (clears selection + click-free audio panic!)
 
-    // Alt+Up / Alt+Down -> Transpose selection (or current cell) in active Scale!
+    // Alt+Up / Alt+Down -> Transpose selection (or current cell / note column) in active Scale!
     if (io.KeyAlt && !io.KeyCtrl) {
         const bool by_oct = io.KeyShift;
         auto do_transpose = [&](int dir) {
             if (app.selection.active) {
                 app.transpose_selection(dir, by_oct);
             } else {
-                auto& st = app.channels[cur_ch].seq->pattern(app.active_pattern).steps[cur_row];
-                if (st.active) {
-                    const int cur_m = pitch_ratio_to_midi(st.pitch_ratio);
+                auto& st = app.effective_pattern_for_edit(cur_ch, app.active_pattern).steps[cur_row];
+                const size_t ncol = (app.view == Perspective::RenoiseTracker)
+                    ? static_cast<size_t>(std::clamp(app.tracker_note_col, 0, static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols) - 1))
+                    : 0u;
+                if (st.col_active(ncol)) {
+                    const int cur_m = pitch_ratio_to_midi(st.col_pitch_ratio(ncol));
                     const int next_m = by_oct
                         ? std::clamp(cur_m + dir * 12, 12, 96)
                         : step_midi_in_scale(cur_m, dir, app.scale_root, app.scale_type);
-                    st.pitch_ratio = midi_to_pitch_ratio(next_m);
-                    app.audition_channel(cur_ch, next_m, st.velocity);
+                    st.set_col_note(ncol, st.col_slice_id(ncol), st.col_velocity(ncol), midi_to_pitch_ratio(next_m),
+                                    (ncol == 0) ? st.micro_timing : st.poly_notes[ncol - 1].micro_timing);
+                    app.audition_channel(cur_ch, next_m, st.col_velocity(ncol));
                 }
             }
         };

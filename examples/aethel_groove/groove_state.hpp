@@ -214,6 +214,11 @@ struct PatternMeta {
     std::string name;      // Optional custom pattern name, e.g. "Drop A"
     std::string section;   // Optional Renoise-style section header above this pattern, e.g. "INTRO", "DROP"
     int color_idx{-1};     // -1 = neutral CAD default, 0..kNumCadColors-1 = palette swatch
+
+    bool operator==(const PatternMeta& o) const noexcept {
+        return name == o.name && section == o.section && color_idx == o.color_idx;
+    }
+    bool operator!=(const PatternMeta& o) const noexcept { return !(*this == o); }
 };
 
 struct GrooveChannel {
@@ -254,17 +259,6 @@ struct GrooveChannel {
     uint32_t undo_loop_end{0};
 };
 
-struct UndoSnapshot {
-    int pat_idx{0};
-    int num_steps{16};
-    std::string label;
-    std::array<std::array<audio_core::sequencer::StepTrigger, audio_core::sequencer::Pattern::kMaxSteps>, kMaxChannels> steps{};
-    std::array<uint32_t, kMaxChannels> ch_num_steps{};
-    std::array<audio_core::sequencer::StepSubdivision, kMaxChannels> ch_subdivision{};
-    std::array<audio_core::sequencer::PlayDirection, kMaxChannels> ch_direction{};
-    std::array<float, kMaxChannels> ch_gate{};
-};
-
 struct HoverDialTarget {
     bool active{false};
     std::string label;
@@ -295,6 +289,470 @@ struct TwoBusSnapshot {
     bool clip_enabled{true};
     bool infrasonic{true};
     bool ultrasonic{true};
+
+    bool operator==(const TwoBusSnapshot& o) const noexcept {
+        auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-4f; };
+        return name == o.name && feq(console_depth, o.console_depth) && feq(sidepass, o.sidepass) &&
+               feq(width, o.width) && feq(bax_bass, o.bax_bass) && feq(bax_treble, o.bax_treble) &&
+               feq(tube, o.tube) && feq(sinew, o.sinew) && feq(interstage, o.interstage) &&
+               feq(comp_sc_hpf, o.comp_sc_hpf) && feq(comp_amt, o.comp_amt) && feq(comp_speed, o.comp_speed) &&
+               feq(comp_mix, o.comp_mix) && feq(pre_clip_db, o.pre_clip_db) && feq(clip_softness, o.clip_softness) &&
+               feq(output_trim_db, o.output_trim_db) && console_type == o.console_type &&
+               comp_mode == o.comp_mode && clip_enabled == o.clip_enabled &&
+               infrasonic == o.infrasonic && ultrasonic == o.ultrasonic;
+    }
+    bool operator!=(const TwoBusSnapshot& o) const noexcept { return !(*this == o); }
+};
+
+// ============================================================================
+// Universal Full-State Undo / Redo Snapshot (EVERY Parameter & Musical Action!)
+// Sparse step & automation storage keeps snapshots tiny (~20-40 KB) & <0.05ms!
+// ============================================================================
+struct MsegUndo {
+    float length_ms{240.0f};
+    bool sync{false};
+    int sync_div_idx{3};
+    float curve{0.0f};
+    bool loop{false};
+    bool bipolar{false};
+    int num_pts{2};
+    struct Pt {
+        float px{0.0f}, py{0.0f}, in_dx{0.0f}, in_dy{0.0f}, out_dx{0.0f}, out_dy{0.0f};
+        int node_type{0};
+        bool operator==(const Pt& o) const noexcept {
+            auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-4f; };
+            return feq(px, o.px) && feq(py, o.py) && feq(in_dx, o.in_dx) && feq(in_dy, o.in_dy) &&
+                   feq(out_dx, o.out_dx) && feq(out_dy, o.out_dy) && node_type == o.node_type;
+        }
+    };
+    std::array<Pt, kMaxMsegPoints> pts{};
+
+    static MsegUndo capture(const MsegData& m) noexcept {
+        MsegUndo u{};
+        u.length_ms = m.length_ms.load(std::memory_order_relaxed);
+        u.sync = m.sync.load(std::memory_order_relaxed);
+        u.sync_div_idx = m.sync_div_idx.load(std::memory_order_relaxed);
+        u.curve = m.curve.load(std::memory_order_relaxed);
+        u.loop = m.loop.load(std::memory_order_relaxed);
+        u.bipolar = m.bipolar.load(std::memory_order_relaxed);
+        u.num_pts = std::clamp(m.num_pts.load(std::memory_order_relaxed), 2, kMaxMsegPoints);
+        for (int i = 0; i < u.num_pts; ++i) {
+            u.pts[i] = Pt{
+                m.px[i].load(std::memory_order_relaxed),
+                m.py[i].load(std::memory_order_relaxed),
+                m.in_dx[i].load(std::memory_order_relaxed),
+                m.in_dy[i].load(std::memory_order_relaxed),
+                m.out_dx[i].load(std::memory_order_relaxed),
+                m.out_dy[i].load(std::memory_order_relaxed),
+                m.node_type[i].load(std::memory_order_relaxed)
+            };
+        }
+        return u;
+    }
+
+    void restore(MsegData& m) const noexcept {
+        m.length_ms.store(length_ms, std::memory_order_relaxed);
+        m.sync.store(sync, std::memory_order_relaxed);
+        m.sync_div_idx.store(sync_div_idx, std::memory_order_relaxed);
+        m.curve.store(curve, std::memory_order_relaxed);
+        m.loop.store(loop, std::memory_order_relaxed);
+        m.bipolar.store(bipolar, std::memory_order_relaxed);
+        m.clear_all_handles();
+        const int n = std::clamp(num_pts, 2, kMaxMsegPoints);
+        for (int i = 0; i < n; ++i) {
+            m.px[i].store(pts[i].px, std::memory_order_relaxed);
+            m.py[i].store(pts[i].py, std::memory_order_relaxed);
+            m.in_dx[i].store(pts[i].in_dx, std::memory_order_relaxed);
+            m.in_dy[i].store(pts[i].in_dy, std::memory_order_relaxed);
+            m.out_dx[i].store(pts[i].out_dx, std::memory_order_relaxed);
+            m.out_dy[i].store(pts[i].out_dy, std::memory_order_relaxed);
+            m.node_type[i].store(pts[i].node_type, std::memory_order_relaxed);
+        }
+        m.num_pts.store(n, std::memory_order_release);
+    }
+
+    bool operator==(const MsegUndo& o) const noexcept {
+        if (std::abs(length_ms - o.length_ms) > 1e-3f || sync != o.sync || sync_div_idx != o.sync_div_idx ||
+            std::abs(curve - o.curve) > 1e-4f || loop != o.loop || bipolar != o.bipolar || num_pts != o.num_pts) {
+            return false;
+        }
+        for (int i = 0; i < num_pts; ++i) {
+            if (!(pts[i] == o.pts[i])) return false;
+        }
+        return true;
+    }
+    bool operator!=(const MsegUndo& o) const noexcept { return !(*this == o); }
+};
+
+struct AutoLaneUndo {
+    int pat_idx{0};
+    int param_idx{0};
+    MsegUndo mseg{};
+    bool operator==(const AutoLaneUndo& o) const noexcept {
+        return pat_idx == o.pat_idx && param_idx == o.param_idx && mseg == o.mseg;
+    }
+    bool operator!=(const AutoLaneUndo& o) const noexcept { return !(*this == o); }
+};
+
+struct ModRouteUndo {
+    bool active{false};
+    int source{0};
+    int dest{0};
+    float depth{0.0f};
+    int op{0};
+    bool operator==(const ModRouteUndo& o) const noexcept {
+        return active == o.active && source == o.source && dest == o.dest &&
+               std::abs(depth - o.depth) < 1e-4f && op == o.op;
+    }
+    bool operator!=(const ModRouteUndo& o) const noexcept { return !(*this == o); }
+};
+
+struct PatternUndo {
+    uint32_t num_steps{16};
+    audio_core::sequencer::StepSubdivision subdivision{audio_core::sequencer::StepSubdivision::Sixteenth};
+    audio_core::sequencer::PlayDirection direction{audio_core::sequencer::PlayDirection::Forward};
+    float swing{0.0f};
+    float gate{1.0f};
+    int8_t alias_source{-1};
+    std::vector<std::pair<uint8_t, audio_core::sequencer::StepTrigger>> active_steps;
+
+    bool operator==(const PatternUndo& o) const noexcept {
+        return num_steps == o.num_steps && subdivision == o.subdivision && direction == o.direction &&
+               std::abs(swing - o.swing) < 1e-4f && std::abs(gate - o.gate) < 1e-4f &&
+               alias_source == o.alias_source && active_steps == o.active_steps;
+    }
+    bool operator!=(const PatternUndo& o) const noexcept { return !(*this == o); }
+};
+
+inline bool audio_slices_equal(const std::vector<audio_core::sampling::AudioSlice>& a,
+                               const std::vector<audio_core::sampling::AudioSlice>& b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].slice_id != b[i].slice_id || a[i].start_frame != b[i].start_frame ||
+            a[i].end_frame != b[i].end_frame || std::abs(a[i].gain - b[i].gain) > 1e-4f ||
+            a[i].choke_group != b[i].choke_group) return false;
+    }
+    return true;
+}
+
+inline bool rt_phrases_equal(const audio_core::sequencer::RtPhrase& a,
+                             const audio_core::sequencer::RtPhrase& b) noexcept {
+    if (a.num_lines != b.num_lines || a.lpb != b.lpb || a.num_cols != b.num_cols ||
+        a.loop != b.loop || std::abs(a.swing - b.swing) > 1e-4f || std::abs(a.gate - b.gate) > 1e-4f ||
+        a.mode != b.mode || std::strncmp(a.name, b.name, sizeof(a.name)) != 0) return false;
+    const uint32_t nl = std::min(a.num_lines, audio_core::sequencer::RtPhrase::kMaxLines);
+    for (uint32_t li = 0; li < nl; ++li) {
+        for (size_t ci = 0; ci < audio_core::sequencer::PhraseSlotLine::kMaxCols; ++ci) {
+            const auto& na = a.lines[li].cols[ci];
+            const auto& nb = b.lines[li].cols[ci];
+            if (na.active != nb.active || na.note_off != nb.note_off || na.note_offset != nb.note_offset ||
+                na.slice_id != nb.slice_id || na.is_slice != nb.is_slice ||
+                std::abs(na.velocity - nb.velocity) > 1e-4f || std::abs(na.pan - nb.pan) > 1e-4f ||
+                na.probability != nb.probability || na.ratchet != nb.ratchet || na.reverse != nb.reverse ||
+                std::abs(na.delay - nb.delay) > 1e-4f || std::abs(na.cutoff - nb.cutoff) > 1e-2f) return false;
+        }
+    }
+    return true;
+}
+
+inline bool loop_decks_equal(const audio_core::sequencer::LoopDeckConfig& a,
+                             const audio_core::sequencer::LoopDeckConfig& b) noexcept {
+    if (a.enabled != b.enabled || std::abs(a.loop_bars - b.loop_bars) > 1e-4f ||
+        a.num_slices != b.num_slices || a.use_clip_transients != b.use_clip_transients ||
+        std::abs(a.slip_beats - b.slip_beats) > 1e-4f) return false;
+    const uint8_t ns = std::clamp<uint8_t>(a.num_slices, 1, audio_core::sequencer::LoopDeckConfig::kMaxSlots);
+    for (uint8_t i = 0; i < ns; ++i) {
+        const auto& sa = a.slots[i];
+        const auto& sb = b.slots[i];
+        if (sa.source_slice != sb.source_slice || sa.muted != sb.muted || sa.reverse != sb.reverse ||
+            sa.pitch_semi != sb.pitch_semi || std::abs(sa.gain - sb.gain) > 1e-4f ||
+            sa.stutter != sb.stutter || std::abs(sa.filter_cutoff - sb.filter_cutoff) > 1e-2f) return false;
+    }
+    return true;
+}
+
+struct ChannelUndo {
+    // Track Identity & Polyphony
+    ChannelKind kind{ChannelKind::SampleSlot};
+    std::string custom_name;
+    float accent_rgb[3]{0.12f, 0.38f, 0.85f};
+    std::array<int, GrooveChannel::kNumMixerPins> mixer_pins{0, 3};
+    audio_core::dsp::Waveform synth_waveform{audio_core::dsp::Waveform::Saw};
+    int synth_preset_idx{0};
+    uint8_t note_cols{1};
+
+    // Mixer Strip
+    bool active{true};
+    float gain{0.85f};
+    float pan{0.0f};
+    bool muted{false};
+    bool solo{false};
+
+    // Sample & Clip State (preserving shared_ptr lets Undo restore even destructive Reverse/Norm/Trim!)
+    std::string wav_path;
+    std::string wav_filename;
+    std::shared_ptr<audio_core::sampling::AudioClip> clip_ptr;
+    std::vector<audio_core::sampling::AudioSlice> slices;
+    std::vector<uint8_t> slice_bands;
+    uint32_t sample_start_frame{0};
+    uint32_t sample_end_frame{0};
+    audio_core::sequencer::LoopMode loop_mode{audio_core::sequencer::LoopMode::Off};
+    uint32_t loop_start_frame{0};
+    uint32_t loop_end_frame{0};
+    float loop_crossfade_ms{6.0f};
+    float beat_sync_bars{0.0f};
+    bool slice_play_through{false};
+    bool loop_clip{false};
+    audio_core::sequencer::VoiceMode voice_mode{audio_core::sequencer::VoiceMode::Monophonic};
+    audio_core::sequencer::WarpMode warp_mode{audio_core::sequencer::WarpMode::Repitch};
+    int sample_tune_semitones{0};
+    int sample_tune_cents{0};
+    float sample_base_bpm{120.0f};
+    bool sample_bpm_sync{false};
+    bool sample_keys_as_slices{true};
+
+    // Amp ADSR Envelope
+    bool amp_env_enabled{false};
+    float env_attack_ms{2.0f};
+    float env_decay_ms{180.0f};
+    float env_sustain{0.55f};
+    float env_release_ms{160.0f};
+
+    // ODE LPG / Filter / Drive / LFO / Chaos / MSEG / Mod Routes / Automation Lanes
+    int ode_mode{0};
+    float ode_cutoff{1800.0f};
+    float ode_drive{0.25f};
+    float ode_memory{0.0f};
+    float ode_purest{0.0f};
+    int lfo_wave{0};
+    float lfo_rate{1.5f};
+    bool lfo_sync{true};
+    int lfo_div{6};
+    float lfo_morph{0.0f};
+    bool lfo_bipolar{true};
+    bool lfo_key_reset{false};
+    int chaos_div{2};
+    float chaos_lock{0.75f};
+    float chaos_slew{35.0f};
+    bool chaos_bipolar{true};
+    MsegUndo env_a{};
+    MsegUndo env_b{};
+    std::array<ModRouteUndo, kMaxModRoutes> routes{};
+    std::vector<AutoLaneUndo> auto_lanes;
+
+    // WASM FX Insert
+    std::string wasm_fx_path;
+    bool wasm_fx_bypass{false};
+    std::vector<float> wasm_fx_params;
+
+    // Synth Engine (Native + WASM3 + SFZ)
+    bool has_synth{false};
+    int synth_engine_mode{0};
+    int osc1_wave{1}, osc1_oct{0}, osc2_wave{0}, osc2_semi{0}, sub_oct{1}, voice_mode_syn{0}, unison_voices{1}, drone_midi{48};
+    bool hard_sync{false}, sub_square{false}, drone_hold{false};
+    float osc1_shape{0.5f}, osc2_fine{7.0f}, osc2_mix{0.0f}, fm_amount{0.0f}, sub_level{0.0f}, noise_level{0.0f};
+    float glide_ms{0.0f}, unison_detune{0.25f}, stereo_width{0.65f}, mod_env_decay_ms{120.0f}, pitch_env_semi{0.0f}, fm_env_amt{0.0f};
+    std::string wasm_synth_path;
+    std::vector<float> wasm_synth_params;
+    std::string sfz_path;
+    std::vector<std::pair<uint8_t, float>> sfz_ccs;
+
+    // Phrases & Loop Deck
+    uint8_t active_phrase_id{0};
+    std::array<audio_core::sequencer::RtPhrase, audio_core::sequencer::StepSequencer::kMaxPhrases> phrases{};
+    audio_core::sequencer::LoopDeckConfig loop_deck{};
+
+    // Patterns (0 .. num_patterns - 1)
+    std::vector<PatternUndo> patterns;
+
+    bool mixer_equal(const ChannelUndo& o) const noexcept {
+        return active == o.active && std::abs(gain - o.gain) < 1e-4f &&
+               std::abs(pan - o.pan) < 1e-4f && muted == o.muted && solo == o.solo &&
+               mixer_pins == o.mixer_pins;
+    }
+    bool ode_equal(const ChannelUndo& o) const noexcept {
+        auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-3f; };
+        return ode_mode == o.ode_mode && feq(ode_cutoff, o.ode_cutoff) && feq(ode_drive, o.ode_drive) &&
+               feq(ode_memory, o.ode_memory) && feq(ode_purest, o.ode_purest);
+    }
+    bool mod_equal(const ChannelUndo& o) const noexcept {
+        auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-3f; };
+        return lfo_wave == o.lfo_wave && feq(lfo_rate, o.lfo_rate) && lfo_sync == o.lfo_sync &&
+               lfo_div == o.lfo_div && feq(lfo_morph, o.lfo_morph) && lfo_bipolar == o.lfo_bipolar &&
+               lfo_key_reset == o.lfo_key_reset && chaos_div == o.chaos_div && feq(chaos_lock, o.chaos_lock) &&
+               feq(chaos_slew, o.chaos_slew) && chaos_bipolar == o.chaos_bipolar &&
+               env_a == o.env_a && env_b == o.env_b && routes == o.routes;
+    }
+    bool synth_equal(const ChannelUndo& o) const noexcept {
+        auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-3f; };
+        if (has_synth != o.has_synth || synth_engine_mode != o.synth_engine_mode ||
+            synth_waveform != o.synth_waveform || synth_preset_idx != o.synth_preset_idx ||
+            osc1_wave != o.osc1_wave || osc1_oct != o.osc1_oct || osc2_wave != o.osc2_wave ||
+            osc2_semi != o.osc2_semi || sub_oct != o.sub_oct || voice_mode_syn != o.voice_mode_syn ||
+            unison_voices != o.unison_voices || hard_sync != o.hard_sync || sub_square != o.sub_square ||
+            drone_hold != o.drone_hold || !feq(osc1_shape, o.osc1_shape) || !feq(osc2_fine, o.osc2_fine) ||
+            !feq(osc2_mix, o.osc2_mix) || !feq(fm_amount, o.fm_amount) || !feq(sub_level, o.sub_level) ||
+            !feq(noise_level, o.noise_level) || !feq(glide_ms, o.glide_ms) || !feq(unison_detune, o.unison_detune) ||
+            !feq(stereo_width, o.stereo_width) || !feq(mod_env_decay_ms, o.mod_env_decay_ms) ||
+            !feq(pitch_env_semi, o.pitch_env_semi) || !feq(fm_env_amt, o.fm_env_amt) ||
+            wasm_synth_path != o.wasm_synth_path || sfz_path != o.sfz_path ||
+            wasm_synth_params.size() != o.wasm_synth_params.size() || sfz_ccs.size() != o.sfz_ccs.size() ||
+            amp_env_enabled != o.amp_env_enabled || !feq(env_attack_ms, o.env_attack_ms) ||
+            !feq(env_decay_ms, o.env_decay_ms) || !feq(env_sustain, o.env_sustain) || !feq(env_release_ms, o.env_release_ms)) {
+            return false;
+        }
+        for (size_t i = 0; i < wasm_synth_params.size(); ++i) {
+            if (!feq(wasm_synth_params[i], o.wasm_synth_params[i])) return false;
+        }
+        for (size_t i = 0; i < sfz_ccs.size(); ++i) {
+            if (sfz_ccs[i].first != o.sfz_ccs[i].first || !feq(sfz_ccs[i].second, o.sfz_ccs[i].second)) return false;
+        }
+        return true;
+    }
+    bool sample_equal(const ChannelUndo& o) const noexcept {
+        return wav_path == o.wav_path && wav_filename == o.wav_filename && clip_ptr == o.clip_ptr &&
+               audio_slices_equal(slices, o.slices) && slice_bands == o.slice_bands &&
+               sample_start_frame == o.sample_start_frame && sample_end_frame == o.sample_end_frame &&
+               loop_mode == o.loop_mode && loop_start_frame == o.loop_start_frame && loop_end_frame == o.loop_end_frame &&
+               std::abs(loop_crossfade_ms - o.loop_crossfade_ms) < 1e-2f &&
+               std::abs(beat_sync_bars - o.beat_sync_bars) < 1e-4f &&
+               slice_play_through == o.slice_play_through && loop_clip == o.loop_clip &&
+               voice_mode == o.voice_mode && warp_mode == o.warp_mode &&
+               sample_tune_semitones == o.sample_tune_semitones && sample_tune_cents == o.sample_tune_cents &&
+               std::abs(sample_base_bpm - o.sample_base_bpm) < 1e-2f &&
+               sample_bpm_sync == o.sample_bpm_sync && sample_keys_as_slices == o.sample_keys_as_slices;
+    }
+    bool wasm_fx_equal(const ChannelUndo& o) const noexcept {
+        if (wasm_fx_path != o.wasm_fx_path || wasm_fx_bypass != o.wasm_fx_bypass ||
+            wasm_fx_params.size() != o.wasm_fx_params.size()) return false;
+        for (size_t i = 0; i < wasm_fx_params.size(); ++i) {
+            if (std::abs(wasm_fx_params[i] - o.wasm_fx_params[i]) > 1e-4f) return false;
+        }
+        return true;
+    }
+    bool phrases_equal(const ChannelUndo& o) const noexcept {
+        if (active_phrase_id != o.active_phrase_id) return false;
+        for (size_t i = 0; i < phrases.size(); ++i) {
+            if (!rt_phrases_equal(phrases[i], o.phrases[i])) return false;
+        }
+        return true;
+    }
+    bool operator==(const ChannelUndo& o) const noexcept {
+        return kind == o.kind && custom_name == o.custom_name && note_cols == o.note_cols &&
+               std::abs(accent_rgb[0] - o.accent_rgb[0]) < 1e-3f &&
+               std::abs(accent_rgb[1] - o.accent_rgb[1]) < 1e-3f &&
+               std::abs(accent_rgb[2] - o.accent_rgb[2]) < 1e-3f &&
+               mixer_equal(o) && sample_equal(o) && ode_equal(o) && mod_equal(o) &&
+               auto_lanes == o.auto_lanes && wasm_fx_equal(o) && synth_equal(o) &&
+               phrases_equal(o) && loop_decks_equal(loop_deck, o.loop_deck) && patterns == o.patterns;
+    }
+    bool operator!=(const ChannelUndo& o) const noexcept { return !(*this == o); }
+};
+
+struct UndoSnapshot {
+    std::string label;
+    int pat_idx{0};
+    int num_steps{16};
+    int time_sig_num{4};
+    int time_sig_den{4};
+    int steps_per_beat{4};
+    float bpm{124.0f};
+    float swing{0.0f};
+    int scale_root{9};
+    int scale_type{0};
+    int num_channels{kInitialChannels};
+    int num_patterns{kInitialPatterns};
+    bool song_mode{false};
+    std::vector<int> song_chain{0};
+    int song_play_idx{0};
+    std::vector<PatternMeta> pattern_meta;
+
+    // Master & 2-Bus Chain
+    float master_volume{0.85f};
+    audio_core::dsp::ConsoleType console_type{audio_core::dsp::ConsoleType::Purest};
+    float console_depth{0.0f};
+    bool infrasonic{true}, ultrasonic{true}, chain_bypass{false}, limiter_enabled{true};
+    float sidepass{0.0f}, stereo_width{1.0f}, bax_bass{0.0f}, bax_treble{0.0f};
+    TwoBusCompMode comp_mode{TwoBusCompMode::ButterComp2};
+    float comp_sc_hpf{0.0f}, comp_amount{0.0f}, comp_speed{0.5f}, comp_mix{1.0f};
+    float tube_drive{0.0f}, interstage{0.0f}, sinew{0.0f}, pre_clip_db{0.0f}, clip_softness{0.0f}, output_trim_db{0.0f};
+    float two_bus_morph{0.0f};
+    std::array<TwoBusSnapshot, 4> two_bus_snaps{};
+
+    std::vector<ChannelUndo> channels;
+
+    bool two_bus_equal(const UndoSnapshot& o) const noexcept {
+        auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-4f; };
+        return console_type == o.console_type && feq(console_depth, o.console_depth) &&
+               infrasonic == o.infrasonic && ultrasonic == o.ultrasonic && chain_bypass == o.chain_bypass &&
+               limiter_enabled == o.limiter_enabled && feq(sidepass, o.sidepass) &&
+               feq(stereo_width, o.stereo_width) && feq(bax_bass, o.bax_bass) && feq(bax_treble, o.bax_treble) &&
+               comp_mode == o.comp_mode && feq(comp_sc_hpf, o.comp_sc_hpf) && feq(comp_amount, o.comp_amount) &&
+               feq(comp_speed, o.comp_speed) && feq(comp_mix, o.comp_mix) && feq(tube_drive, o.tube_drive) &&
+               feq(interstage, o.interstage) && feq(sinew, o.sinew) && feq(pre_clip_db, o.pre_clip_db) &&
+               feq(clip_softness, o.clip_softness) && feq(output_trim_db, o.output_trim_db) &&
+               feq(two_bus_morph, o.two_bus_morph) && two_bus_snaps == o.two_bus_snaps;
+    }
+
+    bool state_equals(const UndoSnapshot& o) const noexcept {
+        auto feq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-4f; };
+        return num_steps == o.num_steps && time_sig_num == o.time_sig_num && time_sig_den == o.time_sig_den &&
+               steps_per_beat == o.steps_per_beat && feq(bpm, o.bpm) && feq(swing, o.swing) &&
+               scale_root == o.scale_root && scale_type == o.scale_type &&
+               num_channels == o.num_channels && num_patterns == o.num_patterns &&
+               song_mode == o.song_mode && song_chain == o.song_chain &&
+               pattern_meta == o.pattern_meta && feq(master_volume, o.master_volume) &&
+               two_bus_equal(o) && channels == o.channels;
+    }
+};
+
+// ============================================================================
+// Pattern Matrix Multi-Cell Selection & 2D Clipboard (Copy / Paste / Alias)
+// ============================================================================
+struct MatrixSelection {
+    bool active{false};
+    int anchor_pat{0};
+    int anchor_ch{0};
+    int pat_start{0};
+    int pat_end{0};
+    int ch_start{0};
+    int ch_end{0};
+
+    void clear() noexcept { active = false; }
+    void set_from_anchor(int ap, int ac, int ep, int ec) noexcept {
+        active = true;
+        anchor_pat = ap;
+        anchor_ch = ac;
+        pat_start = std::min(ap, ep);
+        pat_end   = std::max(ap, ep);
+        ch_start  = std::min(ac, ec);
+        ch_end    = std::max(ac, ec);
+    }
+    [[nodiscard]] bool contains(int p, int c) const noexcept {
+        return active && p >= pat_start && p <= pat_end && c >= ch_start && c <= ch_end;
+    }
+    [[nodiscard]] int width_ch() const noexcept { return active ? (ch_end - ch_start + 1) : 0; }
+    [[nodiscard]] int height_pats() const noexcept { return active ? (pat_end - pat_start + 1) : 0; }
+};
+
+struct MatrixCellClip {
+    std::array<audio_core::sequencer::StepTrigger, audio_core::sequencer::Pattern::kMaxSteps> steps{};
+    uint32_t num_steps{16};
+    audio_core::sequencer::StepSubdivision subdivision{audio_core::sequencer::StepSubdivision::Sixteenth};
+    audio_core::sequencer::PlayDirection direction{audio_core::sequencer::PlayDirection::Forward};
+    float swing{0.0f};
+    float gate{1.0f};
+    int src_pat{0};
+    int src_ch{0};
+    int resolved_src_pat{0};
+    std::vector<AutoLaneUndo> auto_lanes;
+};
+
+struct MatrixClipboard {
+    int width_ch{0};
+    int height_pats{0};
+    std::vector<MatrixCellClip> cells;
+    [[nodiscard]] bool empty() const noexcept { return width_ch <= 0 || height_pats <= 0 || cells.empty(); }
 };
 
 inline constexpr int kNumConsoleTypes = 7;
@@ -791,16 +1249,21 @@ struct GrooveApp {
     bool show_graph_editor{true};
     GraphLane graph_lane{GraphLane::Cutoff};
 
-    // Renoise Tracker cursor & editing state
+    // Renoise Tracker cursor & editing state (with per-track Polyphonic Note Column cursor!)
     int tracker_row{0};
     int tracker_ch{4};
+    int tracker_note_col{0};
     int tracker_octave{3};
     int tracker_edit_step{1};
     bool tracker_auto_scroll{true};
 
-    // Global Computer MIDI Keyboard state
+    // Global Polyphonic Computer MIDI Keyboard state (supports multi-key chords!)
+    static constexpr int kNumPianoKeys = 24;
     int held_key_index{-1};
     int held_key_midi{-1};
+    std::array<int, kNumPianoKeys> held_keys_midi{};
+    int chord_entry_row{-1};
+    int chord_entry_col_next{0};
     int rec_note_on_step{-1};
 
     // Global Scale Lock (Tonleiter)
@@ -813,8 +1276,12 @@ struct GrooveApp {
     bool fl_select_mode{false};
     bool tracker_select_mode{false};
 
-    // Renoise Pattern Matrix & Song Sequence Chain
+    // Renoise Pattern Matrix, 2D Selection/Clipboard, Drag-Copy/Alias & Song Sequence Chain
     bool show_matrix{true};
+    bool matrix_has_focus{false};
+    bool matrix_drag_alias_mode{false};
+    MatrixSelection matrix_sel{};
+    MatrixClipboard matrix_clip{};
     bool song_mode{false};
     std::vector<int> song_chain{0};
     int song_play_idx{0};
@@ -930,10 +1397,18 @@ struct GrooveApp {
         return false;
     }
 
-    // Multi-Level Undo / Redo Stack (Ctrl+Z / Ctrl+Y)
-    static constexpr size_t kMaxUndo = 48;
+    // Universal Full-State Auto-Diff Undo / Redo Stack (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
+    static constexpr size_t kMaxUndo = 100;
     std::vector<UndoSnapshot> undo_stack;
     std::vector<UndoSnapshot> redo_stack;
+    UndoSnapshot undo_baseline{};
+    bool undo_baseline_ready{false};
+    std::string pending_undo_label;
+    bool undo_force_commit{false};
+    bool undo_gesture_was_active{false};
+    bool undo_debounce_pending{false};
+    std::chrono::steady_clock::time_point undo_debounce_until{};
+    std::chrono::steady_clock::time_point undo_last_poll{};
 
     // Discovered Sovereign WASM3 FX & Synth Plugins (./plugins/wasm, ./plugins/wasm_synths, ~/.config/aethel_groove/plugins)
     std::vector<std::filesystem::path> wasm_catalog;
@@ -1224,8 +1699,10 @@ struct GrooveApp {
             loaded_any = true;
         }
         (void)loaded_any;
+        held_keys_midi.fill(-1);
         last_autosave_hash = std::hash<std::string>{}(serialize_kit_to_string());
         last_autosave_tp = std::chrono::steady_clock::now();
+        init_undo_baseline();
     }
 
     void seed_starter_synth_pattern() {
@@ -1400,12 +1877,36 @@ struct GrooveApp {
         const int old_cnt = num_patterns;
         with_audio_paused([&]() {
             for (int c = 0; c < kMaxChannels; ++c) {
+                // Before deleting `del`, promote the first alias of `del` into the new independent master!
+                int promoted = -1;
+                for (int p = 0; p < old_cnt; ++p) {
+                    if (p == del) continue;
+                    if (channels[c].seq->pattern(p).alias_source == static_cast<int8_t>(del)) {
+                        if (promoted < 0) {
+                            promoted = p;
+                            channels[c].seq->pattern(p) = channels[c].seq->pattern(del);
+                            channels[c].seq->pattern(p).alias_source = -1;
+                            channels[c].ode_lpg->clone_auto_pattern(del, p);
+                        } else {
+                            channels[c].seq->pattern(p).alias_source = static_cast<int8_t>(promoted);
+                        }
+                    }
+                }
                 for (int p = del; p < old_cnt - 1; ++p) {
                     channels[c].seq->pattern(p) = channels[c].seq->pattern(p + 1);
                 }
                 channels[c].seq->pattern(old_cnt - 1).clear();
                 channels[c].seq->pattern(old_cnt - 1).num_steps = static_cast<uint32_t>(num_steps);
                 channels[c].seq->pattern(old_cnt - 1).swing = swing;
+                // Remap alias_source indices after deletion shift
+                for (int p = 0; p < old_cnt - 1; ++p) {
+                    auto& pat = channels[c].seq->pattern(p);
+                    if (pat.alias_source > static_cast<int8_t>(del)) {
+                        --pat.alias_source;
+                    } else if (pat.alias_source == static_cast<int8_t>(del) || pat.alias_source == static_cast<int8_t>(p)) {
+                        pat.alias_source = -1;
+                    }
+                }
                 channels[c].ode_lpg->shift_auto_patterns_after_delete(del, old_cnt);
             }
         });
@@ -1480,70 +1981,684 @@ struct GrooveApp {
     }
 
     // ------------------------------------------------------------------------
-    // Multi-Level Undo / Redo Stack (Ctrl+Z / Ctrl+Y)
+    // Universal Full-State Auto-Diff Undo / Redo Engine (Ctrl+Z / Ctrl+Y)
+    // Logs EVERY action & EVERY parameter change with gesture coalescing!
     // ------------------------------------------------------------------------
-    UndoSnapshot capture_snapshot(const std::string& label) const {
-        UndoSnapshot snap{};
-        snap.pat_idx = active_pattern;
-        snap.num_steps = num_steps;
-        snap.label = label;
-        for (int c = 0; c < kMaxChannels; ++c) {
-            const auto& p = channels[c].seq->pattern(active_pattern);
-            snap.steps[c] = p.steps;
-            snap.ch_num_steps[c] = p.num_steps;
-            snap.ch_subdivision[c] = p.subdivision;
-            snap.ch_direction[c] = p.direction;
-            snap.ch_gate[c] = p.gate;
+    UndoSnapshot capture_snapshot(const std::string& label = "") const {
+        UndoSnapshot s{};
+        s.label = label;
+        s.pat_idx = active_pattern;
+        s.num_steps = num_steps;
+        s.time_sig_num = time_sig_num;
+        s.time_sig_den = time_sig_den;
+        s.steps_per_beat = steps_per_beat;
+        s.bpm = bpm;
+        s.swing = swing;
+        s.scale_root = scale_root;
+        s.scale_type = scale_type;
+        s.num_channels = num_channels;
+        s.num_patterns = num_patterns;
+        s.song_mode = song_mode;
+        s.song_chain = song_chain;
+        s.song_play_idx = song_play_idx;
+        s.pattern_meta.assign(pattern_meta.begin(), pattern_meta.begin() + std::clamp(num_patterns, 1, kMaxPatterns));
+
+        // Master & 2-Bus Chain
+        s.master_volume = mixer.master_volume();
+        s.console_type = console_type;
+        s.console_depth = console_depth;
+        if (master_chain) {
+            s.infrasonic = master_chain->infrasonic_enabled();
+            s.ultrasonic = master_chain->ultrasonic_enabled();
+            s.chain_bypass = master_chain->chain_bypass();
+            s.limiter_enabled = master_chain->limiter_enabled();
+            s.sidepass = master_chain->sidepass();
+            s.stereo_width = master_chain->stereo_width();
+            s.bax_bass = master_chain->bax_bass_db();
+            s.bax_treble = master_chain->bax_treble_db();
+            s.comp_mode = master_chain->comp_mode();
+            s.comp_sc_hpf = master_chain->comp_sc_hpf();
+            s.comp_amount = master_chain->comp_amount();
+            s.comp_speed = master_chain->comp_speed();
+            s.comp_mix = master_chain->comp_mix();
+            s.tube_drive = master_chain->tube_drive();
+            s.interstage = master_chain->interstage_blend();
+            s.sinew = master_chain->sinew_amount();
+            s.pre_clip_db = master_chain->pre_clip_db();
+            s.clip_softness = master_chain->clip_softness();
+            s.output_trim_db = master_chain->output_trim_db();
         }
-        return snap;
+        s.two_bus_morph = two_bus_morph;
+        s.two_bus_snaps = two_bus_snaps;
+
+        const int nc = std::clamp(num_channels, 1, kMaxChannels);
+        const int np = std::clamp(num_patterns, 1, kMaxPatterns);
+        s.channels.resize(static_cast<size_t>(nc));
+        for (int c = 0; c < nc; ++c) {
+            const auto& ch = channels[c];
+            auto& cu = s.channels[static_cast<size_t>(c)];
+            cu.kind = ch.kind;
+            cu.custom_name = ch.custom_name;
+            cu.accent_rgb[0] = ch.accent_rgb[0];
+            cu.accent_rgb[1] = ch.accent_rgb[1];
+            cu.accent_rgb[2] = ch.accent_rgb[2];
+            cu.mixer_pins = ch.mixer_pins;
+            cu.synth_waveform = ch.synth_waveform;
+            cu.synth_preset_idx = ch.synth_preset_idx;
+            cu.note_cols = ch.seq ? ch.seq->note_cols() : 1u;
+
+            if (ch.track) {
+                cu.active = ch.track->is_active();
+                cu.gain = ch.track->gain();
+                cu.pan = ch.track->pan();
+                cu.muted = ch.track->is_muted();
+                cu.solo = ch.track->is_solo();
+            }
+
+            cu.wav_path = ch.wav_path;
+            cu.wav_filename = ch.wav_filename;
+            cu.slice_bands = ch.slice_bands;
+            cu.sample_tune_semitones = ch.sample_tune_semitones;
+            cu.sample_tune_cents = ch.sample_tune_cents;
+            cu.sample_base_bpm = ch.sample_base_bpm;
+            cu.sample_bpm_sync = ch.sample_bpm_sync;
+            cu.sample_keys_as_slices = ch.sample_keys_as_slices;
+
+            if (ch.seq) {
+                cu.clip_ptr = ch.seq->clip();
+                if (cu.clip_ptr) cu.slices = cu.clip_ptr->slices();
+                cu.sample_start_frame = ch.seq->sample_start_frame();
+                cu.sample_end_frame = ch.seq->sample_end_frame();
+                cu.loop_mode = ch.seq->loop_mode();
+                cu.loop_start_frame = ch.seq->loop_start_frame();
+                cu.loop_end_frame = ch.seq->loop_end_frame();
+                cu.loop_crossfade_ms = ch.seq->loop_crossfade_ms();
+                cu.beat_sync_bars = ch.seq->beat_sync_bars();
+                cu.slice_play_through = ch.seq->is_slice_play_through();
+                cu.loop_clip = ch.seq->is_loop_clip();
+                cu.voice_mode = ch.seq->voice_mode();
+                cu.warp_mode = ch.seq->warp_mode();
+                cu.amp_env_enabled = ch.seq->is_amp_env_enabled();
+                cu.env_attack_ms = ch.seq->env_attack_ms();
+                cu.env_decay_ms = ch.seq->env_decay_ms();
+                cu.env_sustain = ch.seq->env_sustain();
+                cu.env_release_ms = ch.seq->env_release_ms();
+                cu.active_phrase_id = ch.seq->active_phrase_id();
+                for (size_t pi = 0; pi < audio_core::sequencer::StepSequencer::kMaxPhrases; ++pi) {
+                    cu.phrases[pi] = ch.seq->phrase(pi);
+                }
+                cu.loop_deck = ch.seq->loop_deck();
+
+                cu.patterns.resize(static_cast<size_t>(np));
+                for (int p = 0; p < np; ++p) {
+                    const auto& pat = ch.seq->pattern(static_cast<size_t>(p));
+                    auto& pu = cu.patterns[static_cast<size_t>(p)];
+                    pu.num_steps = pat.num_steps;
+                    pu.subdivision = pat.subdivision;
+                    pu.direction = pat.direction;
+                    pu.swing = pat.swing;
+                    pu.gate = pat.gate;
+                    pu.alias_source = pat.alias_source;
+                    for (uint8_t st_i = 0; st_i < audio_core::sequencer::Pattern::kMaxSteps; ++st_i) {
+                        if (pat.steps[st_i].has_any_content()) {
+                            pu.active_steps.emplace_back(st_i, pat.steps[st_i]);
+                        }
+                    }
+                }
+            }
+
+            if (ch.ode_lpg) {
+                cu.ode_mode = ch.ode_lpg->mode();
+                cu.ode_cutoff = ch.ode_lpg->cutoff_hz();
+                cu.ode_drive = ch.ode_lpg->drive();
+                cu.ode_memory = ch.ode_lpg->memory_depth();
+                cu.ode_purest = ch.ode_lpg->purest_drive();
+                cu.lfo_wave = ch.ode_lpg->lfo_wave();
+                cu.lfo_rate = ch.ode_lpg->lfo_rate_hz();
+                cu.lfo_sync = ch.ode_lpg->lfo_sync();
+                cu.lfo_div = ch.ode_lpg->lfo_div_idx();
+                cu.lfo_morph = ch.ode_lpg->lfo_morph();
+                cu.lfo_bipolar = ch.ode_lpg->lfo_bipolar();
+                cu.lfo_key_reset = ch.ode_lpg->lfo_key_reset();
+                cu.chaos_div = ch.ode_lpg->chaos_div_idx();
+                cu.chaos_lock = ch.ode_lpg->chaos_lock();
+                cu.chaos_slew = ch.ode_lpg->chaos_slew_ms();
+                cu.chaos_bipolar = ch.ode_lpg->chaos_bipolar();
+                cu.env_a = MsegUndo::capture(ch.ode_lpg->env_a());
+                cu.env_b = MsegUndo::capture(ch.ode_lpg->env_b());
+                for (size_t r = 0; r < kMaxModRoutes; ++r) {
+                    const auto& rt = ch.ode_lpg->route(r);
+                    cu.routes[r] = ModRouteUndo{
+                        rt.active.load(std::memory_order_relaxed),
+                        rt.source.load(std::memory_order_relaxed),
+                        rt.dest.load(std::memory_order_relaxed),
+                        rt.depth.load(std::memory_order_relaxed),
+                        rt.op.load(std::memory_order_relaxed)
+                    };
+                }
+                for (int pat_i = 0; pat_i < kNumAutoPatterns; ++pat_i) {
+                    for (int ap = 0; ap < kNumAutoParams; ++ap) {
+                        const auto& lane = ch.ode_lpg->auto_lane(pat_i, ap);
+                        if (lane.enabled.load(std::memory_order_relaxed)) {
+                            cu.auto_lanes.push_back(AutoLaneUndo{pat_i, ap, MsegUndo::capture(lane.mseg)});
+                        }
+                    }
+                }
+            }
+
+            cu.wasm_fx_path = ch.wasm_fx_path;
+            if (ch.wasm_fx) {
+                cu.wasm_fx_bypass = ch.wasm_fx->is_bypassed();
+                const int nfp = ch.wasm_fx->num_params();
+                cu.wasm_fx_params.resize(static_cast<size_t>(std::max(0, nfp)));
+                for (int p = 0; p < nfp; ++p) {
+                    cu.wasm_fx_params[static_cast<size_t>(p)] = ch.wasm_fx->get_parameter(static_cast<uint32_t>(p));
+                }
+            }
+
+            if (ch.synth) {
+                const auto& sy = *ch.synth;
+                cu.has_synth = true;
+                cu.synth_engine_mode = static_cast<int>(sy.engine_mode());
+                cu.osc1_wave = sy.osc1_wave.load(std::memory_order_relaxed);
+                cu.osc1_oct = sy.osc1_oct.load(std::memory_order_relaxed);
+                cu.osc1_shape = sy.osc1_shape.load(std::memory_order_relaxed);
+                cu.osc2_wave = sy.osc2_wave.load(std::memory_order_relaxed);
+                cu.osc2_semi = sy.osc2_semi.load(std::memory_order_relaxed);
+                cu.osc2_fine = sy.osc2_fine.load(std::memory_order_relaxed);
+                cu.osc2_mix = sy.osc2_mix.load(std::memory_order_relaxed);
+                cu.fm_amount = sy.fm_amount.load(std::memory_order_relaxed);
+                cu.hard_sync = sy.hard_sync.load(std::memory_order_relaxed);
+                cu.sub_level = sy.sub_level.load(std::memory_order_relaxed);
+                cu.sub_oct = sy.sub_oct.load(std::memory_order_relaxed);
+                cu.sub_square = sy.sub_square.load(std::memory_order_relaxed);
+                cu.noise_level = sy.noise_level.load(std::memory_order_relaxed);
+                cu.voice_mode_syn = sy.voice_mode.load(std::memory_order_relaxed);
+                cu.glide_ms = sy.glide_ms.load(std::memory_order_relaxed);
+                cu.unison_voices = sy.unison_voices.load(std::memory_order_relaxed);
+                cu.unison_detune = sy.unison_detune.load(std::memory_order_relaxed);
+                cu.stereo_width = sy.stereo_width.load(std::memory_order_relaxed);
+                cu.mod_env_decay_ms = sy.mod_env_decay_ms.load(std::memory_order_relaxed);
+                cu.pitch_env_semi = sy.pitch_env_semi.load(std::memory_order_relaxed);
+                cu.fm_env_amt = sy.fm_env_amt.load(std::memory_order_relaxed);
+                cu.drone_hold = sy.drone_hold.load(std::memory_order_relaxed);
+                cu.drone_midi = sy.drone_midi.load(std::memory_order_relaxed);
+                if (sy.has_wasm_synth()) {
+                    cu.wasm_synth_path = sy.wasm_path();
+                    const int nwp = sy.wasm_num_params();
+                    cu.wasm_synth_params.resize(static_cast<size_t>(std::max(0, nwp)));
+                    for (int p = 0; p < nwp; ++p) cu.wasm_synth_params[static_cast<size_t>(p)] = sy.wasm_param(p);
+                }
+                if (sy.has_sfz()) {
+                    cu.sfz_path = sy.sfz_path();
+                    auto inst = sy.sfz().instrument();
+                    if (inst) {
+                        for (size_t m = 0; m < std::min<size_t>(inst->cc_macros.size(), 16); ++m) {
+                            const uint8_t ccn = static_cast<uint8_t>(std::clamp(inst->cc_macros[m].cc_num, 0, 127));
+                            cu.sfz_ccs.emplace_back(ccn, sy.sfz_cc_base(ccn));
+                        }
+                    }
+                }
+            }
+        }
+        return s;
     }
 
-    void push_undo(const std::string& label) {
-        undo_stack.push_back(capture_snapshot(label));
+    static std::string describe_state_diff(const UndoSnapshot& before, const UndoSnapshot& after) {
+        if (std::abs(before.bpm - after.bpm) > 1e-3f) {
+            char b[64];
+            std::snprintf(b, sizeof(b), "Tempo %.1f -> %.1f BPM", before.bpm, after.bpm);
+            return b;
+        }
+        if (std::abs(before.swing - after.swing) > 1e-3f) {
+            char b[48];
+            std::snprintf(b, sizeof(b), "Swing %.0f%% -> %.0f%%", before.swing * 100.0f, after.swing * 100.0f);
+            return b;
+        }
+        if (before.num_steps != after.num_steps || before.time_sig_num != after.time_sig_num ||
+            before.time_sig_den != after.time_sig_den || before.steps_per_beat != after.steps_per_beat) {
+            return "Meter " + std::to_string(after.time_sig_num) + "/" + std::to_string(after.time_sig_den) +
+                   " (" + std::to_string(after.num_steps) + "st)";
+        }
+        if (before.scale_root != after.scale_root || before.scale_type != after.scale_type) {
+            return (after.scale_type > 0)
+                ? (std::string("Scale: ") + kRootNames[std::clamp(after.scale_root, 0, 11)] + " " +
+                   kScaleNames[std::clamp(after.scale_type, 0, kNumScaleTypes - 1)])
+                : "Scale: Off";
+        }
+        if (before.num_patterns != after.num_patterns) {
+            return (after.num_patterns > before.num_patterns)
+                ? ("Add Pattern P" + std::to_string(after.num_patterns))
+                : "Delete Pattern";
+        }
+        if (before.num_channels != after.num_channels) {
+            return (after.num_channels > before.num_channels)
+                ? ("Add Track CH" + std::to_string(after.num_channels))
+                : "Remove Track";
+        }
+        if (before.song_mode != after.song_mode || before.song_chain != after.song_chain) {
+            return "Edit Song Sequence";
+        }
+        if (before.pattern_meta != after.pattern_meta) {
+            return "Edit Pattern Meta";
+        }
+        if (std::abs(before.master_volume - after.master_volume) > 1e-4f) {
+            char b[48];
+            std::snprintf(b, sizeof(b), "Master Vol %.0f%%", after.master_volume * 100.0f);
+            return b;
+        }
+        if (!before.two_bus_equal(after)) {
+            return "Edit 2-Bus Master";
+        }
+        const size_t nc = std::min(before.channels.size(), after.channels.size());
+        for (size_t c = 0; c < nc; ++c) {
+            const auto& bc = before.channels[c];
+            const auto& ac = after.channels[c];
+            if (bc == ac) continue;
+            const std::string pfx = "CH" + std::to_string(c + 1);
+            if (bc.note_cols != ac.note_cols) {
+                return pfx + " Poly Columns (" + std::to_string(ac.note_cols) + ")";
+            }
+            if (bc.custom_name != ac.custom_name ||
+                std::abs(bc.accent_rgb[0] - ac.accent_rgb[0]) > 1e-3f ||
+                std::abs(bc.accent_rgb[1] - ac.accent_rgb[1]) > 1e-3f ||
+                std::abs(bc.accent_rgb[2] - ac.accent_rgb[2]) > 1e-3f) {
+                return pfx + " Name / Color";
+            }
+            if (!bc.mixer_equal(ac)) {
+                if (bc.muted != ac.muted) return pfx + (ac.muted ? " Mute" : " Unmute");
+                if (bc.solo != ac.solo) return pfx + (ac.solo ? " Solo" : " Unsolo");
+                if (std::abs(bc.gain - ac.gain) > 1e-4f) return pfx + " Volume";
+                if (std::abs(bc.pan - ac.pan) > 1e-4f) return pfx + " Pan";
+                return pfx + " Mixer Pin";
+            }
+            if (!bc.ode_equal(ac)) return pfx + " Filter / ODE";
+            if (!bc.wasm_fx_equal(ac)) return pfx + " WASM FX";
+            if (!bc.synth_equal(ac)) return pfx + " Synth / Env";
+            if (!bc.mod_equal(ac)) return pfx + " Mod Matrix / LFO";
+            if (bc.auto_lanes != ac.auto_lanes) return pfx + " Automation";
+            if (!bc.sample_equal(ac)) return pfx + " Sample / Slices";
+            if (!bc.phrases_equal(ac)) return pfx + " Phrases";
+            if (!loop_decks_equal(bc.loop_deck, ac.loop_deck)) return pfx + " Loop Deck";
+            if (bc.patterns != ac.patterns) {
+                for (size_t p = 0; p < std::min(bc.patterns.size(), ac.patterns.size()); ++p) {
+                    if (bc.patterns[p].alias_source != ac.patterns[p].alias_source) {
+                        return pfx + " Pattern Alias P" + std::to_string(p + 1);
+                    }
+                }
+                return pfx + " Pattern Edit";
+            }
+            return pfx + " Parameter";
+        }
+        return "Parameter Change";
+    }
+
+    void restore_snapshot(const UndoSnapshot& s) {
+        num_steps = std::clamp(s.num_steps, 4, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
+        time_sig_num = std::clamp(s.time_sig_num, 2, 16);
+        time_sig_den = (s.time_sig_den == 8 || s.time_sig_den == 16) ? s.time_sig_den : 4;
+        steps_per_beat = std::clamp(s.steps_per_beat, 2, 8);
+        bpm = std::clamp(s.bpm, 40.0f, 240.0f);
+        mixer.clock().set_bpm(bpm);
+        swing = std::clamp(s.swing, 0.0f, 1.0f);
+        scale_root = std::clamp(s.scale_root, 0, 11);
+        scale_type = std::clamp(s.scale_type, 0, kNumScaleTypes - 1);
+        num_channels = std::clamp(s.num_channels, 1, kMaxChannels);
+        num_patterns = std::clamp(s.num_patterns, 1, kMaxPatterns);
+        active_pattern = std::clamp(s.pat_idx, 0, num_patterns - 1);
+        song_mode = s.song_mode;
+        song_chain = s.song_chain.empty() ? std::vector<int>{0} : s.song_chain;
+        song_play_idx = std::clamp(s.song_play_idx, 0, static_cast<int>(song_chain.size()) - 1);
+        for (int p = 0; p < kMaxPatterns; ++p) {
+            pattern_meta[p] = (static_cast<size_t>(p) < s.pattern_meta.size()) ? s.pattern_meta[static_cast<size_t>(p)] : PatternMeta{};
+        }
+
+        // Master & 2-Bus Chain (lock-free atomic restore!)
+        mixer.set_master_volume(s.master_volume);
+        console_type = s.console_type;
+        console_depth = s.console_depth;
+        if (master_chain) {
+            master_chain->set_infrasonic_enabled(s.infrasonic);
+            master_chain->set_ultrasonic_enabled(s.ultrasonic);
+            master_chain->set_chain_bypass(s.chain_bypass);
+            master_chain->set_limiter_enabled(s.limiter_enabled);
+            master_chain->set_sidepass(s.sidepass);
+            master_chain->set_stereo_width(s.stereo_width);
+            master_chain->set_bax_bass_db(s.bax_bass);
+            master_chain->set_bax_treble_db(s.bax_treble);
+            master_chain->set_comp_mode(s.comp_mode);
+            master_chain->set_comp_sc_hpf(s.comp_sc_hpf);
+            master_chain->set_comp_amount(s.comp_amount);
+            master_chain->set_comp_speed(s.comp_speed);
+            master_chain->set_comp_mix(s.comp_mix);
+            master_chain->set_tube_drive(s.tube_drive);
+            master_chain->set_interstage_blend(s.interstage);
+            master_chain->set_sinew_amount(s.sinew);
+            master_chain->set_pre_clip_db(s.pre_clip_db);
+            master_chain->set_clip_softness(s.clip_softness);
+            master_chain->set_output_trim_db(s.output_trim_db);
+        }
+        two_bus_morph = s.two_bus_morph;
+        two_bus_snaps = s.two_bus_snaps;
+        apply_console_routing();
+
+        for (int c = 0; c < kMaxChannels; ++c) {
+            auto& ch = channels[c];
+            if (c >= num_channels || static_cast<size_t>(c) >= s.channels.size()) {
+                if (ch.seq) ch.seq->stop();
+                if (ch.track) ch.track->set_active(false);
+                continue;
+            }
+            const auto& cu = s.channels[static_cast<size_t>(c)];
+            ch.kind = cu.kind;
+            ch.custom_name = cu.custom_name;
+            ch.accent_rgb[0] = cu.accent_rgb[0];
+            ch.accent_rgb[1] = cu.accent_rgb[1];
+            ch.accent_rgb[2] = cu.accent_rgb[2];
+            ch.mixer_pins = cu.mixer_pins;
+            ch.synth_waveform = cu.synth_waveform;
+            ch.synth_preset_idx = cu.synth_preset_idx;
+
+            if (ch.track) {
+                ch.track->set_active(cu.active);
+                ch.track->set_gain(cu.gain);
+                ch.track->set_pan(cu.pan);
+                ch.track->set_mute(cu.muted);
+                ch.track->set_solo(cu.solo);
+            }
+
+            ch.wav_path = cu.wav_path;
+            ch.wav_filename = cu.wav_filename;
+            ch.slice_bands = cu.slice_bands;
+            ch.sample_tune_semitones = cu.sample_tune_semitones;
+            ch.sample_tune_cents = cu.sample_tune_cents;
+            ch.sample_base_bpm = cu.sample_base_bpm;
+            ch.sample_bpm_sync = cu.sample_bpm_sync;
+            ch.sample_keys_as_slices = cu.sample_keys_as_slices;
+
+            if (ch.seq) {
+                if (ch.seq->clip() != cu.clip_ptr) {
+                    swap_clip_safely(ch, cu.clip_ptr);
+                }
+                if (cu.clip_ptr && !audio_slices_equal(cu.clip_ptr->slices(), cu.slices)) {
+                    with_audio_paused([&]() {
+                        cu.clip_ptr->slices() = cu.slices;
+                    });
+                }
+                ch.seq->set_live_synth(cu.kind == ChannelKind::SynthVoice, cu.synth_waveform);
+                ch.seq->set_sample_region(cu.sample_start_frame, cu.sample_end_frame);
+                ch.seq->set_loop_mode(cu.loop_mode);
+                ch.seq->set_loop_region(cu.loop_start_frame, cu.loop_end_frame);
+                ch.seq->set_loop_crossfade_ms(cu.loop_crossfade_ms);
+                ch.seq->set_beat_sync_bars(cu.beat_sync_bars);
+                ch.seq->set_slice_play_through(cu.slice_play_through);
+                ch.seq->set_loop_clip(cu.loop_clip);
+                ch.seq->set_voice_mode(cu.voice_mode);
+                ch.seq->set_warp_mode(cu.warp_mode);
+                ch.seq->set_note_cols(cu.note_cols);
+                sample_set_tune(c, cu.sample_tune_semitones, cu.sample_tune_cents);
+                sample_set_base_bpm(c, cu.sample_base_bpm);
+                sample_set_bpm_sync(c, cu.sample_bpm_sync);
+
+                ch.seq->set_amp_env_enabled(cu.amp_env_enabled);
+                ch.seq->set_amp_adsr(cu.env_attack_ms, cu.env_decay_ms, cu.env_sustain, cu.env_release_ms);
+                ch.seq->set_active_phrase_id(cu.active_phrase_id);
+                for (size_t pi = 0; pi < audio_core::sequencer::StepSequencer::kMaxPhrases; ++pi) {
+                    ch.seq->phrase(pi) = cu.phrases[pi];
+                }
+                ch.seq->loop_deck() = cu.loop_deck;
+
+                for (int p = 0; p < kMaxPatterns; ++p) {
+                    auto& pat = ch.seq->pattern(static_cast<size_t>(p));
+                    pat.clear();
+                    if (static_cast<size_t>(p) < cu.patterns.size()) {
+                        const auto& pu = cu.patterns[static_cast<size_t>(p)];
+                        pat.num_steps = std::clamp<uint32_t>(pu.num_steps ? pu.num_steps : static_cast<uint32_t>(num_steps),
+                                                             1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
+                        pat.subdivision = pu.subdivision;
+                        pat.direction = pu.direction;
+                        pat.swing = pu.swing;
+                        pat.gate = (pu.gate > 0.01f) ? pu.gate : 1.0f;
+                        pat.alias_source = pu.alias_source;
+                        for (const auto& [st_i, st] : pu.active_steps) {
+                            if (st_i < audio_core::sequencer::Pattern::kMaxSteps) pat.steps[st_i] = st;
+                        }
+                    } else {
+                        pat.num_steps = static_cast<uint32_t>(num_steps);
+                        pat.swing = swing;
+                    }
+                }
+                ch.seq->switch_pattern_immediate(static_cast<uint32_t>(active_pattern));
+            }
+
+            if (ch.ode_lpg) {
+                ch.ode_lpg->set_mode(cu.ode_mode);
+                ch.ode_lpg->set_cutoff_hz(cu.ode_cutoff);
+                ch.ode_lpg->set_drive(cu.ode_drive);
+                ch.ode_lpg->set_memory_depth(cu.ode_memory);
+                ch.ode_lpg->set_purest_drive(cu.ode_purest);
+                ch.ode_lpg->set_lfo1(cu.lfo_wave, cu.lfo_rate, cu.lfo_sync, cu.lfo_div, cu.lfo_morph, cu.lfo_bipolar, cu.lfo_key_reset);
+                ch.ode_lpg->set_chaos(cu.chaos_div, cu.chaos_lock, cu.chaos_slew, cu.chaos_bipolar);
+                cu.env_a.restore(ch.ode_lpg->env_a());
+                cu.env_b.restore(ch.ode_lpg->env_b());
+                for (size_t r = 0; r < kMaxModRoutes; ++r) {
+                    const auto& rt = cu.routes[r];
+                    ch.ode_lpg->set_route(r, rt.active, rt.source, rt.dest, rt.depth, rt.op);
+                }
+                ch.ode_lpg->clear_all_automation();
+                for (const auto& al : cu.auto_lanes) {
+                    if (al.pat_idx >= 0 && al.pat_idx < kNumAutoPatterns && al.param_idx >= 0 && al.param_idx < kNumAutoParams) {
+                        auto& lane = ch.ode_lpg->auto_lane(al.pat_idx, al.param_idx);
+                        al.mseg.restore(lane.mseg);
+                        lane.enabled.store(true, std::memory_order_release);
+                    }
+                }
+            }
+
+            // WASM FX (only reload if plugin path actually changed!)
+            if (cu.wasm_fx_path != ch.wasm_fx_path) {
+                if (cu.wasm_fx_path.empty()) unload_wasm_fx(c);
+                else if (std::filesystem::exists(cu.wasm_fx_path)) load_wasm_fx(c, cu.wasm_fx_path);
+            }
+            if (ch.wasm_fx) {
+                ch.wasm_fx->set_bypassed(cu.wasm_fx_bypass);
+                for (size_t p = 0; p < cu.wasm_fx_params.size(); ++p) {
+                    ch.wasm_fx->set_parameter(static_cast<uint32_t>(p), cu.wasm_fx_params[p]);
+                }
+            }
+
+            // Synth Engine (lock-free atomic restore; only reload WASM/SFZ if path changed!)
+            if (cu.has_synth && ch.synth) {
+                auto& sy = *ch.synth;
+                sy.osc1_wave.store(cu.osc1_wave, std::memory_order_relaxed);
+                sy.osc1_oct.store(cu.osc1_oct, std::memory_order_relaxed);
+                sy.osc1_shape.store(cu.osc1_shape, std::memory_order_relaxed);
+                sy.osc2_wave.store(cu.osc2_wave, std::memory_order_relaxed);
+                sy.osc2_semi.store(cu.osc2_semi, std::memory_order_relaxed);
+                sy.osc2_fine.store(cu.osc2_fine, std::memory_order_relaxed);
+                sy.osc2_mix.store(cu.osc2_mix, std::memory_order_relaxed);
+                sy.fm_amount.store(cu.fm_amount, std::memory_order_relaxed);
+                sy.hard_sync.store(cu.hard_sync, std::memory_order_relaxed);
+                sy.sub_level.store(cu.sub_level, std::memory_order_relaxed);
+                sy.sub_oct.store(cu.sub_oct, std::memory_order_relaxed);
+                sy.sub_square.store(cu.sub_square, std::memory_order_relaxed);
+                sy.noise_level.store(cu.noise_level, std::memory_order_relaxed);
+                sy.voice_mode.store(cu.voice_mode_syn, std::memory_order_relaxed);
+                sy.glide_ms.store(cu.glide_ms, std::memory_order_relaxed);
+                sy.unison_voices.store(cu.unison_voices, std::memory_order_relaxed);
+                sy.unison_detune.store(cu.unison_detune, std::memory_order_relaxed);
+                sy.stereo_width.store(cu.stereo_width, std::memory_order_relaxed);
+                sy.mod_env_decay_ms.store(cu.mod_env_decay_ms, std::memory_order_relaxed);
+                sy.pitch_env_semi.store(cu.pitch_env_semi, std::memory_order_relaxed);
+                sy.fm_env_amt.store(cu.fm_env_amt, std::memory_order_relaxed);
+                sy.drone_hold.store(cu.drone_hold, std::memory_order_relaxed);
+                sy.drone_midi.store(cu.drone_midi, std::memory_order_relaxed);
+                if (cu.wasm_synth_path != sy.wasm_path()) {
+                    if (cu.wasm_synth_path.empty()) unload_wasm_synth(c);
+                    else if (std::filesystem::exists(cu.wasm_synth_path)) load_wasm_synth(c, cu.wasm_synth_path);
+                }
+                for (size_t p = 0; p < cu.wasm_synth_params.size(); ++p) {
+                    sy.set_wasm_param(static_cast<int>(p), cu.wasm_synth_params[p]);
+                }
+                if (cu.sfz_path != sy.sfz_path()) {
+                    if (cu.sfz_path.empty()) {
+                        with_audio_paused([&]() { sy.unload_sfz_instrument(); });
+                    } else if (std::filesystem::exists(cu.sfz_path)) {
+                        load_sfz_into_channel(c, cu.sfz_path, false);
+                    }
+                }
+                for (const auto& [ccn, ccv] : cu.sfz_ccs) sy.set_sfz_cc_base(ccn, ccv);
+                sy.set_engine_mode(static_cast<SynthEngineMode>(std::clamp(cu.synth_engine_mode, 0, 2)));
+            }
+        }
+        selected_ch = std::clamp(selected_ch, 0, num_channels - 1);
+        tracker_ch = std::clamp(tracker_ch, 0, num_channels - 1);
+        tracker_note_col = std::clamp(tracker_note_col, 0, static_cast<int>(channels[tracker_ch].seq->note_cols()) - 1);
+        clamp_seq_page();
+    }
+
+    void init_undo_baseline() {
+        undo_stack.clear();
+        redo_stack.clear();
+        undo_baseline = capture_snapshot("Initial");
+        undo_baseline_ready = true;
+        pending_undo_label.clear();
+        undo_force_commit = false;
+        undo_gesture_was_active = false;
+        undo_debounce_pending = false;
+        undo_last_poll = std::chrono::steady_clock::now();
+    }
+
+    void hint_undo_label(const std::string& label) {
+        if (pending_undo_label.empty()) pending_undo_label = label;
+    }
+
+    bool commit_pending_undo(const std::string& override_label = "") {
+        if (!undo_baseline_ready) {
+            init_undo_baseline();
+            return false;
+        }
+        UndoSnapshot cur = capture_snapshot();
+        if (cur.state_equals(undo_baseline)) {
+            if (!override_label.empty()) pending_undo_label = override_label;
+            undo_force_commit = false;
+            return false;
+        }
+        std::string lbl = !override_label.empty() ? override_label
+                        : (!pending_undo_label.empty() ? pending_undo_label : describe_state_diff(undo_baseline, cur));
+        undo_baseline.label = lbl;
+        undo_stack.push_back(std::move(undo_baseline));
         if (undo_stack.size() > kMaxUndo) undo_stack.erase(undo_stack.begin());
         redo_stack.clear();
+        undo_baseline = std::move(cur);
+        pending_undo_label.clear();
+        undo_force_commit = false;
+        undo_debounce_pending = false;
+        return true;
+    }
+
+    // Backwards-compatible explicit action boundary: flushes any prior edit cleanly & tags the upcoming edit!
+    void push_undo(const std::string& label) {
+        if (!undo_baseline_ready) init_undo_baseline();
+        commit_pending_undo();
+        pending_undo_label = label;
+        undo_force_commit = true;
+    }
+
+    // Automatic Frame-Level Parameter & Action Logger (called once per frame at end of UI pass!)
+    void poll_auto_undo(bool gesture_active, bool discrete_input, bool continuous_input) {
+        if (!undo_baseline_ready) {
+            init_undo_baseline();
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (gesture_active) {
+            undo_gesture_was_active = true;
+            undo_debounce_pending = false;
+            return;
+        }
+        if (continuous_input) {
+            undo_debounce_pending = true;
+            undo_debounce_until = now + std::chrono::milliseconds(350);
+            return;
+        }
+        const bool gesture_ended = undo_gesture_was_active;
+        undo_gesture_was_active = false;
+        const bool debounce_fired = undo_debounce_pending && (now >= undo_debounce_until);
+        const bool periodic_check = (std::chrono::duration_cast<std::chrono::milliseconds>(now - undo_last_poll).count() >= 180);
+        if (gesture_ended || undo_force_commit || discrete_input || debounce_fired || periodic_check) {
+            undo_last_poll = now;
+            if (debounce_fired) undo_debounce_pending = false;
+            commit_pending_undo();
+        }
     }
 
     bool undo() {
+        commit_pending_undo();
         if (undo_stack.empty()) return false;
-        auto snap = std::move(undo_stack.back());
+        UndoSnapshot prev = std::move(undo_stack.back());
         undo_stack.pop_back();
-        redo_stack.push_back(capture_snapshot(snap.label));
-        active_pattern = std::clamp(snap.pat_idx, 0, std::max(0, num_patterns - 1));
-        num_steps = std::clamp(snap.num_steps, 4, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
-        for (int c = 0; c < kMaxChannels; ++c) {
-            auto& p = channels[c].seq->pattern(active_pattern);
-            p.steps = snap.steps[c];
-            p.num_steps = std::clamp<uint32_t>(snap.ch_num_steps[c] ? snap.ch_num_steps[c] : static_cast<uint32_t>(num_steps),
-                                               1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
-            p.subdivision = snap.ch_subdivision[c];
-            p.direction = snap.ch_direction[c];
-            p.gate = (snap.ch_gate[c] > 0.01f) ? snap.ch_gate[c] : 1.0f;
-        }
-        clamp_seq_page();
-        status_banner = "Undo: " + snap.label;
+        const std::string lbl = prev.label;
+        UndoSnapshot cur = capture_snapshot(lbl);
+        redo_stack.push_back(std::move(cur));
+        restore_snapshot(prev);
+        undo_baseline = std::move(prev);
+        pending_undo_label.clear();
+        undo_force_commit = false;
+        status_banner = "Undo: " + lbl + " (" + std::to_string(undo_stack.size()) + " left)";
         return true;
     }
 
     bool redo() {
+        commit_pending_undo();
         if (redo_stack.empty()) return false;
-        auto snap = std::move(redo_stack.back());
+        UndoSnapshot next = std::move(redo_stack.back());
         redo_stack.pop_back();
-        undo_stack.push_back(capture_snapshot(snap.label));
-        active_pattern = std::clamp(snap.pat_idx, 0, std::max(0, num_patterns - 1));
-        num_steps = std::clamp(snap.num_steps, 4, static_cast<int>(audio_core::sequencer::Pattern::kMaxSteps));
-        for (int c = 0; c < kMaxChannels; ++c) {
-            auto& p = channels[c].seq->pattern(active_pattern);
-            p.steps = snap.steps[c];
-            p.num_steps = std::clamp<uint32_t>(snap.ch_num_steps[c] ? snap.ch_num_steps[c] : static_cast<uint32_t>(num_steps),
-                                               1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
-            p.subdivision = snap.ch_subdivision[c];
-            p.direction = snap.ch_direction[c];
-            p.gate = (snap.ch_gate[c] > 0.01f) ? snap.ch_gate[c] : 1.0f;
-        }
-        clamp_seq_page();
-        status_banner = "Redo: " + snap.label;
+        const std::string lbl = next.label;
+        UndoSnapshot cur = capture_snapshot(lbl);
+        undo_stack.push_back(std::move(cur));
+        restore_snapshot(next);
+        undo_baseline = std::move(next);
+        pending_undo_label.clear();
+        undo_force_commit = false;
+        status_banner = "Redo: " + lbl;
         return true;
+    }
+
+    void jump_to_undo_index(size_t target_depth) {
+        commit_pending_undo();
+        while (undo_stack.size() > target_depth) {
+            if (!undo()) break;
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Track Polyphony (1..4 Renoise Note Columns per Track)
+    // ------------------------------------------------------------------------
+    void set_track_note_cols(int ch_idx, int cols) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const uint8_t nc = static_cast<uint8_t>(std::clamp(cols, 1, static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols)));
+        channels[c].seq->set_note_cols(nc);
+        if (nc > 1 && channels[c].kind == ChannelKind::SynthVoice && channels[c].synth) {
+            channels[c].synth->voice_mode.store(static_cast<int>(SynthVoiceMode::Poly), std::memory_order_relaxed);
+        }
+        if (tracker_ch == c) {
+            tracker_note_col = std::clamp(tracker_note_col, 0, static_cast<int>(nc) - 1);
+        }
+        status_banner = "CH" + std::to_string(c + 1) + " Polyphony: " + std::to_string(nc) +
+                        (nc == 1 ? " Note Column" : " Note Columns (Poly)");
+    }
+
+    [[nodiscard]] audio_core::sequencer::Pattern& effective_pattern_for_edit(int ch_idx, int pat_idx) noexcept {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
+        return channels[c].seq->effective_pattern(static_cast<size_t>(p));
+    }
+
+    [[nodiscard]] const audio_core::sequencer::Pattern& effective_pattern_for_view(int ch_idx, int pat_idx) const noexcept {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
+        return channels[c].seq->effective_pattern(static_cast<size_t>(p));
     }
 
     // ------------------------------------------------------------------------
@@ -1949,9 +3064,9 @@ struct GrooveApp {
     bool pattern_has_any_notes(int pat_idx) const noexcept {
         const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
         for (int c = 0; c < num_channels; ++c) {
-            const auto& pat = channels[c].seq->pattern(p);
+            const auto& pat = channels[c].seq->effective_pattern(static_cast<size_t>(p));
             for (int s = 0; s < num_steps; ++s) {
-                if (pat.steps[s].active || pat.steps[s].note_off) return true;
+                if (pat.steps[s].has_any_content()) return true;
             }
         }
         return false;
@@ -1961,15 +3076,249 @@ struct GrooveApp {
         const int sp = std::clamp(src_pat, 0, std::max(0, num_patterns - 1));
         const int dp = std::clamp(dst_pat, 0, std::max(0, num_patterns - 1));
         if (sp == dp) return;
+        push_undo("Clone P" + std::to_string(sp + 1) + " -> P" + std::to_string(dp + 1));
         for (int c = 0; c < num_channels; ++c) {
-            channels[c].seq->pattern(dp) = channels[c].seq->pattern(sp);
-            channels[c].ode_lpg->clone_auto_pattern(sp, dp);
+            const int eff_sp = static_cast<int>(channels[c].seq->resolve_pattern_index(static_cast<size_t>(sp)));
+            channels[c].seq->pattern(dp) = channels[c].seq->pattern(eff_sp);
+            channels[c].seq->pattern(dp).alias_source = -1;
+            channels[c].ode_lpg->clone_auto_pattern(eff_sp, dp);
         }
         pattern_meta[dp].color_idx = pattern_meta[sp].color_idx;
         if (!pattern_meta[sp].name.empty()) {
             pattern_meta[dp].name = sanitize_single_line(pattern_meta[sp].name);
         }
         status_banner = "Cloned P" + std::to_string(sp + 1) + " -> P" + std::to_string(dp + 1);
+    }
+
+    int ensure_pattern_exists(int pat_idx) {
+        const int target = std::clamp(pat_idx, 0, kMaxPatterns - 1);
+        while (num_patterns <= target && num_patterns < kMaxPatterns) {
+            const int ni = num_patterns++;
+            pattern_meta[ni] = PatternMeta{};
+            for (int c = 0; c < kMaxChannels; ++c) {
+                channels[c].seq->pattern(ni).clear();
+                channels[c].seq->pattern(ni).num_steps = static_cast<uint32_t>(num_steps);
+                channels[c].seq->pattern(ni).swing = swing;
+                channels[c].ode_lpg->clear_auto_pattern(ni);
+            }
+        }
+        return std::min(target, num_patterns - 1);
+    }
+
+    // Renoise Pattern Aliases (per-track live linked pattern slots!)
+    void set_channel_pattern_alias(int ch_idx, int dst_pat, int src_pat) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int dp = ensure_pattern_exists(dst_pat);
+        const int sp = std::clamp(src_pat, 0, num_patterns - 1);
+        const int master = static_cast<int>(channels[c].seq->resolve_pattern_index(static_cast<size_t>(sp)));
+        if (master == dp) return;
+        push_undo("Alias CH" + std::to_string(c + 1) + " P" + std::to_string(dp + 1) + " = P" + std::to_string(master + 1));
+        channels[c].seq->set_pattern_alias(static_cast<size_t>(dp), master);
+        status_banner = "Aliased P" + std::to_string(dp + 1) + ":CH" + std::to_string(c + 1) + " = P" + std::to_string(master + 1);
+    }
+
+    void make_channel_pattern_unique(int ch_idx, int pat_idx) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int p = std::clamp(pat_idx, 0, num_patterns - 1);
+        if (!channels[c].seq->is_pattern_aliased(static_cast<size_t>(p))) return;
+        const int master = channels[c].seq->pattern_alias_source(static_cast<size_t>(p));
+        push_undo("Make Unique CH" + std::to_string(c + 1) + " P" + std::to_string(p + 1));
+        channels[c].seq->make_pattern_unique(static_cast<size_t>(p));
+        if (master >= 0 && master < kNumAutoPatterns && p < kNumAutoPatterns) {
+            channels[c].ode_lpg->clone_auto_pattern(master, p);
+        }
+        status_banner = "Made P" + std::to_string(p + 1) + ":CH" + std::to_string(c + 1) + " unique";
+    }
+
+    MatrixCellClip capture_matrix_cell(int pat_idx, int ch_idx) const {
+        const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int eff_p = static_cast<int>(channels[c].seq->resolve_pattern_index(static_cast<size_t>(p)));
+        const auto& pat = channels[c].seq->pattern(static_cast<size_t>(eff_p));
+        MatrixCellClip cell{};
+        cell.steps = pat.steps;
+        cell.num_steps = pat.num_steps;
+        cell.subdivision = pat.subdivision;
+        cell.direction = pat.direction;
+        cell.swing = pat.swing;
+        cell.gate = pat.gate;
+        cell.src_pat = p;
+        cell.src_ch = c;
+        cell.resolved_src_pat = eff_p;
+        if (channels[c].ode_lpg && eff_p >= 0 && eff_p < kNumAutoPatterns) {
+            for (int ap = 0; ap < kNumAutoParams; ++ap) {
+                const auto& lane = channels[c].ode_lpg->auto_lane(eff_p, ap);
+                if (lane.enabled.load(std::memory_order_relaxed)) {
+                    cell.auto_lanes.push_back(AutoLaneUndo{eff_p, ap, MsegUndo::capture(lane.mseg)});
+                }
+            }
+        }
+        return cell;
+    }
+
+    void apply_matrix_cell_copy(int dst_pat, int dst_ch, const MatrixCellClip& cell) {
+        const int dp = ensure_pattern_exists(dst_pat);
+        const int dc = std::clamp(dst_ch, 0, num_channels - 1);
+        auto& pat = channels[dc].seq->pattern(static_cast<size_t>(dp));
+        pat.alias_source = -1;
+        pat.steps = cell.steps;
+        pat.num_steps = std::clamp<uint32_t>(cell.num_steps ? cell.num_steps : static_cast<uint32_t>(num_steps),
+                                             1u, static_cast<uint32_t>(audio_core::sequencer::Pattern::kMaxSteps));
+        pat.subdivision = cell.subdivision;
+        pat.direction = cell.direction;
+        pat.swing = cell.swing;
+        pat.gate = (cell.gate > 0.01f) ? cell.gate : 1.0f;
+        if (channels[dc].ode_lpg && dp < kNumAutoPatterns) {
+            channels[dc].ode_lpg->clear_auto_pattern(dp);
+            for (const auto& al : cell.auto_lanes) {
+                if (al.param_idx >= 0 && al.param_idx < kNumAutoParams) {
+                    auto& lane = channels[dc].ode_lpg->auto_lane(dp, al.param_idx);
+                    al.mseg.restore(lane.mseg);
+                    lane.enabled.store(true, std::memory_order_release);
+                }
+            }
+        }
+    }
+
+    void copy_matrix_range(int p0, int p1, int c0, int c1) {
+        const int ps = std::clamp(std::min(p0, p1), 0, num_patterns - 1);
+        const int pe = std::clamp(std::max(p0, p1), 0, num_patterns - 1);
+        const int cs = std::clamp(std::min(c0, c1), 0, num_channels - 1);
+        const int ce = std::clamp(std::max(c0, c1), 0, num_channels - 1);
+        const int h = pe - ps + 1;
+        const int w = ce - cs + 1;
+        matrix_clip.height_pats = h;
+        matrix_clip.width_ch = w;
+        matrix_clip.cells.resize(static_cast<size_t>(h * w));
+        for (int r = 0; r < h; ++r) {
+            for (int col = 0; col < w; ++col) {
+                matrix_clip.cells[static_cast<size_t>(r * w + col)] = capture_matrix_cell(ps + r, cs + col);
+            }
+        }
+        // Keep legacy 1-cell clipboard synced for single-cell menu compatibility
+        matrix_block_clip = matrix_clip.cells[0].steps;
+        matrix_block_has_data = true;
+        status_banner = "Matrix Copied " + std::to_string(w) + "x" + std::to_string(h) +
+                        " (P" + std::to_string(ps + 1) + (h > 1 ? ("-P" + std::to_string(pe + 1)) : "") + ")";
+    }
+
+    void copy_matrix_selection() {
+        if (matrix_sel.active) {
+            copy_matrix_range(matrix_sel.pat_start, matrix_sel.pat_end, matrix_sel.ch_start, matrix_sel.ch_end);
+        } else {
+            copy_matrix_range(active_pattern, active_pattern, selected_ch, selected_ch);
+        }
+    }
+
+    void clear_matrix_range(int p0, int p1, int c0, int c1) {
+        const int ps = std::clamp(std::min(p0, p1), 0, num_patterns - 1);
+        const int pe = std::clamp(std::max(p0, p1), 0, num_patterns - 1);
+        const int cs = std::clamp(std::min(c0, c1), 0, num_channels - 1);
+        const int ce = std::clamp(std::max(c0, c1), 0, num_channels - 1);
+        push_undo("Clear Matrix Block");
+        for (int p = ps; p <= pe; ++p) {
+            for (int c = cs; c <= ce; ++c) {
+                channels[c].seq->pattern(p).clear();
+                channels[c].seq->pattern(p).num_steps = static_cast<uint32_t>(num_steps);
+                channels[c].seq->pattern(p).swing = swing;
+                channels[c].ode_lpg->clear_auto_pattern(p);
+            }
+        }
+        status_banner = "Cleared Matrix block";
+    }
+
+    void cut_matrix_selection() {
+        copy_matrix_selection();
+        if (matrix_sel.active) {
+            clear_matrix_range(matrix_sel.pat_start, matrix_sel.pat_end, matrix_sel.ch_start, matrix_sel.ch_end);
+        } else {
+            clear_matrix_range(active_pattern, active_pattern, selected_ch, selected_ch);
+        }
+    }
+
+    void paste_matrix_at(int dst_pat, int dst_ch, bool as_alias = false) {
+        if (matrix_clip.empty()) return;
+        push_undo(as_alias ? "Paste Matrix Alias" : "Paste Matrix Block");
+        const int base_p = std::clamp(dst_pat, 0, kMaxPatterns - 1);
+        const int base_c = std::clamp(dst_ch, 0, num_channels - 1);
+        int pasted = 0;
+        for (int r = 0; r < matrix_clip.height_pats; ++r) {
+            const int dp = base_p + r;
+            if (dp >= kMaxPatterns) break;
+            ensure_pattern_exists(dp);
+            for (int col = 0; col < matrix_clip.width_ch; ++col) {
+                const int dc = base_c + col;
+                if (dc >= num_channels) continue;
+                const auto& cell = matrix_clip.cells[static_cast<size_t>(r * matrix_clip.width_ch + col)];
+                if (as_alias && dc == cell.src_ch && cell.resolved_src_pat != dp && cell.resolved_src_pat < num_patterns) {
+                    channels[dc].seq->set_pattern_alias(static_cast<size_t>(dp), cell.resolved_src_pat);
+                } else {
+                    apply_matrix_cell_copy(dp, dc, cell);
+                }
+                ++pasted;
+            }
+        }
+        matrix_sel.set_from_anchor(
+            base_p, base_c,
+            std::min(num_patterns - 1, base_p + matrix_clip.height_pats - 1),
+            std::min(num_channels - 1, base_c + matrix_clip.width_ch - 1));
+        status_banner = std::string(as_alias ? "Matrix Aliased " : "Matrix Pasted ") + std::to_string(pasted) + " slot(s)";
+    }
+
+    // Drag-Down (or Drag-Up!) Matrix Fill Copy / Alias (supports single-row OR repeating multi-row blocks!)
+    void fill_matrix_block_vertical(int src_p0, int src_p1, int c0, int c1, int dst_p_edge, bool as_alias) {
+        const int ps = std::clamp(std::min(src_p0, src_p1), 0, num_patterns - 1);
+        const int pe = std::clamp(std::max(src_p0, src_p1), 0, num_patterns - 1);
+        const int cs = std::clamp(std::min(c0, c1), 0, num_channels - 1);
+        const int ce = std::clamp(std::max(c0, c1), 0, num_channels - 1);
+        const int target_edge = std::clamp(dst_p_edge, 0, kMaxPatterns - 1);
+        if (target_edge >= ps && target_edge <= pe) return;
+
+        const int src_h = pe - ps + 1;
+        const int src_w = ce - cs + 1;
+        std::vector<MatrixCellClip> src_cells(static_cast<size_t>(src_h * src_w));
+        for (int r = 0; r < src_h; ++r) {
+            for (int col = 0; col < src_w; ++col) {
+                src_cells[static_cast<size_t>(r * src_w + col)] = capture_matrix_cell(ps + r, cs + col);
+            }
+        }
+
+        push_undo(as_alias ? "Matrix Drag-Alias" : "Matrix Drag-Copy");
+        if (target_edge > pe) {
+            ensure_pattern_exists(target_edge);
+            for (int dp = pe + 1; dp <= target_edge; ++dp) {
+                const int src_r = (dp - (pe + 1)) % src_h;
+                for (int col = 0; col < src_w; ++col) {
+                    const int dc = cs + col;
+                    const auto& cell = src_cells[static_cast<size_t>(src_r * src_w + col)];
+                    if (as_alias && cell.resolved_src_pat != dp) {
+                        channels[dc].seq->set_pattern_alias(static_cast<size_t>(dp), cell.resolved_src_pat);
+                    } else {
+                        apply_matrix_cell_copy(dp, dc, cell);
+                    }
+                }
+            }
+            matrix_sel.set_from_anchor(ps, cs, target_edge, ce);
+            status_banner = std::string(as_alias ? "Drag-Aliased " : "Drag-Copied ") +
+                            "P" + std::to_string(ps + 1) + "..P" + std::to_string(target_edge + 1);
+        } else if (target_edge < ps) {
+            for (int dp = ps - 1; dp >= target_edge; --dp) {
+                const int dist = (ps - 1) - dp;
+                const int src_r = (src_h - 1) - (dist % src_h);
+                for (int col = 0; col < src_w; ++col) {
+                    const int dc = cs + col;
+                    const auto& cell = src_cells[static_cast<size_t>(src_r * src_w + col)];
+                    if (as_alias && cell.resolved_src_pat != dp) {
+                        channels[dc].seq->set_pattern_alias(static_cast<size_t>(dp), cell.resolved_src_pat);
+                    } else {
+                        apply_matrix_cell_copy(dp, dc, cell);
+                    }
+                }
+            }
+            matrix_sel.set_from_anchor(target_edge, cs, pe, ce);
+            status_banner = std::string(as_alias ? "Drag-Aliased " : "Drag-Copied ") +
+                            "P" + std::to_string(target_edge + 1) + "..P" + std::to_string(pe + 1);
+        }
     }
 
     int clone_pattern_to_next_empty(int src_pat) {
@@ -1998,7 +3347,7 @@ struct GrooveApp {
 
     void clear_pattern_all(int pat_idx) {
         const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
-        if (p == active_pattern) push_undo("Clear Pattern P" + std::to_string(p + 1));
+        push_undo("Clear Pattern P" + std::to_string(p + 1));
         for (int c = 0; c < num_channels; ++c) {
             channels[c].seq->pattern(p).clear();
             channels[c].seq->pattern(p).num_steps = static_cast<uint32_t>(num_steps);
@@ -2009,29 +3358,25 @@ struct GrooveApp {
     }
 
     void copy_channel_block(int pat_idx, int ch_idx) {
-        const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
-        const int c = std::clamp(ch_idx, 0, num_channels - 1);
-        matrix_block_clip = channels[c].seq->pattern(p).steps;
-        matrix_block_has_data = true;
-        status_banner = "Copied P" + std::to_string(p + 1) + ":CH" + std::to_string(c + 1);
+        copy_matrix_range(pat_idx, pat_idx, ch_idx, ch_idx);
     }
 
-    void paste_channel_block(int pat_idx, int ch_idx) {
+    void paste_channel_block(int pat_idx, int ch_idx, bool as_alias = false) {
+        if (!matrix_clip.empty()) {
+            paste_matrix_at(pat_idx, ch_idx, as_alias);
+            return;
+        }
         if (!matrix_block_has_data) return;
         const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
         const int c = std::clamp(ch_idx, 0, num_channels - 1);
-        if (p == active_pattern) push_undo("Paste Block CH" + std::to_string(c + 1));
+        push_undo("Paste Block CH" + std::to_string(c + 1));
+        channels[c].seq->pattern(p).alias_source = -1;
         channels[c].seq->pattern(p).steps = matrix_block_clip;
         status_banner = "Pasted block -> P" + std::to_string(p + 1) + ":CH" + std::to_string(c + 1);
     }
 
     void clear_channel_block(int pat_idx, int ch_idx) {
-        const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
-        const int c = std::clamp(ch_idx, 0, num_channels - 1);
-        if (p == active_pattern) push_undo("Clear Block CH" + std::to_string(c + 1));
-        channels[c].seq->pattern(p).clear();
-        channels[c].seq->pattern(p).num_steps = static_cast<uint32_t>(num_steps);
-        channels[c].seq->pattern(p).swing = swing;
+        clear_matrix_range(pat_idx, pat_idx, ch_idx, ch_idx);
     }
 
     // Master & Per-Channel transport step helpers (honors per-track Rate, Direction & Polyrhythmic Length!)
@@ -2128,7 +3473,7 @@ struct GrooveApp {
                 const int ch = selection.ch_start + c;
                 if (row < num_steps && ch < num_channels) {
                     clipboard.steps[static_cast<size_t>(r * w + c)] =
-                        channels[ch].seq->pattern(active_pattern).steps[row];
+                        effective_pattern_for_view(ch, active_pattern).steps[row];
                 }
             }
         }
@@ -2139,7 +3484,7 @@ struct GrooveApp {
         if (!selection.active) return;
         push_undo("Clear Selection");
         for (int c = selection.ch_start; c <= selection.ch_end && c < num_channels; ++c) {
-            auto& pat = channels[c].seq->pattern(active_pattern);
+            auto& pat = effective_pattern_for_edit(c, active_pattern);
             for (int r = selection.row_start; r <= selection.row_end && r < num_steps; ++r) {
                 pat.clear_step(static_cast<size_t>(r));
             }
@@ -2162,7 +3507,7 @@ struct GrooveApp {
             for (int c = 0; c < clipboard.width_ch; ++c) {
                 const int dst_c = start_ch + c;
                 if (dst_c < 0 || dst_c >= num_channels) continue;
-                channels[dst_c].seq->pattern(active_pattern).steps[dst_r] =
+                effective_pattern_for_edit(dst_c, active_pattern).steps[dst_r] =
                     clipboard.steps[static_cast<size_t>(r * clipboard.width_ch + c)];
             }
         }
@@ -2187,20 +3532,29 @@ struct GrooveApp {
         if (!selection.active) return;
         push_undo("Transpose Selection");
         for (int c = selection.ch_start; c <= selection.ch_end && c < num_channels; ++c) {
-            auto& pat = channels[c].seq->pattern(active_pattern);
+            auto& pat = effective_pattern_for_edit(c, active_pattern);
             for (int r = selection.row_start; r <= selection.row_end && r < num_steps; ++r) {
                 auto& st = pat.steps[r];
-                if (!st.active) continue;
-                const int cur_m = pitch_ratio_to_midi(st.pitch_ratio);
-                const int next_m = by_octave
-                    ? std::clamp(cur_m + delta_degrees * 12, 12, 96)
-                    : step_midi_in_scale(cur_m, delta_degrees, scale_root, scale_type);
-                st.pitch_ratio = midi_to_pitch_ratio(next_m);
+                if (st.active) {
+                    const int cur_m = pitch_ratio_to_midi(st.pitch_ratio);
+                    const int next_m = by_octave
+                        ? std::clamp(cur_m + delta_degrees * 12, 12, 96)
+                        : step_midi_in_scale(cur_m, delta_degrees, scale_root, scale_type);
+                    st.pitch_ratio = midi_to_pitch_ratio(next_m);
+                }
+                for (auto& pn : st.poly_notes) {
+                    if (!pn.active) continue;
+                    const int cur_m = pitch_ratio_to_midi(pn.pitch_ratio);
+                    const int next_m = by_octave
+                        ? std::clamp(cur_m + delta_degrees * 12, 12, 96)
+                        : step_midi_in_scale(cur_m, delta_degrees, scale_root, scale_type);
+                    pn.pitch_ratio = midi_to_pitch_ratio(next_m);
+                }
             }
         }
     }
 
-    // Renoise-style scoped transpose (Selection, Track, or Entire Pattern)
+    // Renoise-style scoped transpose (Selection, Track, or Entire Pattern — including Poly chords!)
     void transpose_scope(int ch_idx, int delta, bool by_octave, bool entire_pattern = false, bool force_track = false) {
         const bool use_sel = (!entire_pattern && !force_track && selection.active);
         const int c0 = entire_pattern ? 0 : (use_sel ? selection.ch_start : std::clamp(ch_idx, 0, num_channels - 1));
@@ -2216,16 +3570,26 @@ struct GrooveApp {
 
         int touched = 0;
         for (int c = c0; c <= c1; ++c) {
-            auto& pat = channels[c].seq->pattern(active_pattern);
+            auto& pat = effective_pattern_for_edit(c, active_pattern);
             for (int r = r0; r <= r1 && r < num_steps; ++r) {
                 auto& st = pat.steps[r];
-                if (!st.active) continue;
-                const int cur_m = pitch_ratio_to_midi(st.pitch_ratio);
-                const int next_m = by_octave
-                    ? std::clamp(cur_m + delta * 12, 12, 96)
-                    : step_midi_in_scale(cur_m, delta, scale_root, scale_type);
-                st.pitch_ratio = midi_to_pitch_ratio(next_m);
-                ++touched;
+                if (st.active) {
+                    const int cur_m = pitch_ratio_to_midi(st.pitch_ratio);
+                    const int next_m = by_octave
+                        ? std::clamp(cur_m + delta * 12, 12, 96)
+                        : step_midi_in_scale(cur_m, delta, scale_root, scale_type);
+                    st.pitch_ratio = midi_to_pitch_ratio(next_m);
+                    ++touched;
+                }
+                for (auto& pn : st.poly_notes) {
+                    if (!pn.active) continue;
+                    const int cur_m = pitch_ratio_to_midi(pn.pitch_ratio);
+                    const int next_m = by_octave
+                        ? std::clamp(cur_m + delta * 12, 12, 96)
+                        : step_midi_in_scale(cur_m, delta, scale_root, scale_type);
+                    pn.pitch_ratio = midi_to_pitch_ratio(next_m);
+                    ++touched;
+                }
             }
         }
         status_banner = "Transposed " + scope_lbl + " (" + std::to_string(touched) + " notes) " + amt_lbl;
@@ -2253,7 +3617,7 @@ struct GrooveApp {
 
         std::array<audio_core::sequencer::StepTrigger, audio_core::sequencer::Pattern::kMaxSteps> tmp{};
         for (int c = c0; c <= c1; ++c) {
-            auto& pat = channels[c].seq->pattern(active_pattern);
+            auto& pat = effective_pattern_for_edit(c, active_pattern);
             for (int i = 0; i < span; ++i) {
                 tmp[static_cast<size_t>((i + shift) % span)] = pat.steps[static_cast<size_t>(r0 + i)];
             }
@@ -2270,22 +3634,34 @@ struct GrooveApp {
         auto& ch = channels[ch_idx];
         const int p = std::clamp(pat_idx, 0, std::max(0, num_patterns - 1));
         const int r = std::clamp(step_idx, 0, std::max(0, num_steps - 1));
-        const auto& st = ch.seq->pattern(p).steps[r];
-        if (st.note_off && !st.active) {
+        const auto& st = effective_pattern_for_view(ch_idx, p).steps[r];
+        if (st.note_off && !st.active && !st.has_poly_notes()) {
             release_channel(ch_idx);
             return;
         }
         if (ch.kind == ChannelKind::SampleSlot && ch.seq->clip()) {
             const uint32_t max_sl = ch.seq->clip()->slices().empty() ? 0u : static_cast<uint32_t>(ch.seq->clip()->slices().size() - 1u);
-            const uint32_t sid = st.active ? std::min(st.slice_id, max_sl) : static_cast<uint32_t>(std::clamp(sample_sel_slice, 0, static_cast<int>(max_sl)));
-            const float pr = st.active ? st.pitch_ratio : 1.0f;
-            const float vel = st.active ? st.velocity : 0.92f;
             ch.seq->trigger_note_off();
-            ch.seq->trigger_slice(sid, vel, pr, st.active && st.reverse);
+            bool any_fired = false;
+            for (size_t col = 0; col < audio_core::sequencer::StepTrigger::kMaxNoteCols; ++col) {
+                if (!st.col_active(col)) continue;
+                const uint32_t sid = std::min(st.col_slice_id(col), max_sl);
+                ch.seq->trigger_slice(sid, st.col_velocity(col), st.col_pitch_ratio(col), st.reverse);
+                any_fired = true;
+            }
+            if (!any_fired) {
+                const uint32_t sid = static_cast<uint32_t>(std::clamp(sample_sel_slice, 0, static_cast<int>(max_sl)));
+                ch.seq->trigger_slice(sid, 0.92f, 1.0f, false);
+            }
             return;
         }
-        const int note = st.active ? pitch_ratio_to_midi(st.pitch_ratio) : kRootMidiNote;
-        audition_channel(ch_idx, note, st.active ? st.velocity : 0.90f);
+        bool any_fired = false;
+        for (size_t col = 0; col < audio_core::sequencer::StepTrigger::kMaxNoteCols; ++col) {
+            if (!st.col_active(col)) continue;
+            audition_channel(ch_idx, pitch_ratio_to_midi(st.col_pitch_ratio(col)), st.col_velocity(col));
+            any_fired = true;
+        }
+        if (!any_fired) audition_channel(ch_idx, kRootMidiNote, 0.90f);
     }
 
     void quantize_selection_to_scale() {
@@ -2296,12 +3672,18 @@ struct GrooveApp {
         const int r0 = selection.active ? selection.row_start : 0;
         const int r1 = selection.active ? selection.row_end   : (num_steps - 1);
         for (int c = c0; c <= c1; ++c) {
-            auto& pat = channels[c].seq->pattern(active_pattern);
+            auto& pat = effective_pattern_for_edit(c, active_pattern);
             for (int r = r0; r <= r1 && r < num_steps; ++r) {
                 auto& st = pat.steps[r];
-                if (!st.active) continue;
-                const int qm = quantize_midi_to_scale(pitch_ratio_to_midi(st.pitch_ratio), scale_root, scale_type);
-                st.pitch_ratio = midi_to_pitch_ratio(qm);
+                if (st.active) {
+                    const int qm = quantize_midi_to_scale(pitch_ratio_to_midi(st.pitch_ratio), scale_root, scale_type);
+                    st.pitch_ratio = midi_to_pitch_ratio(qm);
+                }
+                for (auto& pn : st.poly_notes) {
+                    if (!pn.active) continue;
+                    const int qm = quantize_midi_to_scale(pitch_ratio_to_midi(pn.pitch_ratio), scale_root, scale_type);
+                    pn.pitch_ratio = midi_to_pitch_ratio(qm);
+                }
             }
         }
         status_banner = std::string("Quantized notes -> ") + kRootNames[scale_root] + " " + kScaleNames[scale_type];
@@ -2741,6 +4123,11 @@ struct GrooveApp {
     void release_channel(int ch_idx) {
         if (ch_idx < 0 || ch_idx >= num_channels) return;
         channels[ch_idx].seq->trigger_note_off();
+    }
+
+    void release_channel_note(int ch_idx, int midi_note) {
+        if (ch_idx < 0 || ch_idx >= num_channels) return;
+        channels[ch_idx].seq->trigger_note_off_pitch(midi_to_pitch_ratio(midi_note));
     }
 
     // Click-free RT-safe stop for one channel or ALL channels (Shift+ESC Audio Panic!)
@@ -3737,6 +5124,9 @@ struct GrooveApp {
                 out << "CH_NAME " << c << " " << sanitize_single_line(ch.custom_name) << "\n";
             }
             out << "PAN " << c << " " << ch.track->pan() << "\n";
+            if (ch.track->is_muted()) out << "MUTE " << c << " 1\n";
+            if (ch.track->is_solo()) out << "SOLO " << c << " 1\n";
+            if (ch.seq->note_cols() > 1) out << "CH_COLS " << c << " " << static_cast<int>(ch.seq->note_cols()) << "\n";
             out << "ENV1 " << c << " " << (ch.seq->is_amp_env_enabled() ? 1 : 0) << " "
                 << ch.seq->env_attack_ms() << " " << ch.seq->env_decay_ms() << " "
                 << ch.seq->env_sustain() << " " << ch.seq->env_release_ms() << "\n";
@@ -3892,19 +5282,31 @@ struct GrooveApp {
             }
             for (int p = 0; p < num_patterns; ++p) {
                 const auto& pat = ch.seq->pattern(p);
+                if (pat.alias_source >= 0 && pat.alias_source < num_patterns && pat.alias_source != p) {
+                    out << "PAT_ALIAS " << c << " " << p << " " << static_cast<int>(pat.alias_source) << "\n";
+                    continue;
+                }
                 for (uint32_t s = 0; s < audio_core::sequencer::Pattern::kMaxSteps; ++s) {
                     const auto& st = pat.steps[s];
                     if (st.note_off && !st.active) {
                         out << "OFF " << c << " " << p << " " << s << "\n";
-                        continue;
+                    } else if (st.active) {
+                        out << "STEP " << c << " " << p << " " << s << " "
+                            << st.slice_id << " " << st.velocity << " " << st.pitch_ratio << " "
+                            << static_cast<int>(st.probability) << " " << (st.reverse ? 1 : 0) << " "
+                            << st.filter_cutoff << " " << st.decay_ms << " "
+                            << static_cast<int>(st.ratchet_count) << " " << st.ratchet_decay << " "
+                            << st.micro_timing << " " << static_cast<int>(st.phrase_id) << "\n";
                     }
-                    if (!st.active) continue;
-                    out << "STEP " << c << " " << p << " " << s << " "
-                        << st.slice_id << " " << st.velocity << " " << st.pitch_ratio << " "
-                        << static_cast<int>(st.probability) << " " << (st.reverse ? 1 : 0) << " "
-                        << st.filter_cutoff << " " << st.decay_ms << " "
-                        << static_cast<int>(st.ratchet_count) << " " << st.ratchet_decay << " "
-                        << st.micro_timing << " " << static_cast<int>(st.phrase_id) << "\n";
+                    for (size_t col = 1; col < audio_core::sequencer::StepTrigger::kMaxNoteCols; ++col) {
+                        const auto& pn = st.poly_notes[col - 1];
+                        if (pn.note_off && !pn.active) {
+                            out << "POLYOFF " << c << " " << p << " " << s << " " << col << "\n";
+                        } else if (pn.active) {
+                            out << "POLYSTEP " << c << " " << p << " " << s << " " << col << " "
+                                << pn.slice_id << " " << pn.velocity << " " << pn.pitch_ratio << " " << pn.micro_timing << "\n";
+                        }
+                    }
                 }
             }
         }
@@ -3969,6 +5371,9 @@ struct GrooveApp {
                 });
             }
             ch.mixer_pins = {0, 3};
+            ch.track->set_mute(false);
+            ch.track->set_solo(false);
+            ch.seq->set_note_cols(1);
             ch.ode_lpg->clear_all_automation();
             for (int p = 0; p < kMaxPatterns; ++p) {
                 ch.seq->pattern(p).clear();
@@ -4214,6 +5619,38 @@ struct GrooveApp {
                 float p = 0.0f;
                 if (iss >> c >> p && c >= 0 && c < kMaxChannels) {
                     channels[c].track->set_pan(p);
+                }
+            } else if (tag == "MUTE") {
+                int c = 0, m = 0;
+                if (iss >> c >> m && c >= 0 && c < kMaxChannels) {
+                    channels[c].track->set_mute(m != 0);
+                }
+            } else if (tag == "SOLO") {
+                int c = 0, sl = 0;
+                if (iss >> c >> sl && c >= 0 && c < kMaxChannels) {
+                    channels[c].track->set_solo(sl != 0);
+                }
+            } else if (tag == "CH_COLS") {
+                int c = 0, cols = 1;
+                if (iss >> c >> cols && c >= 0 && c < kMaxChannels) {
+                    channels[c].seq->set_note_cols(static_cast<uint8_t>(std::clamp(cols, 1, static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols))));
+                }
+            } else if (tag == "PAT_ALIAS") {
+                int c = 0, p = 0, src = -1;
+                if (iss >> c >> p >> src && c >= 0 && c < kMaxChannels && p >= 0 && p < kMaxPatterns && src >= 0 && src < kMaxPatterns) {
+                    channels[c].seq->set_pattern_alias(static_cast<size_t>(p), src);
+                }
+            } else if (tag == "POLYOFF") {
+                int c = 0, p = 0, s = 0, col = 1;
+                if (iss >> c >> p >> s >> col && c >= 0 && c < kMaxChannels && p >= 0 && p < kMaxPatterns && s >= 0 && s < 64 && col >= 1 && col < static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols)) {
+                    channels[c].seq->pattern(p).set_note_off_col(static_cast<size_t>(s), static_cast<size_t>(col));
+                }
+            } else if (tag == "POLYSTEP") {
+                int c = 0, p = 0, s = 0, col = 1;
+                uint32_t sl = 0;
+                float vel = 0.9f, pr = 1.0f, mt = 0.0f;
+                if (iss >> c >> p >> s >> col >> sl >> vel >> pr >> mt && c >= 0 && c < kMaxChannels && p >= 0 && p < kMaxPatterns && s >= 0 && s < 64 && col >= 1 && col < static_cast<int>(audio_core::sequencer::StepTrigger::kMaxNoteCols)) {
+                    channels[c].seq->pattern(p).set_note_col(static_cast<size_t>(s), static_cast<size_t>(col), sl, vel, pr, mt);
                 }
             } else if (tag == "ENV1") {
                 int c = 0, en = 0;

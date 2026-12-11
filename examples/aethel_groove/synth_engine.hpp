@@ -413,6 +413,13 @@ public:
                  float filter_cutoff, float filter_res,
                  audio_core::dsp::FilterType filter_type, float decay_ms,
                  float drive, uint32_t sample_rate) noexcept override {
+        note_on_col(freq_hz, velocity, pan, filter_cutoff, filter_res, filter_type, decay_ms, drive, sample_rate, -1);
+    }
+
+    void note_on_col(float freq_hz, float velocity, float pan,
+                     float filter_cutoff, float filter_res,
+                     audio_core::dsp::FilterType filter_type, float decay_ms,
+                     float drive, uint32_t sample_rate, int8_t note_col) noexcept override {
         m_sr = (sample_rate > 1000u) ? sample_rate : m_sr;
         const float safe_f = std::clamp(freq_hz, 16.0f, 14000.0f);
         const float safe_v = std::clamp(velocity, 0.02f, 1.0f);
@@ -421,6 +428,12 @@ public:
         if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
             if (is_drone) {
                 m_sfz.note_off();
+            } else if (note_col >= 0 && note_col < 4 && m_sfz_col_midi[note_col] >= 0) {
+                m_sfz.note_off_midi(m_sfz_col_midi[note_col]);
+            }
+            if (note_col >= 0 && note_col < 4) {
+                const int est_midi = std::clamp(static_cast<int>(std::lround(69.0 + 12.0 * std::log2(static_cast<double>(safe_f) / 440.0))), 0, 127);
+                m_sfz_col_midi[note_col] = est_midi;
             }
             m_sfz.note_on_freq(safe_f, safe_v, pan, filter_cutoff, filter_res,
                                is_drone ? 0.0f : decay_ms, m_sr);
@@ -447,7 +460,10 @@ public:
             return;
         }
 
-        const auto vmode = static_cast<SynthVoiceMode>(std::clamp(voice_mode.load(std::memory_order_relaxed), 0, 2));
+        const bool seq_poly = (m_seq && m_seq->note_cols() > 1) || (note_col > 0);
+        const auto vmode = seq_poly
+            ? SynthVoiceMode::Poly
+            : static_cast<SynthVoiceMode>(std::clamp(voice_mode.load(std::memory_order_relaxed), 0, 2));
         Voice* target = nullptr;
         bool is_legato_slide = false;
 
@@ -458,6 +474,15 @@ public:
                     target = &v;
                     is_legato_slide = true;
                     break;
+                }
+            }
+        } else if (vmode == SynthVoiceMode::Poly && note_col >= 0) {
+            // Renoise Polyphonic Note-Column Choke: new note in Col k gently fades previous voice in Col k ONLY!
+            for (auto& v : m_voices) {
+                if (v.active && !v.is_fading_out && v.note_col == note_col) {
+                    v.is_fading_out = true;
+                    v.fade_out_total = 192u;
+                    v.fade_out_rem = 192u;
                 }
             }
         } else if (vmode == SynthVoiceMode::Mono || vmode == SynthVoiceMode::Legato) {
@@ -499,6 +524,7 @@ public:
         target->active = true;
         target->is_fading_out = false;
         target->fade_out_rem = 0;
+        target->note_col = note_col;
         target->age = ++m_age_counter;
         target->target_freq = safe_f;
         if (is_legato_slide) {
@@ -567,6 +593,7 @@ public:
             return; // Drone Hold keeps voice latched across key-up & tab switches!
         }
         m_wasm_gate_rem = 0u;
+        m_sfz_col_midi.fill(-1);
         if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
             m_sfz.note_off();
             return;
@@ -581,6 +608,51 @@ public:
                 v.env_stage = EnvStage::Release;
             }
         }
+    }
+
+    void note_off_col(int8_t note_col) noexcept override {
+        if (drone_hold.load(std::memory_order_relaxed)) return;
+        if (note_col < 0) { note_off(); return; }
+        if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
+            if (note_col < 4 && m_sfz_col_midi[note_col] >= 0) {
+                m_sfz.note_off_midi(m_sfz_col_midi[note_col]);
+                m_sfz_col_midi[note_col] = -1;
+            }
+            return;
+        }
+        if (engine_mode() == SynthEngineMode::WasmSynth && m_wasm && m_wasm->is_loaded()) {
+            m_wasm->note_off();
+            return;
+        }
+        for (auto& v : m_voices) {
+            if (!v.active || v.note_col != note_col) continue;
+            if (v.env_stage != EnvStage::Release) v.env_stage = EnvStage::Release;
+        }
+    }
+
+    void note_off_freq(float freq_hz) noexcept override {
+        if (drone_hold.load(std::memory_order_relaxed)) return;
+        if (freq_hz <= 10.0f) { note_off(); return; }
+        if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
+            const int midi = std::clamp(static_cast<int>(std::lround(69.0 + 12.0 * std::log2(static_cast<double>(freq_hz) / 440.0))), 0, 127);
+            m_sfz.note_off_midi(midi);
+            return;
+        }
+        if (engine_mode() == SynthEngineMode::WasmSynth && m_wasm && m_wasm->is_loaded()) {
+            m_wasm->note_off();
+            return;
+        }
+        Voice* best = nullptr;
+        float best_err = freq_hz * 0.025f;
+        for (auto& v : m_voices) {
+            if (!v.active || v.env_stage == EnvStage::Release) continue;
+            const float err = std::abs(v.target_freq - freq_hz);
+            if (err <= best_err) {
+                best_err = err;
+                best = &v;
+            }
+        }
+        if (best) best->env_stage = EnvStage::Release;
     }
 
     void panic() noexcept override {
@@ -957,6 +1029,7 @@ private:
     struct Voice {
         bool active{false};
         bool is_fading_out{false};
+        int8_t note_col{-1};
         uint32_t fade_out_rem{0};
         uint32_t fade_out_total{192};
         uint64_t age{0};
@@ -1061,6 +1134,7 @@ private:
     std::array<int, 4> m_sfz_mod_ccs{74, 75, 71, 72};
     std::array<std::string, 4> m_sfz_mod_labels{"Filter Open", "Warmth LPF", "Resonance", "Amp Release"};
     std::array<std::atomic<float>, 128> m_sfz_base_cc{};
+    std::array<int, 4> m_sfz_col_midi{-1, -1, -1, -1};
 
     // Lock-free Scope & Telemetry
     std::atomic<float> m_amp_env_tel{0.0f};

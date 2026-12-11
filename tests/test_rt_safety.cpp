@@ -487,6 +487,52 @@ void test_phrases_and_loop_deck_zero_allocations() {
     std::cout << "  -> Passed: 300 blocks of Polyrhythmic Phrases + WSOLA/Reverse Loop Deck with 0 heap allocations." << std::endl;
 }
 
+void test_polyphony_and_aliases_zero_allocations() {
+    std::cout << "[RT-TEST 7] 4-Voice Track Polyphony & Pattern Alias Zero-Allocation RT Path..." << std::endl;
+    using namespace audio_core;
+    using namespace audio_core::sequencer;
+    using namespace audio_core::sampling;
+
+    constexpr uint32_t kSr = 48000;
+    constexpr uint32_t kBlk = 256;
+    auto clip = std::make_shared<AudioClip>("RtPolyClip", kSr, 2, 48000);
+    for (uint32_t i = 0; i < 48000; ++i) {
+        const float s = 0.2f * std::sin(2.0f * 3.14159265f * 220.0f * static_cast<float>(i) / static_cast<float>(kSr));
+        clip->channel(0)[i] = s;
+        clip->channel(1)[i] = s;
+    }
+    clip->slice_at_markers({0}, 1);
+
+    StepSequencer seq(clip);
+    seq.set_note_cols(4);
+    seq.set_amp_env_enabled(true);
+    seq.set_amp_adsr(2.0f, 120.0f, 0.7f, 40.0f);
+    for (size_t col = 0; col < 4; ++col) {
+        const float pr = std::pow(2.0f, static_cast<float>(col * 3) / 12.0f);
+        seq.pattern(0).set_note_col(0, col, 0, 0.85f, pr);
+        seq.pattern(0).set_note_off_col(4 + col, col);
+    }
+    seq.set_pattern_alias(3, 0);
+    seq.switch_pattern_immediate(3);
+
+    clock::TimelineClock clk(kSr, 128.0);
+    clk.set_playing(true);
+
+    std::vector<Sample> out_l(kBlk, 0.0f);
+    std::vector<Sample> out_r(kBlk, 0.0f);
+
+    {
+        ScopedRtAllocGuard guard;
+        for (int b = 0; b < 300; ++b) {
+            auto ev = clk.advance_block(kBlk);
+            seq.render(out_l.data(), out_r.data(), kBlk, clk, ev);
+        }
+        RT_CHECK(guard.allocations() == 0);
+    }
+
+    std::cout << "  -> Passed: 300 blocks of 4-Column Polyphonic Chords + Pattern Alias with 0 heap allocations." << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -505,6 +551,7 @@ int main() {
     test_multithreaded_tsan_concurrency_stress();
     test_lock_free_spsc_ring_buffer_stress();
     test_phrases_and_loop_deck_zero_allocations();
+    test_polyphony_and_aliases_zero_allocations();
 
     std::cout << "================================================================\n";
     std::cout << "   ALL REAL-TIME SAFETY TESTS PASSED!\n";

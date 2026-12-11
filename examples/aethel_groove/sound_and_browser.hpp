@@ -171,7 +171,7 @@ inline void render_right_inspector(GrooveApp& app) {
     ImGui::BeginChild("##CadRightInspector", ImVec2(0.0f, 0.0f), true);
 
     auto& ch = app.channels[app.selected_ch];
-    auto& pat = ch.seq->pattern(app.active_pattern);
+    auto& pat = app.effective_pattern_for_edit(app.selected_ch, app.active_pattern);
     const int max_s = std::max(1, std::max(app.num_steps, static_cast<int>(pat.num_steps)));
     const int step_idx = std::clamp(app.selected_step, 0, max_s - 1);
     auto& st = pat.steps[step_idx];

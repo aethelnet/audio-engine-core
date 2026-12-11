@@ -3953,6 +3953,156 @@ void test_renoise_phrases_and_loop_deck() {
     }
 }
 
+void test_track_polyphony_and_pattern_aliases() {
+    std::cout << "[TEST 23] Running Track Polyphony (Multi-Column Chords & Per-Col Release) + RT Pattern Aliases..." << std::endl;
+    using namespace audio_core;
+    using namespace audio_core::sequencer;
+    using namespace audio_core::sampling;
+    using namespace audio_core::clock;
+
+    constexpr uint32_t kSr = 48000;
+    auto clip = std::make_shared<AudioClip>("PolyTone", kSr, 2, 48000);
+    for (uint32_t i = 0; i < 48000; ++i) {
+        const float s = 0.25f * std::sin(2.0f * 3.14159265f * 261.63f * static_cast<float>(i) / static_cast<float>(kSr));
+        clip->channel(0)[i] = s;
+        clip->channel(1)[i] = s;
+    }
+    clip->slice_at_markers({0}, 1);
+
+    // ---- PART A: Sample Track 3-Note Polyphonic Chord on Same Slice (slice_id = 0) + Per-Column OFF ----
+    {
+        StepSequencer seq(clip);
+        seq.set_note_cols(3);
+        TEST_CHECK(seq.note_cols() == 3);
+        TEST_CHECK(seq.voice_mode() == VoiceMode::Polyphonic);
+        seq.set_amp_env_enabled(true);
+        seq.set_amp_adsr(1.0f, 50.0f, 0.9f, 5.0f);
+
+        auto& p0 = seq.pattern(0);
+        p0.num_steps = 16;
+        // C-4 (1.0), E-4 (2^(4/12)), G-4 (2^(7/12)) all on Step 0!
+        p0.set_note_col(0, 0, 0, 0.9f, 1.0f);
+        p0.set_note_col(0, 1, 0, 0.9f, std::pow(2.0f, 4.0f / 12.0f));
+        p0.set_note_col(0, 2, 0, 0.9f, std::pow(2.0f, 7.0f / 12.0f));
+        // Step 1 releases ONLY Column 1 (E-4) while Columns 0 and 2 keep ringing!
+        p0.set_note_off_col(1, 1);
+
+        TimelineClock clk(kSr, 120.0); // 16th step = 6000 samples
+        clk.set_playing(true);
+        std::vector<float> ol(512, 0.0f), orr(512, 0.0f);
+        auto ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+
+        // All 3 simultaneous chord voices MUST be active (no same-slice choke!)
+        TEST_CHECK(seq.active_voice_count() == 3u);
+
+        // Advance past Step 1 (sample 6000) + 15ms release -> Column 1 released, 2 voices remain active!
+        for (int b = 0; b < 16; ++b) {
+            ev = clk.advance_block(512);
+            seq.render(ol.data(), orr.data(), 512, clk, ev);
+        }
+        TEST_CHECK(seq.active_voice_count() == 2u);
+        std::cout << "  -> Part A (3-Note Sample Chord + Per-Column Note-Off): PASSED" << std::endl;
+    }
+
+    // ---- PART B: Polyphonic ISynthEngine Note-Col Dispatch & Per-Pitch Manual Note-Off ----
+    {
+        struct MockPolySynth : public ISynthEngine {
+            std::array<bool, 4> col_active{};
+            int last_off_col{-99};
+            float last_off_freq{0.0f};
+            int on_count{0};
+            void init(uint32_t) noexcept override {}
+            void note_on(float, float, float, float, float, dsp::FilterType, float, float, uint32_t) noexcept override {
+                ++on_count;
+            }
+            void note_on_col(float, float, float, float, float, dsp::FilterType, float, float, uint32_t, int8_t col) noexcept override {
+                ++on_count;
+                if (col >= 0 && col < 4) col_active[static_cast<size_t>(col)] = true;
+            }
+            void note_off() noexcept override { col_active.fill(false); }
+            void note_off_col(int8_t col) noexcept override {
+                last_off_col = col;
+                if (col >= 0 && col < 4) col_active[static_cast<size_t>(col)] = false;
+            }
+            void note_off_freq(float hz) noexcept override { last_off_freq = hz; }
+            void panic() noexcept override { col_active.fill(false); }
+            void render_stereo(Sample* l, Sample* r, uint32_t n) noexcept override {
+                for (uint32_t i = 0; i < n; ++i) { l[i] = 0.0f; r[i] = 0.0f; }
+            }
+            float amp_env_level() const noexcept override { return 0.5f; }
+            bool is_active() const noexcept override { return true; }
+        };
+
+        auto mock = std::make_shared<MockPolySynth>();
+        StepSequencer seq(clip);
+        seq.set_live_synth(true);
+        seq.set_synth_engine(mock);
+        seq.set_note_cols(3);
+        seq.pattern(0).set_note_col(0, 0, 0, 0.9f, 1.0f);
+        seq.pattern(0).set_note_col(0, 1, 0, 0.9f, 1.25f);
+        seq.pattern(0).set_note_col(0, 2, 0, 0.9f, 1.5f);
+        seq.pattern(0).set_note_off_col(1, 2);
+
+        TimelineClock clk(kSr, 120.0);
+        clk.set_playing(true);
+        std::vector<float> ol(512, 0.0f), orr(512, 0.0f);
+        auto ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        TEST_CHECK(mock->on_count == 3);
+        TEST_CHECK(mock->col_active[0] && mock->col_active[1] && mock->col_active[2]);
+
+        for (int b = 0; b < 13; ++b) {
+            ev = clk.advance_block(512);
+            seq.render(ol.data(), orr.data(), 512, clk, ev);
+        }
+        TEST_CHECK(mock->last_off_col == 2);
+        TEST_CHECK(mock->col_active[0] && mock->col_active[1] && !mock->col_active[2]);
+
+        // Manual per-pitch note off (live polyphonic keyboard release)
+        seq.trigger_note_off_pitch(1.5f);
+        ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        TEST_CHECK(mock->last_off_freq > 150.0f);
+        std::cout << "  -> Part B (Synth Per-Column & Per-Pitch Poly Release): PASSED" << std::endl;
+    }
+
+    // ---- PART C: RT Pattern Aliases (Live Mirroring, Canonicalization, Cycle Guard & Make Unique) ----
+    {
+        StepSequencer seq(clip);
+        seq.pattern(0).set_step(0, 0, 0.95f, 1.0f);
+        seq.set_pattern_alias(2, 0); // P3 = Alias of P1
+        seq.set_pattern_alias(4, 2); // Chained alias P5 -> P3 MUST canonicalize directly to P1 (0)!
+        TEST_CHECK(seq.is_pattern_aliased(2));
+        TEST_CHECK(seq.pattern_alias_source(2) == 0);
+        TEST_CHECK(seq.pattern_alias_source(4) == 0);
+
+        // Self/cycle guard: aliasing P1 to P5 resolves P5 -> P1 -> self, so P1 stays unique (-1)!
+        seq.set_pattern_alias(0, 4);
+        TEST_CHECK(!seq.is_pattern_aliased(0));
+
+        // Playback on aliased P3 (index 2) MUST trigger P1's step 0!
+        seq.switch_pattern_immediate(2);
+        TEST_CHECK(seq.effective_pattern_index() == 0u);
+        TimelineClock clk(kSr, 120.0);
+        clk.set_playing(true);
+        std::vector<float> ol(512, 0.0f), orr(512, 0.0f);
+        auto ev = clk.advance_block(512);
+        seq.render(ol.data(), orr.data(), 512, clk, ev);
+        TEST_CHECK(seq.active_voice_count() >= 1u);
+
+        // Make Unique copies P1 into P3 and decouples future edits
+        seq.make_pattern_unique(2);
+        TEST_CHECK(!seq.is_pattern_aliased(2));
+        TEST_CHECK(seq.pattern(2).steps[0].active);
+        seq.pattern(0).clear_step(0);
+        TEST_CHECK(!seq.pattern(0).steps[0].active);
+        TEST_CHECK(seq.pattern(2).steps[0].active); // P3 stays intact!
+        TEST_CHECK(!seq.effective_pattern(4).steps[0].active); // P5 still tracks P1 live!
+        std::cout << "  -> Part C (RT Pattern Aliases, Canonicalization & Make Unique): PASSED" << std::endl;
+    }
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << "   SEQUENCER, TRACKER, MICROTONAL TUNING & ALSA MIDI SUITE" << std::endl;
@@ -3980,9 +4130,10 @@ int main() {
     test_live_midi_phrase_routing_and_track_arpeggiation();
     test_step_sequencer_substep_ratcheting_and_decay();
     test_renoise_phrases_and_loop_deck();
+    test_track_polyphony_and_pattern_aliases();
 
     std::cout << "========================================" << std::endl;
-    std::cout << "   PASSED (22 / 22 TESTS)" << std::endl;
+    std::cout << "   PASSED (23 / 23 TESTS)" << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }

@@ -57,7 +57,26 @@ enum class WarpMode : uint8_t {
     WsolaStretch = 1   // Real-time pitch-preserving WSOLA time-stretching (decoupled pitch & tempo!)
 };
 
+struct PolyNoteSlot {
+    bool active{false};
+    bool note_off{false};
+    uint32_t slice_id{0};
+    float velocity{0.9f};
+    float pitch_ratio{1.0f};
+    float micro_timing{0.0f};
+
+    bool operator==(const PolyNoteSlot& o) const noexcept {
+        return active == o.active && note_off == o.note_off && slice_id == o.slice_id &&
+               std::abs(velocity - o.velocity) < 1e-4f &&
+               std::abs(pitch_ratio - o.pitch_ratio) < 1e-5f &&
+               std::abs(micro_timing - o.micro_timing) < 1e-4f;
+    }
+    bool operator!=(const PolyNoteSlot& o) const noexcept { return !(*this == o); }
+};
+
 struct StepTrigger {
+    static constexpr size_t kMaxNoteCols = 4;
+
     bool active{false};
     bool note_off{false};      // Explicit Renoise OFF / FL Sustain-End release trigger
     uint32_t slice_id{0};
@@ -87,6 +106,114 @@ struct StepTrigger {
 
     // Renoise-Style Phrase Override (Zxx): 0 = inherit channel active phrase, 1..8 = Z01..Z08, 255 = Z00 explicit bypass
     uint8_t phrase_id{0};
+
+    // Renoise-Style Extra Polyphonic Note Columns (Columns 1..3 alongside primary Column 0)
+    std::array<PolyNoteSlot, kMaxNoteCols - 1> poly_notes{};
+
+    [[nodiscard]] bool has_poly_notes() const noexcept {
+        for (const auto& pn : poly_notes) {
+            if (pn.active || pn.note_off) return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool has_any_content() const noexcept {
+        return active || note_off || has_poly_notes();
+    }
+
+    [[nodiscard]] int active_note_count() const noexcept {
+        int cnt = active ? 1 : 0;
+        for (const auto& pn : poly_notes) {
+            if (pn.active) ++cnt;
+        }
+        return cnt;
+    }
+
+    [[nodiscard]] bool col_active(size_t col) const noexcept {
+        if (col == 0) return active;
+        if (col < kMaxNoteCols) return poly_notes[col - 1].active;
+        return false;
+    }
+    [[nodiscard]] bool col_note_off(size_t col) const noexcept {
+        if (col == 0) return note_off && !active;
+        if (col < kMaxNoteCols) return poly_notes[col - 1].note_off && !poly_notes[col - 1].active;
+        return false;
+    }
+    [[nodiscard]] float col_pitch_ratio(size_t col) const noexcept {
+        if (col == 0) return pitch_ratio;
+        if (col < kMaxNoteCols) return poly_notes[col - 1].pitch_ratio;
+        return 1.0f;
+    }
+    [[nodiscard]] float col_velocity(size_t col) const noexcept {
+        if (col == 0) return velocity;
+        if (col < kMaxNoteCols) return poly_notes[col - 1].velocity;
+        return 0.9f;
+    }
+    [[nodiscard]] uint32_t col_slice_id(size_t col) const noexcept {
+        if (col == 0) return slice_id;
+        if (col < kMaxNoteCols) return poly_notes[col - 1].slice_id;
+        return 0u;
+    }
+    void set_col_note(size_t col, uint32_t sl_id, float vel, float pr, float mt = 0.0f) noexcept {
+        if (col == 0) {
+            active = true;
+            note_off = false;
+            slice_id = sl_id;
+            velocity = std::clamp(vel, 0.0f, 1.0f);
+            pitch_ratio = std::clamp(pr, 0.0625f, 16.0f);
+            micro_timing = std::clamp(mt, -0.5f, 0.5f);
+            if (probability == 0) probability = 100;
+            if (ratchet_count == 0) ratchet_count = 1;
+        } else if (col < kMaxNoteCols) {
+            auto& pn = poly_notes[col - 1];
+            pn.active = true;
+            pn.note_off = false;
+            pn.slice_id = sl_id;
+            pn.velocity = std::clamp(vel, 0.0f, 1.0f);
+            pn.pitch_ratio = std::clamp(pr, 0.0625f, 16.0f);
+            pn.micro_timing = std::clamp(mt, -0.5f, 0.5f);
+        }
+    }
+    void set_col_off(size_t col) noexcept {
+        if (col == 0) {
+            active = false;
+            note_off = true;
+        } else if (col < kMaxNoteCols) {
+            poly_notes[col - 1].active = false;
+            poly_notes[col - 1].note_off = true;
+        }
+    }
+    void clear_col(size_t col) noexcept {
+        if (col == 0) {
+            active = false;
+            note_off = false;
+        } else if (col < kMaxNoteCols) {
+            poly_notes[col - 1] = PolyNoteSlot{};
+        }
+    }
+
+    bool operator==(const StepTrigger& o) const noexcept {
+        return active == o.active && note_off == o.note_off && slice_id == o.slice_id &&
+               std::abs(velocity - o.velocity) < 1e-4f &&
+               std::abs(pitch_ratio - o.pitch_ratio) < 1e-5f &&
+               probability == o.probability && reverse == o.reverse &&
+               std::abs(pan - o.pan) < 1e-4f &&
+               std::abs(micro_timing - o.micro_timing) < 1e-4f &&
+               std::abs(quantize_pct - o.quantize_pct) < 1e-4f &&
+               choke_group == o.choke_group &&
+               std::abs(filter_cutoff - o.filter_cutoff) < 1e-2f &&
+               std::abs(filter_res - o.filter_res) < 1e-4f &&
+               filter_type == o.filter_type &&
+               std::abs(decay_ms - o.decay_ms) < 1e-2f &&
+               std::abs(drive - o.drive) < 1e-4f &&
+               std::abs(send_a - o.send_a) < 1e-4f &&
+               std::abs(send_b - o.send_b) < 1e-4f &&
+               ratchet_count == o.ratchet_count &&
+               std::abs(ratchet_decay - o.ratchet_decay) < 1e-4f &&
+               phrase_id == o.phrase_id &&
+               poly_notes == o.poly_notes;
+    }
+    bool operator!=(const StepTrigger& o) const noexcept { return !(*this == o); }
 };
 
 // ============================================================================
@@ -391,10 +518,12 @@ struct Pattern {
     PlayDirection direction{PlayDirection::Forward};
     float swing{0.0f};         // [0.0f .. 1.0f] (0.0 = straight, 0.5 = 66.7% triplet, 1.0 = 75% dotted shuffle)
     float gate{1.0f};          // [0.05f .. 1.0f] (>= 0.985f = full/legato default, < 0.985f = auto note-off at gate*step_dur)
+    int8_t alias_source{-1};   // Renoise Pattern Alias: -1 = unique, 0..31 = live linked alias of source pattern index
     std::string name{"Pattern"};
     std::array<StepTrigger, kMaxSteps> steps{};
 
     void clear() noexcept {
+        alias_source = -1;
         for (auto& s : steps) {
             s = StepTrigger{};
         }
@@ -409,6 +538,7 @@ struct Pattern {
                   float send_a = 0.0f, float send_b = 0.0f,
                   uint8_t ratchet_count = 1, float ratchet_decay = 1.0f) noexcept {
         if (idx < kMaxSteps) {
+            const auto prev_poly = steps[idx].poly_notes;
             steps[idx] = StepTrigger{
                 .active = true,
                 .note_off = false,
@@ -431,6 +561,26 @@ struct Pattern {
                 .ratchet_count = std::clamp<uint8_t>(ratchet_count, 1, 8),
                 .ratchet_decay = std::clamp(ratchet_decay, 0.1f, 2.0f)
             };
+            steps[idx].poly_notes = prev_poly;
+        }
+    }
+
+    void set_note_col(size_t idx, size_t col, uint32_t slice_id, float velocity = 0.9f,
+                      float pitch_ratio = 1.0f, float micro_timing = 0.0f) noexcept {
+        if (idx < kMaxSteps && col < StepTrigger::kMaxNoteCols) {
+            steps[idx].set_col_note(col, slice_id, velocity, pitch_ratio, micro_timing);
+        }
+    }
+
+    void set_note_off_col(size_t idx, size_t col) noexcept {
+        if (idx < kMaxSteps && col < StepTrigger::kMaxNoteCols) {
+            steps[idx].set_col_off(col);
+        }
+    }
+
+    void clear_note_col(size_t idx, size_t col) noexcept {
+        if (idx < kMaxSteps && col < StepTrigger::kMaxNoteCols) {
+            steps[idx].clear_col(col);
         }
     }
 
@@ -511,6 +661,7 @@ struct Pattern {
         if (idx < kMaxSteps) {
             steps[idx].active = false;
             steps[idx].note_off = false;
+            for (auto& pn : steps[idx].poly_notes) pn = PolyNoteSlot{};
         }
     }
 };
@@ -540,7 +691,15 @@ public:
                          float filter_cutoff, float filter_res,
                          dsp::FilterType filter_type, float decay_ms,
                          float drive, uint32_t sample_rate) noexcept = 0;
+    virtual void note_on_col(float freq_hz, float velocity, float pan,
+                             float filter_cutoff, float filter_res,
+                             dsp::FilterType filter_type, float decay_ms,
+                             float drive, uint32_t sample_rate, int8_t /*note_col*/) noexcept {
+        note_on(freq_hz, velocity, pan, filter_cutoff, filter_res, filter_type, decay_ms, drive, sample_rate);
+    }
     virtual void note_off() noexcept = 0;
+    virtual void note_off_col(int8_t /*note_col*/) noexcept { note_off(); }
+    virtual void note_off_freq(float /*freq_hz*/) noexcept { note_off(); }
     virtual void panic() noexcept = 0;
     virtual void render_stereo(Sample* out_l, Sample* out_r, uint32_t frames) noexcept = 0;
     [[nodiscard]] virtual float amp_env_level() const noexcept = 0;
@@ -580,6 +739,7 @@ public:
         uint32_t custom_start{0};
         uint32_t custom_end{0};
         bool bypass_phrase{false};
+        int8_t note_col{-1};
     };
 
     explicit StepSequencer(std::shared_ptr<sampling::AudioClip> clip = nullptr)
@@ -617,6 +777,83 @@ public:
 
     [[nodiscard]] const Pattern& pattern(size_t index) const noexcept {
         return m_patterns[index % kMaxPatterns];
+    }
+
+    // RT-Safe Renoise Pattern Alias Resolution (O(1), cycle-proof!)
+    [[nodiscard]] size_t resolve_pattern_index(size_t index) const noexcept {
+        const size_t idx = index % kMaxPatterns;
+        const int8_t src = m_patterns[idx].alias_source;
+        if (src >= 0 && static_cast<size_t>(src) < kMaxPatterns && static_cast<size_t>(src) != idx) {
+            const int8_t src2 = m_patterns[static_cast<size_t>(src)].alias_source;
+            if (src2 >= 0 && static_cast<size_t>(src2) < kMaxPatterns && static_cast<size_t>(src2) != idx && static_cast<size_t>(src2) != static_cast<size_t>(src)) {
+                return static_cast<size_t>(src2);
+            }
+            return static_cast<size_t>(src);
+        }
+        return idx;
+    }
+
+    [[nodiscard]] uint32_t effective_pattern_index() const noexcept {
+        return static_cast<uint32_t>(resolve_pattern_index(m_current_pattern.load(std::memory_order_relaxed)));
+    }
+
+    [[nodiscard]] Pattern& effective_pattern(size_t index) noexcept {
+        return m_patterns[resolve_pattern_index(index)];
+    }
+
+    [[nodiscard]] const Pattern& effective_pattern(size_t index) const noexcept {
+        return m_patterns[resolve_pattern_index(index)];
+    }
+
+    [[nodiscard]] bool is_pattern_aliased(size_t index) const noexcept {
+        const size_t idx = index % kMaxPatterns;
+        const int8_t src = m_patterns[idx].alias_source;
+        return src >= 0 && static_cast<size_t>(src) < kMaxPatterns && static_cast<size_t>(src) != idx;
+    }
+
+    [[nodiscard]] int pattern_alias_source(size_t index) const noexcept {
+        return is_pattern_aliased(index) ? static_cast<int>(resolve_pattern_index(index)) : -1;
+    }
+
+    void set_pattern_alias(size_t dst_index, int src_index) noexcept {
+        const size_t dst = dst_index % kMaxPatterns;
+        if (src_index < 0 || static_cast<size_t>(src_index) >= kMaxPatterns) {
+            m_patterns[dst].alias_source = -1;
+            return;
+        }
+        const size_t master = resolve_pattern_index(static_cast<size_t>(src_index));
+        if (master == dst) {
+            m_patterns[dst].alias_source = -1;
+            return;
+        }
+        // Repoint any pattern that previously aliased `dst` directly to `master` (no chains!)
+        for (size_t p = 0; p < kMaxPatterns; ++p) {
+            if (p != dst && p != master && m_patterns[p].alias_source == static_cast<int8_t>(dst)) {
+                m_patterns[p].alias_source = static_cast<int8_t>(master);
+            }
+        }
+        m_patterns[dst].alias_source = static_cast<int8_t>(master);
+    }
+
+    void make_pattern_unique(size_t dst_index) noexcept {
+        const size_t dst = dst_index % kMaxPatterns;
+        if (!is_pattern_aliased(dst)) return;
+        const size_t master = resolve_pattern_index(dst);
+        Pattern copy = m_patterns[master];
+        copy.alias_source = -1;
+        m_patterns[dst] = std::move(copy);
+    }
+
+    // Track Polyphony: Visible/Active Note Columns (1..4, Renoise-style!)
+    [[nodiscard]] uint8_t note_cols() const noexcept {
+        return std::clamp<uint8_t>(m_note_cols.load(std::memory_order_relaxed), 1u, static_cast<uint8_t>(StepTrigger::kMaxNoteCols));
+    }
+    void set_note_cols(uint8_t cols) noexcept {
+        const uint8_t c = std::clamp<uint8_t>(cols, 1u, static_cast<uint8_t>(StepTrigger::kMaxNoteCols));
+        m_note_cols.store(c, std::memory_order_relaxed);
+        if (c > 1) {
+            m_voice_mode.store(VoiceMode::Polyphonic, std::memory_order_relaxed);
+        }
     }
 
     [[nodiscard]] uint32_t current_pattern_index() const noexcept {
@@ -728,6 +965,15 @@ public:
     bool trigger_note_off() noexcept {
         ManualTrigger ev{};
         ev.is_note_off = true;
+        ev.pitch_ratio = 0.0f;
+        return m_manual_queue.try_push(ev);
+    }
+
+    // Lock-free per-note manual Note-Off (for polyphonic chord playing on typing / MIDI keyboard!)
+    bool trigger_note_off_pitch(float pitch_ratio) noexcept {
+        ManualTrigger ev{};
+        ev.is_note_off = true;
+        ev.pitch_ratio = std::clamp(pitch_ratio, 0.0625f, 16.0f);
         return m_manual_queue.try_push(ev);
     }
 
@@ -1133,7 +1379,7 @@ public:
         }
 
         const uint32_t pat_idx = m_current_pattern.load(std::memory_order_relaxed);
-        const auto& active_pattern = m_patterns[pat_idx];
+        const auto& active_pattern = effective_pattern(pat_idx);
 
         // 2. Compute Step Transitions & Clock Parameters within this block
         const double spb = clock.samples_per_beat();
@@ -1207,9 +1453,10 @@ public:
             uint32_t custom_start{0};
             uint32_t custom_end{0};
             bool from_manual{false};
+            int8_t note_col{-1};
         };
 
-        static constexpr size_t kMaxPendingTriggers = 64;
+        static constexpr size_t kMaxPendingTriggers = 96;
         PendingTrigger pending[kMaxPendingTriggers];
         size_t num_pending = 0;
 
@@ -1338,36 +1585,14 @@ public:
             const int64_t s_min = std::max<int64_t>(0, static_cast<int64_t>(std::floor(min_s_flt)));
             const int64_t s_max = static_cast<int64_t>(std::ceil(max_s_flt));
 
+            const uint8_t track_cols = note_cols();
             for (int64_t S = s_min; S <= s_max && num_pending < kMaxPendingTriggers; ++S) {
                 const uint32_t step_idx = resolve_step_index(S, N, active_pattern.direction);
                 const auto& step = active_pattern.steps[step_idx];
-                if (!step.active && !step.note_off) continue;
-
-                // Micro-timing with per-note quantization
-                const float effective_micro = step.micro_timing * (1.0f - step.quantize_pct);
+                if (!step.has_any_content()) continue;
 
                 // Pattern swing (applied to odd rhythmic slots)
                 const float swing_offset = ((S & 1) == 1) ? (pat_swing * 0.5f) : 0.0f;
-
-                const double total_offset = static_cast<double>(effective_micro + swing_offset);
-                double trig_sample_flt = (static_cast<double>(S) + total_offset) * step_dur;
-
-                int64_t trig_sample = static_cast<int64_t>(std::round(trig_sample_flt));
-                if (S == 0 && trig_sample < 0) {
-                    trig_sample = 0; // Downbeat start guard
-                }
-
-                // Explicit Note-Off step (Renoise OFF / FL Sustain End)
-                if (step.note_off && !step.active) {
-                    if (trig_sample >= static_cast<int64_t>(start_pos) &&
-                        trig_sample < static_cast<int64_t>(start_pos + frames)) {
-                        PendingTrigger off_trig{};
-                        off_trig.frame_offset = static_cast<uint32_t>(trig_sample - start_pos);
-                        off_trig.is_note_off = true;
-                        pending[num_pending++] = off_trig;
-                    }
-                    continue;
-                }
 
                 // Step probability check (deterministic hash per step instance)
                 bool fire = true;
@@ -1376,10 +1601,47 @@ public:
                     fire = (hash % 100) < step.probability;
                 }
 
-                if (fire) {
-                    const uint8_t r_count = std::clamp<uint8_t>(step.ratchet_count, 1, 8);
+                const bool is_poly_step = (track_cols > 1 || step.has_poly_notes());
+
+                // Emit triggers for Column 0 AND all extra polyphonic Note Columns 1..3!
+                for (size_t col = 0; col < StepTrigger::kMaxNoteCols && num_pending < kMaxPendingTriggers; ++col) {
+                    const bool c_active = step.col_active(col);
+                    const bool c_off = step.col_note_off(col);
+                    if (!c_active && !c_off) continue;
+
+                    const float col_micro_raw = (col == 0) ? step.micro_timing : step.poly_notes[col - 1].micro_timing;
+                    const float effective_micro = col_micro_raw * (1.0f - step.quantize_pct);
+                    const double total_offset = static_cast<double>(effective_micro + swing_offset);
+                    double trig_sample_flt = (static_cast<double>(S) + total_offset) * step_dur;
+
+                    int64_t trig_sample = static_cast<int64_t>(std::round(trig_sample_flt));
+                    if (S == 0 && trig_sample < 0) {
+                        trig_sample = 0; // Downbeat start guard
+                    }
+
+                    const int8_t tag_col = is_poly_step ? static_cast<int8_t>(col) : static_cast<int8_t>(-1);
+
+                    // Explicit Note-Off (Renoise OFF: per-column when polyphonic, whole track when mono!)
+                    if (c_off && !c_active) {
+                        if (trig_sample >= static_cast<int64_t>(start_pos) &&
+                            trig_sample < static_cast<int64_t>(start_pos + frames)) {
+                            PendingTrigger off_trig{};
+                            off_trig.frame_offset = static_cast<uint32_t>(trig_sample - start_pos);
+                            off_trig.is_note_off = true;
+                            off_trig.pitch_ratio = 0.0f;
+                            off_trig.note_col = tag_col;
+                            pending[num_pending++] = off_trig;
+                        }
+                        continue;
+                    }
+
+                    if (!fire) continue;
+
+                    const uint8_t r_count = (col == 0) ? std::clamp<uint8_t>(step.ratchet_count, 1, 8) : 1u;
                     const double sub_dur = (r_count > 1) ? (step_dur / static_cast<double>(r_count)) : 0.0;
-                    float cur_vel = step.velocity;
+                    float cur_vel = step.col_velocity(col);
+                    const uint32_t col_slice = step.col_slice_id(col);
+                    const float col_pitch = step.col_pitch_ratio(col);
 
                     for (uint8_t r = 0; r < r_count && num_pending < kMaxPendingTriggers; ++r) {
                         int64_t r_trig_sample = trig_sample + static_cast<int64_t>(std::round(static_cast<double>(r) * sub_dur));
@@ -1388,9 +1650,9 @@ public:
                             const uint32_t f_idx = static_cast<uint32_t>(r_trig_sample - start_pos);
                             PendingTrigger pt{};
                             pt.frame_offset = f_idx;
-                            pt.slice_id = step.slice_id;
+                            pt.slice_id = col_slice;
                             pt.velocity = std::clamp(cur_vel, 0.01f, 1.0f);
-                            pt.pitch_ratio = step.pitch_ratio;
+                            pt.pitch_ratio = col_pitch;
                             pt.pan = step.pan;
                             pt.choke_group = step.choke_group;
                             pt.filter_cutoff = step.filter_cutoff;
@@ -1403,7 +1665,8 @@ public:
                             pt.send_a = step.send_a;
                             pt.send_b = step.send_b;
                             pt.reverse = step.reverse;
-                            pt.phrase_id = step.phrase_id;
+                            pt.phrase_id = (col == 0) ? step.phrase_id : 255u;
+                            pt.note_col = tag_col;
                             pending[num_pending++] = pt;
                         }
                         cur_vel = std::clamp(cur_vel * step.ratchet_decay, 0.01f, 1.0f);
@@ -1420,6 +1683,8 @@ public:
                             PendingTrigger off_trig{};
                             off_trig.frame_offset = static_cast<uint32_t>(gate_off_sample - start_pos);
                             off_trig.is_note_off = true;
+                            off_trig.pitch_ratio = 0.0f;
+                            off_trig.note_col = tag_col;
                             pending[num_pending++] = off_trig;
                         }
                     }
@@ -1474,6 +1739,7 @@ public:
                 mt.custom_end = manual_ev.custom_end;
                 mt.phrase_id = manual_ev.bypass_phrase ? 255u : 0u;
                 mt.from_manual = true;
+                mt.note_col = manual_ev.note_col;
                 push_pending(mt);
             }
 
@@ -1715,18 +1981,25 @@ public:
                     m_synth_engine->panic();
                 } else if (manual_ev.is_note_off) {
                     m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
-                    m_synth_engine->note_off();
+                    if (manual_ev.note_col >= 0) {
+                        m_synth_engine->note_off_col(manual_ev.note_col);
+                    } else if (manual_ev.pitch_ratio > 0.0f) {
+                        m_synth_engine->note_off_freq(root_hz * std::clamp(manual_ev.pitch_ratio, 0.0625f, 16.0f));
+                    } else {
+                        m_synth_engine->note_off();
+                    }
                 } else {
                     m_last_velocity.store(manual_ev.velocity, std::memory_order_relaxed);
                     m_trigger_counter.fetch_add(1, std::memory_order_relaxed);
-                    m_synth_engine->note_on(root_hz * std::clamp(manual_ev.pitch_ratio, 0.0625f, 16.0f),
-                                            manual_ev.velocity, manual_ev.pan,
-                                            manual_ev.cutoff, manual_ev.res, manual_ev.filter_type,
-                                            manual_ev.decay_ms, manual_ev.drive, engine_sr);
+                    m_synth_engine->note_on_col(root_hz * std::clamp(manual_ev.pitch_ratio, 0.0625f, 16.0f),
+                                                manual_ev.velocity, manual_ev.pan,
+                                                manual_ev.cutoff, manual_ev.res, manual_ev.filter_type,
+                                                manual_ev.decay_ms, manual_ev.drive, engine_sr,
+                                                manual_ev.note_col);
                 }
             }
 
-            // Sort pending triggers monotonically by frame_offset (insertion sort, N <= 32, zero alloc)
+            // Sort pending triggers monotonically by frame_offset (insertion sort, N <= 96, zero alloc)
             for (size_t a = 1; a < num_pending; ++a) {
                 PendingTrigger key = pending[a];
                 size_t b = a;
@@ -1749,15 +2022,22 @@ public:
                     m_synth_engine->panic();
                 } else if (pending[p].is_note_off) {
                     m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
-                    m_synth_engine->note_off();
+                    if (pending[p].note_col >= 0) {
+                        m_synth_engine->note_off_col(pending[p].note_col);
+                    } else if (pending[p].pitch_ratio > 0.0f) {
+                        m_synth_engine->note_off_freq(root_hz * std::clamp(pending[p].pitch_ratio, 0.0625f, 16.0f));
+                    } else {
+                        m_synth_engine->note_off();
+                    }
                 } else {
                     m_last_velocity.store(pending[p].velocity, std::memory_order_relaxed);
                     m_trigger_counter.fetch_add(1, std::memory_order_relaxed);
-                    m_synth_engine->note_on(root_hz * std::clamp(pending[p].pitch_ratio, 0.0625f, 16.0f),
-                                            pending[p].velocity, pending[p].pan,
-                                            pending[p].filter_cutoff, pending[p].filter_res,
-                                            pending[p].filter_type, pending[p].decay_ms,
-                                            pending[p].drive, engine_sr);
+                    m_synth_engine->note_on_col(root_hz * std::clamp(pending[p].pitch_ratio, 0.0625f, 16.0f),
+                                                pending[p].velocity, pending[p].pan,
+                                                pending[p].filter_cutoff, pending[p].filter_res,
+                                                pending[p].filter_type, pending[p].decay_ms,
+                                                pending[p].drive, engine_sr,
+                                                pending[p].note_col);
                 }
             }
             if (cur < frames) {
@@ -1887,7 +2167,7 @@ public:
                             v.fade_out_total = kMicroFadeFrames;
                         }
                     } else if (manual_ev.is_note_off) {
-                        release_active_voices();
+                        release_active_voices(manual_ev.note_col, manual_ev.pitch_ratio);
                     } else {
                         start_slice_voice(manual_ev.slice_id, manual_ev.velocity,
                                           manual_ev.pitch_ratio, manual_ev.reverse,
@@ -1895,7 +2175,8 @@ public:
                                           manual_ev.cutoff, manual_ev.res,
                                           manual_ev.filter_type, manual_ev.decay_ms,
                                           manual_ev.drive, manual_ev.send_a, manual_ev.send_b,
-                                          engine_sr, manual_ev.custom_start, manual_ev.custom_end);
+                                          engine_sr, manual_ev.custom_start, manual_ev.custom_end,
+                                          manual_ev.note_col);
                     }
                 }
             }
@@ -1903,8 +2184,10 @@ public:
             // Dispatch sample-accurate step triggers
             for (size_t p = 0; p < num_pending; ++p) {
                 if (pending[p].frame_offset == i) {
-                    if (pending[p].is_panic || pending[p].is_note_off) {
-                        release_active_voices();
+                    if (pending[p].is_panic) {
+                        release_active_voices(-1, 0.0f);
+                    } else if (pending[p].is_note_off) {
+                        release_active_voices(pending[p].note_col, pending[p].pitch_ratio);
                     } else {
                         start_slice_voice(pending[p].slice_id, pending[p].velocity,
                                           pending[p].pitch_ratio, pending[p].reverse,
@@ -1912,7 +2195,8 @@ public:
                                           pending[p].filter_cutoff, pending[p].filter_res,
                                           pending[p].filter_type, pending[p].decay_ms,
                                           pending[p].drive, pending[p].send_a, pending[p].send_b,
-                                          engine_sr, pending[p].custom_start, pending[p].custom_end);
+                                          engine_sr, pending[p].custom_start, pending[p].custom_end,
+                                          pending[p].note_col);
                     }
                 }
             }
@@ -2129,13 +2413,16 @@ private:
         bool ping_pong_rev{false};
         bool play_through{false};
         bool is_live_synth{false};
+        int8_t note_col{-1};
         dsp::Oscillator osc;
     };
 
-    void release_active_voices() noexcept {
+    void release_active_voices(int8_t note_col = -1, float pitch_ratio = 0.0f) noexcept {
         m_note_off_counter.fetch_add(1, std::memory_order_relaxed);
         for (auto& v : m_voices) {
             if (!v.active) continue;
+            if (note_col >= 0 && v.note_col != note_col) continue;
+            if (note_col < 0 && pitch_ratio > 0.0f && std::abs(v.pitch_ratio - pitch_ratio) > pitch_ratio * 0.015f) continue;
             if (v.env_stage != SliceVoice::EnvStage::Off) {
                 if (v.env_stage != SliceVoice::EnvStage::Release) {
                     v.env_stage = SliceVoice::EnvStage::Release;
@@ -2195,7 +2482,8 @@ private:
                            float decay_ms = 0.0f, float drive = 0.0f,
                            float send_a = 0.0f, float send_b = 0.0f,
                            uint32_t sample_rate = 48000,
-                           uint32_t custom_start = 0, uint32_t custom_end = 0) noexcept {
+                           uint32_t custom_start = 0, uint32_t custom_end = 0,
+                           int8_t note_col = -1) noexcept {
         const bool use_live_synth = m_live_synth_enabled.load(std::memory_order_relaxed);
         const bool is_custom_range = (!use_live_synth && custom_end > custom_start);
         uint32_t sl_start = 0;
@@ -2234,7 +2522,9 @@ private:
         }
 
         uint8_t eff_choke = (choke_group > 0) ? choke_group : sl_choke;
-        const auto v_mode = m_voice_mode.load(std::memory_order_relaxed);
+        const bool force_poly = (note_cols() > 1 || note_col > 0);
+        const auto v_mode = force_poly ? VoiceMode::Polyphonic : m_voice_mode.load(std::memory_order_relaxed);
+        const float clamped_pr = std::clamp(pitch_ratio, 0.125f, 8.0f);
 
         // 1. Choke Evaluation:
         for (auto& v : m_voices) {
@@ -2250,8 +2540,12 @@ private:
                 if (eff_choke > 0 && v.choke_group == eff_choke) {
                     should_choke = true;
                 }
-                // Case B: Same Slice Retrigger Choke (prevents acoustic comb filtering / flamming)
-                else if (v.slice_id == slice_id) {
+                // Case B: Renoise Note-Column Choke (new note in Col k chokes previous voice in Col k ONLY!)
+                else if (note_col >= 0) {
+                    if (v.note_col == note_col) should_choke = true;
+                }
+                // Case C: Same Slice AT SAME PITCH retrigger choke (prevents comb-filtering while allowing pitched chords!)
+                else if (v.slice_id == slice_id && std::abs(v.pitch_ratio - clamped_pr) < clamped_pr * 0.008f) {
                     should_choke = true;
                 }
             }
@@ -2312,6 +2606,7 @@ private:
         target->choke_group = eff_choke;
         target->age = ++m_voice_age_counter;
         target->is_live_synth = use_live_synth;
+        target->note_col = note_col;
 
         if (use_live_synth) {
             const uint32_t safe_sr = (sample_rate > 0) ? sample_rate : 48000;
@@ -2912,6 +3207,7 @@ private:
     std::atomic<bool> m_has_queued_pattern{false};
     std::atomic<PatternSwitchMode> m_switch_mode{PatternSwitchMode::BarQuantized};
     std::atomic<VoiceMode> m_voice_mode{VoiceMode::Monophonic};
+    std::atomic<uint8_t> m_note_cols{1};
     std::atomic<uint32_t> m_current_step{0};
 
     static constexpr size_t kMaxVoices = 16;
