@@ -145,29 +145,17 @@ inline void handle_tracker_navigation(GrooveApp& app) {
 inline void render_tracker_view(GrooveApp& app) {
     handle_tracker_navigation(app);
 
-    // Authentic Renoise Red Border around Tracker when Edit Mode [ESC] is ARMED!
+    // Refined calm red border around Tracker when Edit Mode [ESC] is ARMED!
     const bool edit_armed = app.rec_armed;
     if (edit_armed) {
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.86f, 0.18f, 0.20f, 0.95f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 2.5f);
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.82f, 0.22f, 0.24f, 0.78f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.5f);
     }
     ImGui::BeginChild("##TrackerContainer", ImVec2(0, 0), true);
 
     const float sh = app.sm_btn_h();
     render_sequencer_mode_and_meter_bar(app, "##TrkMeterPopup");
-    ImGui::SameLine(0.0f, app.sc(8.0f));
-    if (edit_armed) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.18f, 0.20f, 0.94f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-    }
-    if (ImGui::Button(edit_armed ? "EDIT [ESC]: ON" : "JAM [ESC]", ImVec2(0.0f, sh))) {
-        app.rec_armed = !edit_armed;
-    }
-    if (edit_armed) ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Renoise Edit Mode (ESC): ON = keyboard writes notes/slices | OFF = jam & preview safely");
-    }
-    ImGui::SameLine(0.0f, app.sc(8.0f));
+    ImGui::SameLine(0.0f, app.sc(10.0f));
     ImGui::Text("Oct:%d", app.tracker_octave);
     ImGui::SameLine(0.0f, app.sc(4.0f));
     if (ImGui::Button("-##oct", ImVec2(app.sc(26.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 5);

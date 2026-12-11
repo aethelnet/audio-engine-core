@@ -288,6 +288,35 @@ std::string resolve_font_path(const std::filesystem::path& exe_dir, const char* 
     return {};
 }
 
+std::string resolve_preferred_ui_font(const std::filesystem::path& exe_dir) {
+    std::error_code ec;
+    // Prefer calm, crisp modern Regular sans-serif (Inter / Adwaita Sans / Cantarell) before heavy Roboto-Medium!
+    const char* sys_candidates[] = {
+        "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
+        "/usr/share/fonts/inter/Inter-Regular.ttf",
+        "/usr/share/fonts/google-inter/Inter-Regular.ttf",
+        "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Regular.otf",
+    };
+    for (const char* p : sys_candidates) {
+        if (std::filesystem::is_regular_file(p, ec)) return std::string(p);
+    }
+    std::string karla = resolve_font_path(exe_dir, "Karla-Regular.ttf");
+    if (!karla.empty()) return karla;
+    return resolve_font_path(exe_dir, "Roboto-Medium.ttf");
+}
+
+std::string resolve_preferred_mono_font(const std::filesystem::path& exe_dir) {
+    std::error_code ec;
+    const char* sys_candidates[] = {
+        "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf",
+        "/usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Regular.ttf",
+    };
+    for (const char* p : sys_candidates) {
+        if (std::filesystem::is_regular_file(p, ec)) return std::string(p);
+    }
+    return resolve_font_path(exe_dir, "Cousine-Regular.ttf");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -405,12 +434,35 @@ int main(int argc, char** argv) {
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
-    // Also query window-level content scale (Wayland / X11 fractional scaling)
+    // Also query window-level content scale, ALL connected monitors, & physical framebuffer ratio (Wayland / Retina HiDPI)
+    float fb_scale = 1.0f;
+    float max_monitor_dpi = monitor_dpi;
     {
+        int mon_count = 0;
+        if (GLFWmonitor** mons = glfwGetMonitors(&mon_count)) {
+            for (int m = 0; m < mon_count; ++m) {
+                float msx = 1.0f, msy = 1.0f;
+                glfwGetMonitorContentScale(mons[m], &msx, &msy);
+                if (msx > 0.5f && msx < 4.0f) max_monitor_dpi = std::max(max_monitor_dpi, msx);
+            }
+        }
         float wx_s = 1.0f, wy_s = 1.0f;
         glfwGetWindowContentScale(window, &wx_s, &wy_s);
-        if (wx_s > 0.5f && wx_s < 4.0f) monitor_dpi = std::max(monitor_dpi, wx_s);
+        if (wx_s > 0.5f && wx_s < 4.0f) {
+            monitor_dpi = std::max(monitor_dpi, wx_s);
+            max_monitor_dpi = std::max(max_monitor_dpi, wx_s);
+        }
+        int ww = 0, wh = 0, fbw = 0, fbh = 0;
+        glfwGetWindowSize(window, &ww, &wh);
+        glfwGetFramebufferSize(window, &fbw, &fbh);
+        if (ww > 0 && fbw > ww) {
+            fb_scale = std::clamp(static_cast<float>(fbw) / static_cast<float>(ww), 1.0f, 3.0f);
+        }
     }
+    const bool is_wayland_session = (std::getenv("WAYLAND_DISPLAY") != nullptr && std::getenv("WAYLAND_DISPLAY")[0] != '\0');
+    // Bake TrueType glyphs at native physical pixel density (2x when ANY monitor uses HiDPI / Wayland fractional scale)
+    // so dragging between 1x external and 1.25x/2x laptop displays stays razor-sharp with zero blur!
+    const float font_raster_scale = std::clamp(std::ceil(std::max(fb_scale, max_monitor_dpi)), 1.0f, 2.0f);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -419,14 +471,19 @@ int main(int argc, char** argv) {
     // Otherwise pressing SPACE (Play/Stop) or Enter re-clicks the last focused button
     // (e.g. reloading a .wasm synth and wiping parameters!). InputText works natively without it.
 
-    // Pre-bake 5 razor-sharp TrueType font tiers (90% / 100% / 115% / 130% / 150%)
-    // using bundled Roboto-Medium (UI) + Cousine-Regular (Tracker Monospace)!
+    // Pre-bake 6 razor-sharp HiDPI TrueType font tiers (80% / 90% / 100% / 115% / 130% / 150%)
+    // Calm studio baseline: 14.0px Regular sans + 13.5px crisp monospace (matches Bitwig/Ableton/Renoise!)
     std::array<ImFont*, aethel_groove::GrooveApp::kNumUiScales> ui_fonts{};
     std::array<ImFont*, aethel_groove::GrooveApp::kNumUiScales> mono_fonts{};
-    const std::string ui_font_path = resolve_font_path(exe_dir, "Roboto-Medium.ttf");
-    const std::string mono_font_path = resolve_font_path(exe_dir, "Cousine-Regular.ttf");
+    const std::string ui_font_path = resolve_preferred_ui_font(exe_dir);
+    const std::string mono_font_path = resolve_preferred_mono_font(exe_dir);
     const bool has_ui_ttf = !ui_font_path.empty();
     const bool has_mono_ttf = !mono_font_path.empty();
+    static constexpr ImWchar kUiGlyphRanges[] = {
+        0x0020, 0x00FF, // Basic Latin + Latin-1 Supplement (includes middle dot '·' & umlauts)
+        0x2013, 0x2022, // En-dash, Em-dash ('—'), Quotes, Bullet
+        0,
+    };
     for (int t = 0; t < aethel_groove::GrooveApp::kNumUiScales; ++t) {
         const float sc_val = aethel_groove::GrooveApp::kUiScaleValues[t];
         ImFontConfig cfg{};
@@ -434,32 +491,38 @@ int main(int argc, char** argv) {
         cfg.OversampleV = 2;
         cfg.PixelSnapH = true;
         if (has_ui_ttf) {
-            ui_fonts[t] = io.Fonts->AddFontFromFileTTF(ui_font_path.c_str(), std::round(15.5f * sc_val), &cfg);
+            ui_fonts[t] = io.Fonts->AddFontFromFileTTF(
+                ui_font_path.c_str(), std::round(14.0f * sc_val * font_raster_scale), &cfg, kUiGlyphRanges);
         } else {
             ui_fonts[t] = io.Fonts->AddFontDefault();
         }
         if (has_mono_ttf) {
-            mono_fonts[t] = io.Fonts->AddFontFromFileTTF(mono_font_path.c_str(), std::round(15.0f * sc_val), &cfg);
+            mono_fonts[t] = io.Fonts->AddFontFromFileTTF(
+                mono_font_path.c_str(), std::round(13.5f * sc_val * font_raster_scale), &cfg, kUiGlyphRanges);
         } else {
             mono_fonts[t] = ui_fonts[t];
         }
     }
+    io.FontGlobalScale = 1.0f / font_raster_scale;
 
     aethel_groove::GrooveApp app;
-    app.apply_ui_scale_cb = [&io, &ui_fonts, &mono_fonts, &app](int tier) {
+    app.apply_ui_scale_cb = [&io, &ui_fonts, &mono_fonts, &app, font_raster_scale](int tier) {
         const int idx = std::clamp(tier, 0, aethel_groove::GrooveApp::kNumUiScales - 1);
         const float sc_val = aethel_groove::GrooveApp::kUiScaleValues[idx];
         audio_core::ui::apply_architect_desk_theme(sc_val);
         if (ui_fonts[idx]) io.FontDefault = ui_fonts[idx];
         app.mono_font = mono_fonts[idx];
+        io.FontGlobalScale = 1.0f / font_raster_scale;
     };
 
-    // Load saved UI zoom tier OR auto-select comfortable tier from OS HiDPI scale!
+    // Load saved UI zoom tier OR auto-select comfortable tier (NEVER double-scale on Wayland!)
     if (!app.load_ui_prefs()) {
-        int auto_tier = 1; // 100% crisp 15.5px Roboto on standard 1080p
-        if (monitor_dpi >= 1.75f) auto_tier = 4;      // 150%
-        else if (monitor_dpi >= 1.35f) auto_tier = 3; // 130%
-        else if (monitor_dpi >= 1.10f) auto_tier = 2; // 115%
+        int auto_tier = aethel_groove::GrooveApp::kDefaultUiScaleIdx; // 100% crisp 14px studio baseline
+        if (!is_wayland_session && fb_scale <= 1.05f) {
+            if (monitor_dpi >= 1.75f) auto_tier = 5;      // 150%
+            else if (monitor_dpi >= 1.35f) auto_tier = 4; // 130%
+            else if (monitor_dpi >= 1.12f) auto_tier = 3; // 115%
+        }
         app.ui_scale_idx = auto_tier;
         app.ui_scale = aethel_groove::GrooveApp::kUiScaleValues[auto_tier];
         // On compact screens (< 1280px), start with Matrix tucked so the stage is immediately wide
@@ -654,7 +717,7 @@ int main(int argc, char** argv) {
                 } else if (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract)) {
                     app.set_ui_scale_index(app.ui_scale_idx - 1);
                 } else if (ImGui::IsKeyPressed(ImGuiKey_0) || ImGui::IsKeyPressed(ImGuiKey_Keypad0)) {
-                    app.set_ui_scale_index(1);
+                    app.set_ui_scale_index(aethel_groove::GrooveApp::kDefaultUiScaleIdx);
                 }
             } else if (io.KeyShift && !io.KeyCtrl && !io.KeyAlt) {
                 if (ImGui::IsKeyPressed(ImGuiKey_F1))       app.transpose_scope(active_ch, -1, false, false, true);
@@ -721,50 +784,62 @@ int main(int argc, char** argv) {
         ImGui::Begin("##AethelGrooveRoot", nullptr, root_flags);
 
         // ====================================================================
-        // RESPONSIVE 2-ROW ARCHITECTURAL TOP BAR (Zero Clipping on Any Screen!)
-        //   Row 1: Transport (PLAY, REC, PANIC, BPM, Swing, Steps, Scale) + Zoom/Save/Load/?
-        //   Row 2: Big Hero 6-Tab Navigation (FL RACK..MIXER) + Left/Right Dock Toggles
+        // CALM 2-ROW ARCHITECTURAL TOP BAR (Clean Labels, Right-Aligned Utility & Panels)
         // ====================================================================
         const float hh = app.hero_btn_h();
         const float rh = app.btn_h();
         const float win_w = ImGui::GetContentRegionAvail().x;
-        const bool compact_w = (win_w < app.sc(1040.0f));
+        const bool compact_w = (win_w < app.sc(980.0f));
+        const float pad_x = ImGui::GetStyle().FramePadding.x;
+        const float win_pad_x = ImGui::GetStyle().WindowPadding.x;
+        auto measure_btn = [&](const char* txt) -> float {
+            return ImGui::CalcTextSize(txt).x + pad_x * 2.0f;
+        };
 
-        // --- TOP BAR ROW 1: TRANSPORT & GLOBAL ---
+        // --- TOP BAR ROW 1: TRANSPORT & TEMPO (left) | ZOOM / SAVE / LOAD / ? (right) ---
         const bool was_playing = app.is_playing;
         if (was_playing) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.64f, 0.34f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.34f, 0.96f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.20f, 0.27f, 0.94f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button(was_playing ? "STOP [SPACE]" : "PLAY [SPACE]", ImVec2(0.0f, hh))) {
+        if (ImGui::Button(was_playing ? "Stop" : "Play", ImVec2(app.sc(64.0f), hh))) {
             app.set_playing(!was_playing);
         }
-        if (was_playing) ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play / Stop Transport [Space]");
 
-        ImGui::SameLine(0.0f, app.sc(5.0f));
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool was_rec = app.rec_armed;
         if (was_rec) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.18f, 0.20f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.82f, 0.22f, 0.24f, 0.94f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button(was_rec ? "EDIT [ESC]: ON" : "EDIT [ESC]", ImVec2(0.0f, hh))) {
+        if (ImGui::Button(was_rec ? "Edit · Rec" : "Edit", ImVec2(was_rec ? 0.0f : app.sc(58.0f), hh))) {
             app.rec_armed = !was_rec;
         }
         if (was_rec) ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Renoise Edit/Rec Mode (ESC or F9)\nON: Keys write notes/slices into Tracker & FL slots (live rec when playing)\nOFF: Jam/Preview freely without editing pattern");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Renoise Edit / Rec Mode [ESC or F9]\nON: Keyboard writes notes/slices (live rec when playing)\nOFF: Jam freely without modifying pattern");
 
-        ImGui::SameLine(0.0f, app.sc(5.0f));
-        if (ImGui::Button("Panic [S-ESC]", ImVec2(0.0f, hh))) {
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        if (ImGui::Button("Panic", ImVec2(0.0f, hh))) {
             app.panic_stop_all_voices(false);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click-free Audio Panic (Shift+ESC or Ctrl+Space): stop all ringing samples & synth tails");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click-free Audio Panic [Shift+ESC or Ctrl+Space]: stop all ringing voices & tails");
 
-        ImGui::SameLine(0.0f, app.sc(10.0f));
-        ImGui::SetNextItemWidth(app.sc(102.0f));
-        if (ImGui::DragFloat("##bpm", &app.bpm, 0.25f, 40.0f, 240.0f, "BPM %.1f")) {
+        // Match vertical FramePadding of DragFloat / SliderFloat to exact Row 1 button height `hh`!
+        const float row1_pad_y = std::max(2.0f, std::floor((hh - ImGui::GetFontSize()) * 0.5f));
+
+        ImGui::SameLine(0.0f, app.sc(14.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad_x, row1_pad_y));
+        ImGui::SetNextItemWidth(app.sc(96.0f));
+        if (ImGui::DragFloat("##bpm", &app.bpm, 0.25f, 40.0f, 240.0f, "%.1f BPM")) {
             app.bpm = std::clamp(app.bpm, 40.0f, 240.0f);
             app.mixer.clock().set_bpm(app.bpm);
         }
+        ImGui::PopStyleVar();
         if (ImGui::IsItemHovered() && (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
             ImGui::OpenPopup("##BpmTypePopup");
         }
@@ -822,12 +897,14 @@ int main(int argc, char** argv) {
         }
 
         ImGui::SameLine(0.0f, app.sc(6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad_x, row1_pad_y));
         ImGui::SetNextItemWidth(app.sc(78.0f));
         float swing_pct = app.swing * 100.0f;
         if (ImGui::SliderFloat("##swg", &swing_pct, 0.0f, 75.0f, "Swg %.0f%%")) {
             app.swing = swing_pct * 0.01f;
             app.sync_swing_meta();
         }
+        ImGui::PopStyleVar();
         if (ImGui::IsItemHovered()) {
             app.set_hover_dial("Swing", [](aethel_groove::GrooveApp& a, int d) -> std::string {
                 a.swing = std::clamp(a.swing + 0.02f * static_cast<float>(d), 0.0f, 0.75f);
@@ -887,57 +964,64 @@ int main(int argc, char** argv) {
             ImGui::EndPopup();
         }
 
-        // Right group of Row 1: UI Zoom [A- | 100% | A+] + Save + Load + ?
-        if (!compact_w) {
-            ImGui::SameLine(0.0f, app.sc(12.0f));
-        }
-        if (ImGui::Button("A-", ImVec2(app.sc(32.0f), hh))) {
-            app.set_ui_scale_index(app.ui_scale_idx - 1);
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Smaller UI (Ctrl + -)");
-        ImGui::SameLine(0.0f, 2.0f);
-        if (ImGui::Button(aethel_groove::GrooveApp::kUiScaleLabels[app.ui_scale_idx], ImVec2(0.0f, hh))) {
-            ImGui::OpenPopup("##UiScalePopup");
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("UI Size / Touch Comfort (Ctrl+ / Ctrl- / Ctrl+0)");
-        if (ImGui::BeginPopup("##UiScalePopup")) {
-            ImGui::TextDisabled("UI SCALE (MULTI-DEVICE)");
-            ImGui::Separator();
-            const char* tier_desc[5] = {
-                "90%  - Compact (720p)",
-                "100% - Standard (1080p)",
-                "115% - Comfort (Laptop)",
-                "130% - Large (HiDPI / Relaxed)",
-                "150% - Touch / 4K / Couch"
-            };
-            for (int t = 0; t < aethel_groove::GrooveApp::kNumUiScales; ++t) {
-                if (ImGui::Selectable(tier_desc[t], app.ui_scale_idx == t, 0, ImVec2(0.0f, app.sm_btn_h()))) {
-                    app.set_ui_scale_index(t);
+        // Right-aligned utility cluster on Row 1: [100%] [Save] [Load] [?]
+        {
+            const char* zoom_lbl = aethel_groove::GrooveApp::kUiScaleLabels[app.ui_scale_idx];
+            const float util_w = measure_btn(zoom_lbl) + measure_btn("Save") + measure_btn("Load") +
+                                 app.sc(28.0f) + app.sc(4.0f) * 3.0f;
+            const float target_x = win_pad_x + win_w - util_w;
+            if (!compact_w && target_x > ImGui::GetCursorPosX() + app.sc(14.0f)) {
+                ImGui::SameLine(target_x);
+            } else {
+                ImGui::SameLine(0.0f, app.sc(10.0f));
+            }
+            if (ImGui::Button(zoom_lbl, ImVec2(0.0f, hh))) {
+                ImGui::OpenPopup("##UiScalePopup");
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("UI Scale (Ctrl+ / Ctrl- / Ctrl+0)");
+            if (ImGui::BeginPopup("##UiScalePopup")) {
+                ImGui::TextDisabled("UI SCALE");
+                ImGui::Separator();
+                if (ImGui::Button("A-  Smaller", ImVec2(app.sc(92.0f), app.sm_btn_h()))) {
+                    app.set_ui_scale_index(app.ui_scale_idx - 1);
+                }
+                ImGui::SameLine(0.0f, app.sc(4.0f));
+                if (ImGui::Button("A+  Larger", ImVec2(app.sc(92.0f), app.sm_btn_h()))) {
+                    app.set_ui_scale_index(app.ui_scale_idx + 1);
+                }
+                ImGui::Separator();
+                const char* tier_desc[6] = {
+                    "80%  - Studio Compact (Wayland 1.25x)",
+                    "90%  - Crisp Laptop",
+                    "100% - Standard Studio",
+                    "115% - Comfort",
+                    "130% - Large / Relaxed",
+                    "150% - Touch / 4K"
+                };
+                for (int t = 0; t < aethel_groove::GrooveApp::kNumUiScales; ++t) {
+                    if (ImGui::Selectable(tier_desc[t], app.ui_scale_idx == t, 0, ImVec2(0.0f, app.sm_btn_h()))) {
+                        app.set_ui_scale_index(t);
+                    }
+                }
+                ImGui::EndPopup();
+            }
+
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            if (ImGui::Button("Save", ImVec2(0.0f, hh))) {
+                if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
+                    app.status_banner = "Saved kit -> " + aethel_groove::GrooveApp::default_kit_path();
                 }
             }
-            ImGui::EndPopup();
-        }
-        ImGui::SameLine(0.0f, 2.0f);
-        if (ImGui::Button("A+", ImVec2(app.sc(32.0f), hh))) {
-            app.set_ui_scale_index(app.ui_scale_idx + 1);
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Larger UI (Ctrl + +)");
-
-        ImGui::SameLine(0.0f, app.sc(8.0f));
-        if (ImGui::Button("Save", ImVec2(0.0f, hh))) {
-            if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                app.status_banner = "Saved kit -> " + aethel_groove::GrooveApp::default_kit_path();
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            if (ImGui::Button("Load", ImVec2(0.0f, hh))) {
+                if (app.load_kit(aethel_groove::GrooveApp::default_kit_path())) {
+                    app.status_banner = "Reloaded saved kit.";
+                }
             }
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            if (ImGui::Button("?", ImVec2(app.sc(28.0f), hh))) ImGui::OpenPopup("##ShortcutsPopup");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard Shortcuts (Renoise-Style)");
         }
-        ImGui::SameLine(0.0f, app.sc(4.0f));
-        if (ImGui::Button("Load", ImVec2(0.0f, hh))) {
-            if (app.load_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                app.status_banner = "Reloaded saved kit.";
-            }
-        }
-        ImGui::SameLine(0.0f, app.sc(4.0f));
-        if (ImGui::Button("?", ImVec2(app.sc(32.0f), hh))) ImGui::OpenPopup("##ShortcutsPopup");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard Shortcuts (Renoise-Style)");
         if (ImGui::BeginPopup("##ShortcutsPopup")) {
             ImGui::TextDisabled("AETHEL GROOVE // KEYBOARD SHORTCUTS (RENOISE-STYLE)");
             ImGui::Separator();
@@ -983,7 +1067,7 @@ int main(int argc, char** argv) {
 
         auto grp_btn = [&](const char* label, bool active, int group, const char* tip) {
             if (active) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.95f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.19f, 0.26f, 0.96f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
             if (ImGui::Button(label, ImVec2(0.0f, rh))) {
@@ -997,42 +1081,27 @@ int main(int argc, char** argv) {
         const auto eff_inst = is_inst ? app.view : app.last_inst_view;
 
         const char* seq_lbl = compact_w
-            ? (last_was_trk ? "SEQ:TRK" : "SEQ:FL")
-            : (last_was_trk ? "SEQUENCER · TRK" : "SEQUENCER · FL");
+            ? (last_was_trk ? "Seq · TRK" : "Seq · FL")
+            : (last_was_trk ? "Sequencer · Tracker" : "Sequencer · FL Rack");
         const char* inst_lbl = compact_w
-            ? (eff_inst == aethel_groove::Perspective::LoopDeck ? "INST:LOOP"
-               : (eff_inst == aethel_groove::Perspective::PhraseEditor ? "INST:PHR"
-                  : (eff_inst == aethel_groove::Perspective::SynthEditor ? "INST:SYN" : "INST:SMP")))
-            : (eff_inst == aethel_groove::Perspective::LoopDeck ? "INSTRUMENT · LOOP DECK"
-               : (eff_inst == aethel_groove::Perspective::PhraseEditor ? "INSTRUMENT · PHRASES"
-                  : (eff_inst == aethel_groove::Perspective::SynthEditor ? "INSTRUMENT · SYNTH" : "INSTRUMENT · SAMPLE")));
-        const char* mod_lbl = compact_w ? "MOD" : "MOD / AUTO";
-        const char* mix_lbl = compact_w ? "MIX" : "MIXER";
+            ? (eff_inst == aethel_groove::Perspective::LoopDeck ? "Inst · Loop"
+               : (eff_inst == aethel_groove::Perspective::PhraseEditor ? "Inst · Phrases"
+                  : (eff_inst == aethel_groove::Perspective::SynthEditor ? "Inst · Synth" : "Inst · Sample")))
+            : (eff_inst == aethel_groove::Perspective::LoopDeck ? "Instrument · Loop Deck"
+               : (eff_inst == aethel_groove::Perspective::PhraseEditor ? "Instrument · Phrases"
+                  : (eff_inst == aethel_groove::Perspective::SynthEditor ? "Instrument · Synth" : "Instrument · Sample")));
+        const char* mod_lbl = compact_w ? "Mod" : "Mod / Auto";
+        const char* mix_lbl = "Mixer";
 
         grp_btn(seq_lbl,  is_seq,  0, "F1: Sequencer (remembers FL Rack or Tracker; press again or TAB to toggle)");
-        ImGui::SameLine(0.0f, app.sc(5.0f));
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         grp_btn(inst_lbl, is_inst, 1, "F2: Instrument (cycles Sample / Loop Deck / Synth / Renoise Phrases)");
-        ImGui::SameLine(0.0f, app.sc(5.0f));
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         grp_btn(mod_lbl,  is_mod,  2, "F3: Modulators & Per-Pattern Automation (press again to toggle)");
-        ImGui::SameLine(0.0f, app.sc(5.0f));
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         grp_btn(mix_lbl,  is_mix,  3, "F4: Architectural CAD Mixer & Master Output");
 
-        if (is_fl) {
-            ImGui::SameLine(0.0f, app.sc(10.0f));
-            const bool was_graph = app.show_graph_editor;
-            if (was_graph) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            }
-            if (ImGui::Button("Graph", ImVec2(0.0f, rh))) {
-                app.show_graph_editor = !was_graph;
-                app.save_ui_prefs();
-            }
-            if (was_graph) ImGui::PopStyleColor(2);
-        }
-
-        // Left & Right Dock Toggles
-        ImGui::SameLine(0.0f, app.sc(12.0f));
+        // Right-aligned Dock & Hardware toggles (clear visual separation from primary navigation!)
         const bool was_mx = app.show_matrix;
         const int live_p = app.live_pattern_index();
         const bool has_qp = app.has_queued_pattern_any();
@@ -1041,11 +1110,43 @@ int main(int argc, char** argv) {
             std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix P%d>P%u",
                           live_p + 1, app.queued_pattern_any() + 1);
         } else {
-            const std::string lp_nm = app.pattern_display_name(live_p, true, 12);
-            std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix [%s]", lp_nm.c_str());
+            const std::string lp_nm = app.pattern_display_name(live_p, true, 10);
+            std::snprintf(mx_lbl, sizeof(mx_lbl), "Matrix · %s", lp_nm.c_str());
+        }
+        const bool hw_open = hw_lab.show_panel;
+        const bool hw_conn = hw_lab.is_connected();
+        const bool fp2_open = fp2.show_panel;
+        const bool fp2_conn = fp2.is_connected();
+        const char* hw_lbl = hw_conn ? "HW · On" : "HW";
+        const char* fp_lbl = fp2_conn ? "FP2 · On" : "FP2";
+
+        {
+            float dock_w = measure_btn(mx_lbl) + measure_btn("Samples") + measure_btn("Inspector") +
+                           measure_btn(hw_lbl) + measure_btn(fp_lbl) + app.sc(4.0f) * 4.0f;
+            if (is_fl) dock_w += measure_btn("Graph") + app.sc(8.0f);
+            const float target_x = win_pad_x + win_w - dock_w;
+            if (!compact_w && target_x > ImGui::GetCursorPosX() + app.sc(16.0f)) {
+                ImGui::SameLine(target_x);
+            } else {
+                ImGui::SameLine(0.0f, app.sc(12.0f));
+            }
+        }
+
+        if (is_fl) {
+            const bool was_graph = app.show_graph_editor;
+            if (was_graph) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button("Graph", ImVec2(0.0f, rh))) {
+                app.show_graph_editor = !was_graph;
+                app.save_ui_prefs();
+            }
+            if (was_graph) ImGui::PopStyleColor(2);
+            ImGui::SameLine(0.0f, app.sc(8.0f));
         }
         if (was_mx) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
         const ImVec2 mx_p0 = ImGui::GetCursorScreenPos();
@@ -1059,15 +1160,15 @@ int main(int argc, char** argv) {
         if (live_pcol >= 0 && live_pcol < aethel_groove::kNumCadColors) {
             const auto& pc = aethel_groove::kCadPalette[live_pcol];
             ImGui::GetWindowDrawList()->AddRectFilled(
-                ImVec2(mx_p0.x + 1.0f, mx_p0.y + 2.0f),
-                ImVec2(mx_p0.x + app.sc(4.0f), mx_p0.y + rh - 2.0f),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(pc.r, pc.g, pc.b, 0.98f)), 1.0f);
+                ImVec2(mx_p0.x + 1.0f, mx_p0.y + 3.0f),
+                ImVec2(mx_p0.x + app.sc(3.5f), mx_p0.y + rh - 3.0f),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(pc.r, pc.g, pc.b, 0.95f)), 1.5f);
         }
 
         ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool was_browser = app.show_browser;
         if (was_browser) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
         if (ImGui::Button("Samples", ImVec2(0.0f, rh))) {
@@ -1079,7 +1180,7 @@ int main(int argc, char** argv) {
         ImGui::SameLine(0.0f, app.sc(4.0f));
         const bool was_insp = app.show_inspector;
         if (was_insp) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
         if (ImGui::Button("Inspector", ImVec2(0.0f, rh))) {
@@ -1088,40 +1189,36 @@ int main(int argc, char** argv) {
         }
         if (was_insp) ImGui::PopStyleColor(2);
 
-        ImGui::SameLine(0.0f, app.sc(6.0f));
-        const bool hw_open = hw_lab.show_panel;
-        const bool hw_conn = hw_lab.is_connected();
+        ImGui::SameLine(0.0f, app.sc(4.0f));
         if (hw_conn) {
-            ImGui::PushStyleColor(ImGuiCol_Button, hw_open ? ImVec4(0.12f, 0.58f, 0.34f, 0.96f) : ImVec4(0.14f, 0.46f, 0.28f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Button, hw_open ? ImVec4(0.14f, 0.54f, 0.34f, 0.94f) : ImVec4(0.16f, 0.44f, 0.29f, 0.84f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         } else if (hw_open) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button(hw_conn ? "HW LAB ●" : "HW LAB", ImVec2(0.0f, rh))) {
+        if (ImGui::Button(hw_lbl, ImVec2(0.0f, rh))) {
             hw_lab.show_panel = !hw_open;
         }
         if (hw_conn || hw_open) ImGui::PopStyleColor(2);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Bidirectional BeatStep & Hardware Prototype Lab\nTest FULL DESK 16, AETHEL ONE (1-Dial), 3-KNOB + ARROWS & 4-KNOB POCKET live!");
+            ImGui::SetTooltip("Bidirectional BeatStep & Hardware Prototype Lab");
         }
 
         ImGui::SameLine(0.0f, app.sc(4.0f));
-        const bool fp2_open = fp2.show_panel;
-        const bool fp2_conn = fp2.is_connected();
         if (fp2_conn) {
-            ImGui::PushStyleColor(ImGuiCol_Button, fp2_open ? ImVec4(0.08f, 0.56f, 0.50f, 0.96f) : ImVec4(0.10f, 0.44f, 0.40f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Button, fp2_open ? ImVec4(0.10f, 0.52f, 0.48f, 0.94f) : ImVec4(0.12f, 0.42f, 0.39f, 0.84f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         } else if (fp2_open) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.25f, 0.33f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        if (ImGui::Button(fp2_conn ? "FP2 ●" : "FP2", ImVec2(0.0f, rh))) {
+        if (ImGui::Button(fp_lbl, ImVec2(0.0f, rh))) {
             fp2.show_panel = !fp2_open;
         }
         if (fp2_conn || fp2_open) ImGui::PopStyleColor(2);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Native Bidirectional PreSonus FaderPort V2\n100mm Motorized Fader + Live Automation + 25 Buttons + CAD RGB Track LEDs!");
+            ImGui::SetTooltip("Native Bidirectional PreSonus FaderPort V2");
         }
 
         ImGui::Separator();

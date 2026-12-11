@@ -951,19 +951,20 @@ struct GrooveApp {
     std::vector<std::filesystem::path> browser_search_results;
     std::string status_banner{"SPACE: Play | ESC: Stop Voices | Ctrl+F11/F12: -/+Oct | TAB/F1-F6: Views | ?: Keys"};
 
-    // Multi-Device Ergonomic UI Scale (90% .. 150% razor-sharp pre-baked TrueType tiers!)
-    static constexpr int kNumUiScales = 5;
-    static constexpr float kUiScaleValues[kNumUiScales] = {0.90f, 1.00f, 1.15f, 1.30f, 1.50f};
-    static constexpr const char* kUiScaleLabels[kNumUiScales] = {"90%", "100%", "115%", "130%", "150%"};
-    int ui_scale_idx{1};
+    // Multi-Device Ergonomic UI Scale (80% .. 150% razor-sharp HiDPI pre-baked TrueType tiers!)
+    static constexpr int kNumUiScales = 6;
+    static constexpr int kDefaultUiScaleIdx = 2; // 100%
+    static constexpr float kUiScaleValues[kNumUiScales] = {0.80f, 0.90f, 1.00f, 1.15f, 1.30f, 1.50f};
+    static constexpr const char* kUiScaleLabels[kNumUiScales] = {"80%", "90%", "100%", "115%", "130%", "150%"};
+    int ui_scale_idx{kDefaultUiScaleIdx};
     float ui_scale{1.0f};
-    void* mono_font{nullptr}; // Optional Cousine monospace ImFont* for crisp Tracker alignment
+    void* mono_font{nullptr}; // Crisp monospace ImFont* for Tracker & numeric alignment
     std::function<void(int)> apply_ui_scale_cb;
 
     [[nodiscard]] float sc(float px) const noexcept { return std::round(px * ui_scale); }
-    [[nodiscard]] float sm_btn_h() const noexcept { return std::round(24.0f * ui_scale); }
-    [[nodiscard]] float btn_h() const noexcept { return std::round(28.0f * ui_scale); }
-    [[nodiscard]] float hero_btn_h() const noexcept { return std::round(34.0f * ui_scale); }
+    [[nodiscard]] float sm_btn_h() const noexcept { return std::round(23.0f * ui_scale); }
+    [[nodiscard]] float btn_h() const noexcept { return std::round(26.0f * ui_scale); }
+    [[nodiscard]] float hero_btn_h() const noexcept { return std::round(29.0f * ui_scale); }
 
     static std::string ui_prefs_path() {
         return (std::filesystem::path(config_dir_path()) / "ui_prefs.txt").string();
@@ -971,7 +972,7 @@ struct GrooveApp {
 
     void save_ui_prefs() const {
         std::ostringstream out;
-        out << "AETHEL_UI_PREFS_V1\n";
+        out << "AETHEL_UI_PREFS_V2\n";
         out << "UI_SCALE_IDX " << ui_scale_idx << "\n";
         out << "SHOW_MATRIX " << (show_matrix ? 1 : 0) << "\n";
         out << "SHOW_INSPECTOR " << (show_inspector ? 1 : 0) << "\n";
@@ -983,7 +984,10 @@ struct GrooveApp {
         std::ifstream in(ui_prefs_path());
         if (!in.is_open()) return false;
         std::string hdr;
-        if (!std::getline(in, hdr) || hdr != "AETHEL_UI_PREFS_V1") return false;
+        if (!std::getline(in, hdr)) return false;
+        const bool is_v1 = (hdr == "AETHEL_UI_PREFS_V1");
+        const bool is_v2 = (hdr == "AETHEL_UI_PREFS_V2");
+        if (!is_v1 && !is_v2) return false;
         std::string line;
         bool got_scale = false;
         while (std::getline(in, line)) {
@@ -991,8 +995,9 @@ struct GrooveApp {
             std::string tag;
             iss >> tag;
             if (tag == "UI_SCALE_IDX") {
-                int idx = 1;
+                int idx = kDefaultUiScaleIdx;
                 if (iss >> idx) {
+                    if (is_v1) idx += 1; // V1 started at 90% (idx 0); V2 adds 80% at idx 0
                     ui_scale_idx = std::clamp(idx, 0, kNumUiScales - 1);
                     ui_scale = kUiScaleValues[ui_scale_idx];
                     got_scale = true;

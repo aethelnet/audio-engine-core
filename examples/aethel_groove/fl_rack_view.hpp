@@ -255,36 +255,24 @@ inline void render_fl_rack_view(GrooveApp& app) {
 
     const bool fl_edit_armed = app.rec_armed;
     if (fl_edit_armed) {
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.86f, 0.18f, 0.20f, 0.92f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 2.2f);
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.82f, 0.22f, 0.24f, 0.78f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.5f);
     }
     ImGui::BeginChild("##FlRackContainer", ImVec2(0, 0), true);
 
     const uint32_t live_step = app.is_playing ? app.live_step_index() : 9999u;
 
-    const float pad_h = app.sc(36.0f);
-    const float aud_w = app.sc(30.0f);
-    const float ms_w = app.sc(24.0f);
-    const float name_w = app.sc(132.0f);
-    const float gain_w = app.sc(50.0f);
+    const float pad_h = app.sc(34.0f);
+    const float aud_w = app.sc(28.0f);
+    const float ms_w = app.sc(23.0f);
+    const float name_w = app.sc(128.0f);
+    const float gain_w = app.sc(48.0f);
     const float left_col_w = app.sc(7.0f) + app.sc(3.0f) + aud_w + app.sc(4.0f) + ms_w + app.sc(3.0f) + ms_w + app.sc(3.0f) + ms_w + app.sc(5.0f) + name_w + app.sc(5.0f) + gain_w;
 
-    // Unified 1-Line Sequencer Toolbar ([FL | TRK] + [Time Sig / Steps] + [EDIT ESC] + [Select] + [Shift <>])
+    // Unified 1-Line Sequencer Toolbar ([FL | TRK] + [Time Sig / Steps] + [Select] + [Shift <>])
     {
         render_sequencer_mode_and_meter_bar(app, "##FlMeterPopup");
         ImGui::SameLine(0.0f, app.sc(8.0f));
-        if (fl_edit_armed) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.86f, 0.18f, 0.20f, 0.94f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-        }
-        if (ImGui::Button(fl_edit_armed ? "EDIT [ESC]: ON" : "JAM [ESC]", ImVec2(0.0f, app.sm_btn_h()))) {
-            app.rec_armed = !fl_edit_armed;
-        }
-        if (fl_edit_armed) ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("ESC: Toggle Keyboard Step Entry!\nON: Click any slot & type Z..M/Q..U to enter notes/slices (auto-advances!)\nOFF: Jam freely without editing (or hold Alt+Key for quick pitch-lock)");
-        }
-        ImGui::SameLine(0.0f, app.sc(5.0f));
         const bool was_sel_mode = app.fl_select_mode;
         if (was_sel_mode) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));

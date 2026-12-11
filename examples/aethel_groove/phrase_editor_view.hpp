@@ -35,24 +35,25 @@ inline void render_instrument_subtab_bar(GrooveApp& app, Perspective current) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     };
 
-    tab_pill("SAMPLE", Perspective::SampleEditor, ImVec4(0.12f, 0.38f, 0.85f, 0.94f),
+    const ImVec4 calm_active(0.16f, 0.20f, 0.27f, 0.96f);
+    tab_pill("Sample", Perspective::SampleEditor, calm_active,
              "Sample Editor: Waveform, Region, Slicing, SFZ Workbench & WSOLA");
-    ImGui::SameLine(0.0f, app.sc(2.0f));
+    ImGui::SameLine(0.0f, app.sc(3.0f));
 
     char ld_lbl[32];
-    std::snprintf(ld_lbl, sizeof(ld_lbl), ld_on ? "LOOP DECK ●" : "LOOP DECK");
-    tab_pill(ld_lbl, Perspective::LoopDeck, ImVec4(0.08f, 0.56f, 0.50f, 0.95f),
+    std::snprintf(ld_lbl, sizeof(ld_lbl), ld_on ? "Loop Deck · On" : "Loop Deck");
+    tab_pill(ld_lbl, Perspective::LoopDeck, ld_on ? ImVec4(0.08f, 0.50f, 0.45f, 0.95f) : calm_active,
              "Dedicated Long-Sample & Loop Deck: Playhead-Follow, Non-Destructive Slice Re-Arranger & Phase Slip-Shift");
-    ImGui::SameLine(0.0f, app.sc(2.0f));
+    ImGui::SameLine(0.0f, app.sc(3.0f));
 
-    tab_pill("SYNTH", Perspective::SynthEditor, ImVec4(0.12f, 0.38f, 0.85f, 0.94f),
+    tab_pill("Synth", Perspective::SynthEditor, calm_active,
              "PolyBLEP / WASM3 / SFZ Instrument Synthesizer");
-    ImGui::SameLine(0.0f, app.sc(2.0f));
+    ImGui::SameLine(0.0f, app.sc(3.0f));
 
     char ph_lbl[32];
-    if (act_pid > 0) std::snprintf(ph_lbl, sizeof(ph_lbl), "PHRASES Z%02u", static_cast<unsigned>(act_pid));
-    else std::snprintf(ph_lbl, sizeof(ph_lbl), "PHRASES");
-    tab_pill(ph_lbl, Perspective::PhraseEditor, ImVec4(0.48f, 0.32f, 0.78f, 0.95f),
+    if (act_pid > 0) std::snprintf(ph_lbl, sizeof(ph_lbl), "Phrases · Z%02u", static_cast<unsigned>(act_pid));
+    else std::snprintf(ph_lbl, sizeof(ph_lbl), "Phrases");
+    tab_pill(ph_lbl, Perspective::PhraseEditor, (act_pid > 0) ? ImVec4(0.42f, 0.28f, 0.68f, 0.95f) : calm_active,
              "Renoise-Style Phrases (Sequencer im Sequencer): Own LPB, Length, Polyrhythms, Key-Tracking & Slice Chops");
 }
 
