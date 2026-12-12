@@ -3,6 +3,7 @@
 #include "groove_state.hpp"
 #include "mod_tab_view.hpp"
 #include "pattern_matrix_view.hpp"
+#include "universal_midi_host.hpp"
 #include "imgui.h"
 
 #include <array>
@@ -217,7 +218,7 @@ inline void render_sample_browser(GrooveApp& app) {
 // ============================================================================
 // RIGHT VERTICAL CHANNEL INSPECTOR (Responsive Scaled Properties Panel)
 // ============================================================================
-inline void render_right_inspector(GrooveApp& app) {
+inline void render_right_inspector(GrooveApp& app, UniversalMidiHost* midi_host = nullptr) {
     ImGui::BeginChild("##CadRightInspector", ImVec2(0.0f, 0.0f), true);
 
     auto& ch = app.channels[app.selected_ch];
@@ -405,6 +406,7 @@ inline void render_right_inspector(GrooveApp& app) {
         }
         const float fc_bn = std::log(std::max(40.0f, fc) / 40.0f) / std::log(16000.0f / 40.0f);
         const float fc_en = std::log(std::max(40.0f, ch.ode_lpg->eff_cutoff_hz()) / 40.0f) / std::log(16000.0f / 40.0f);
+        if (midi_host) midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::SelOdeCutoff, 0}, "cut", false);
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::OdeCutoff), fc_bn, fc_en, "##mod_cut");
 
         ImGui::TextDisabled("ODE Drive / Resonance");
@@ -424,6 +426,7 @@ inline void render_right_inspector(GrooveApp& app) {
                 char b[48]; std::snprintf(b, sizeof(b), "ODE Drive %.0f%%", v * 100.0f); return b;
             });
         }
+        if (midi_host) midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::SelOdeDrive, 0}, "drv", false);
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::OdeDrive), ode_drv, ch.ode_lpg->eff_drive(), "##mod_drv");
 
         ImGui::TextDisabled("Buchla Vactrol Dark Memory");
@@ -443,6 +446,7 @@ inline void render_right_inspector(GrooveApp& app) {
                 char b[48]; std::snprintf(b, sizeof(b), "Dark Memory %.0f%%", v * 100.0f); return b;
             });
         }
+        if (midi_host) midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::SelDarkMemory, 0}, "mem", false);
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::DarkMemory), mem, ch.ode_lpg->eff_memory(), "##mod_mem");
 
         if (cur_mode == 4) {
@@ -472,6 +476,7 @@ inline void render_right_inspector(GrooveApp& app) {
                 char b[48]; std::snprintf(b, sizeof(b), "PurestDrive %.0f%%", v * 100.0f); return b;
             });
         }
+        if (midi_host) midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::SelPurestDrive, 0}, "pdrv", false);
         attach_cross_mod_overlay(app, *ch.ode_lpg, static_cast<int>(ModDst::PurestDrive), pdrv, ch.ode_lpg->eff_purest_drive(), "##mod_pdrv");
         ImGui::Spacing();
     }
@@ -696,6 +701,12 @@ inline void render_right_inspector(GrooveApp& app) {
                         });
                     }
                     if (p < 4) {
+                        if (midi_host) {
+                            const auto wk = static_cast<MidiTargetKind>(static_cast<int>(MidiTargetKind::SelWasmP1) + p);
+                            char ml_id[16];
+                            std::snprintf(ml_id, sizeof(ml_id), "wp%d", p);
+                            midi_host->attach_slider_learn(app, MidiTarget{wk, 0}, ml_id, false);
+                        }
                         char m_id[24];
                         std::snprintf(m_id, sizeof(m_id), "##mod_wp%d", p);
                         attach_cross_mod_overlay(app, *ch.ode_lpg,

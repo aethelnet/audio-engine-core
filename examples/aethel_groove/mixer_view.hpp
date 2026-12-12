@@ -2,6 +2,7 @@
 
 #include "groove_state.hpp"
 #include "pattern_matrix_view.hpp"
+#include "universal_midi_host.hpp"
 #include "imgui.h"
 
 #include <cmath>
@@ -69,7 +70,7 @@ inline void draw_cad_stereo_meter(const char* id, float peak_l, float peak_r,
     draw_bar(p0.x + pad * 2.0f + bar_w, peak_r, rms_r);
 }
 
-inline void render_mixer_view(GrooveApp& app) {
+inline void render_mixer_view(GrooveApp& app, UniversalMidiHost* midi_host = nullptr) {
     ImGui::BeginChild("##CadMixerRoot", ImVec2(0, 0), true);
 
     const float sh = app.sm_btn_h();
@@ -336,6 +337,10 @@ inline void render_mixer_view(GrooveApp& app) {
         if (ImGui::SliderFloat("##pan", &pan, -1.0f, 1.0f, pan_lbl)) {
             ch.track->set_pan(pan);
         }
+        if (midi_host) {
+            char pid[16]; std::snprintf(pid, sizeof(pid), "pan%d", c);
+            midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::FixedTrackPan, c}, pid, false);
+        }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             ch.track->set_pan(0.0f);
         }
@@ -369,6 +374,10 @@ inline void render_mixer_view(GrooveApp& app) {
         float gain = ch.track->gain();
         if (ImGui::VSliderFloat("##fader", ImVec2(fader_w, fader_h), &gain, 0.0f, 1.4f, "")) {
             ch.track->set_gain(gain);
+        }
+        if (midi_host) {
+            char fid[16]; std::snprintf(fid, sizeof(fid), "vol%d", c);
+            midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::FixedTrackVol, c}, fid, false);
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             ch.track->set_gain(1.0f);
@@ -820,6 +829,7 @@ inline void render_mixer_view(GrooveApp& app) {
     if (ImGui::SliderFloat("##TwoBusMorph", &morph_pct, 0.0f, 100.0f, m_lbl)) {
         app.apply_two_bus_morph(morph_pct * 0.01f);
     }
+    if (midi_host) midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::TwoBusMorph, 0}, "2bmorph", true);
     if (ImGui::IsItemHovered()) {
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) app.recall_two_bus_snapshot(0);
         ImGui::SetTooltip("Big Dial on 2-Bus Page smoothly morphs A -> B -> C -> D!");
@@ -841,6 +851,7 @@ inline void render_mixer_view(GrooveApp& app) {
     if (ImGui::VSliderFloat("##mfader", ImVec2(mf_w, mf_h), &mvol, 0.0f, 1.4f, "")) {
         app.mixer.set_master_volume(mvol);
     }
+    if (midi_host) midi_host->attach_slider_learn(app, MidiTarget{MidiTargetKind::MasterVol, 0}, "mvol", true);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         app.mixer.set_master_volume(0.85f);
     }

@@ -1261,6 +1261,13 @@ public:
         m_phrase_reset_req.store(true, std::memory_order_release);
         trigger_note_off();
     }
+    // RT-Safe Mutable-Grids-Style Quantized Phrase Density Gate (1.0 = full phrase, 0.0 = muted)
+    void set_phrase_density(float d) noexcept {
+        m_phrase_density.store(std::clamp(d, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+    [[nodiscard]] float phrase_density() const noexcept {
+        return m_phrase_density.load(std::memory_order_relaxed);
+    }
 
     bool trigger_manual_raw(uint32_t slice_id, float velocity = 1.0f, float pitch_ratio = 1.0f,
                             bool reverse = false, uint32_t custom_start = 0, uint32_t custom_end = 0) noexcept {
@@ -1865,6 +1872,7 @@ public:
                     }
 
                     const auto& pline = ph.lines[line_idx];
+                    const float ph_density = m_phrase_density.load(std::memory_order_relaxed);
                     for (size_t c = 0; c < PhraseSlotLine::kMaxCols && num_expanded < kMaxPendingTriggers; ++c) {
                         const auto& cn = pline.cols[c];
                         if (!cn.active && !cn.note_off) continue;
@@ -1879,6 +1887,25 @@ public:
                                 push_exp(off);
                             }
                             continue;
+                        }
+
+                        // Mutable-Grids-style quantized salience gate (transparent when ph_density == 1.0f)
+                        if (ph_density < 0.995f) {
+                            if (ph_density <= 0.005f) continue;
+                            const uint32_t lpb_u = std::max<uint32_t>(1u, static_cast<uint32_t>(ph.lpb));
+                            const uint32_t half_u = std::max<uint32_t>(1u, lpb_u / 2u);
+                            float salience = 0.08f;
+                            if (line_idx == 0u) salience = 0.50f;
+                            else if ((line_idx % lpb_u) == 0u) salience = 0.36f;
+                            else if ((line_idx % half_u) == 0u) salience = 0.22f;
+                            salience += 0.42f * std::clamp(cn.velocity, 0.0f, 1.0f);
+                            if (ph.mode == PhraseMode::Direct) {
+                                const int gm = 48 + static_cast<int>(cn.note_offset);
+                                if (gm == 36 || gm == 35 || gm == 38 || gm == 40) salience += 0.14f;
+                            } else if (c == 0u) {
+                                salience += 0.08f;
+                            }
+                            if (salience < (1.0f - ph_density)) continue;
                         }
 
                         if (cn.probability < 100) {
@@ -3303,6 +3330,7 @@ private:
     // RT-Safe Renoise Phrase Bank & Sub-Sequencer Runtime State
     std::array<RtPhrase, kMaxPhrases> m_phrases{};
     std::atomic<uint8_t> m_active_phrase_id{0};
+    std::atomic<float> m_phrase_density{1.0f};
     std::atomic<bool> m_phrase_reset_req{false};
     std::atomic<bool> m_phrase_playing_tel{false};
     bool m_phrase_playing{false};

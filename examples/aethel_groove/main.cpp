@@ -11,6 +11,7 @@
 #include "sound_and_browser.hpp"
 #include "synth_view.hpp"
 #include "tracker_view.hpp"
+#include "universal_midi_host.hpp"
 
 #include "audio_core/ui/theme.hpp"
 #include "backends/desktop/desktop_backend.hpp"
@@ -1057,8 +1058,176 @@ int main(int argc, char** argv) {
                        "Roundtrip preserved WASMFX_RACK stage")) return 1;
         }
 
+        // 7. Universal Plug-and-Play MIDI Host (90% Auto-Profiles, Firmware-Safe Encoders, 1-Click Learn & Gesture-Grids!)
+        {
+            using aethel_groove::UniversalMidiHost;
+            using aethel_groove::MidiProfileKind;
+            using aethel_groove::MidiTarget;
+            using aethel_groove::MidiTargetKind;
+            using aethel_groove::ConnectedMidiDevice;
+            using aethel_groove::GridMode;
+
+            // 7a. Device-name profile auto-detection across major controller families & firmware revisions
+            if (!check(UniversalMidiHost::detect_profile_from_name("Launchpad Mini MK3 LPMiniMK3 MIDI") == MidiProfileKind::LaunchpadMk23, "Detect Launchpad Mini MK3")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("Launchpad S MIDI 1") == MidiProfileKind::LaunchpadClassic, "Detect Launchpad Classic/S")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("APC mini mk2 Control") == MidiProfileKind::AkaiApcMini, "Detect Akai APC Mini MK2")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("Ableton Push 2 User Port") == MidiProfileKind::GridGeneric8x8, "Detect Push/8x8 Grid")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("MPK mini 3 MIDI 1") == MidiProfileKind::AkaiMpkMini, "Detect Akai MPK Mini 3")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("Arturia MiniLab 3 MIDI") == MidiProfileKind::ArturiaKeys, "Detect Arturia MiniLab 3")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("Launchkey Mini MK3 MIDI 1") == MidiProfileKind::NovationLaunchkey, "Detect Novation Launchkey")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("nanoKONTROL2 SLIDER/KNOB") == MidiProfileKind::KorgNanoKontrol, "Detect Korg nanoKONTROL2")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("MIDI Mix MIDI 1") == MidiProfileKind::AkaiMidiMix, "Detect Akai MIDIMix")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("Launch Control XL MIDI 1") == MidiProfileKind::LaunchControlXL, "Detect Launch Control XL")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("X-Touch Mini MCU") == MidiProfileKind::MackieMcu, "Detect Mackie MCU / X-Touch")) return 1;
+            if (!check(UniversalMidiHost::detect_profile_from_name("Generic USB MIDI Keyboard") == MidiProfileKind::GenericMidi, "Detect Generic MIDI fallback")) return 1;
+
+            // 7b. Built-in profile dispatch via inject_midi_message (zero dialogs!)
+            const std::string tmp_midi_cfg = "/tmp/aethel_verify_midi_cfg";
+            std::filesystem::remove_all(tmp_midi_cfg, ec);
+            UniversalMidiHost host;
+            host.init(tmp_midi_cfg);
+
+            auto add_mock = [&](const std::string& nm) -> int {
+                ConnectedMidiDevice d;
+                d.name = nm;
+                d.slug = UniversalMidiHost::make_slug(nm);
+                d.detected_profile = UniversalMidiHost::detect_profile_from_name(nm);
+                d.enabled = true;
+                host.devices.push_back(d);
+                return static_cast<int>(host.devices.size()) - 1;
+            };
+
+            const int i_lp   = add_mock("Launchpad Mini MK3");
+            const int i_apc  = add_mock("APC mini mk2");
+            const int i_mpk  = add_mock("MPK mini 3");
+            const int i_nk2  = add_mock("nanoKONTROL2");
+            const int i_mmix = add_mock("MIDI Mix");
+            const int i_mcu  = add_mock("X-Touch MCU");
+
+            app2.selected_ch = 0;
+            app2.active_pattern = 0;
+            app2.seq_page = 0;
+            const bool step0_before = app2.effective_pattern_for_view(0, 0).steps[0].active;
+            host.inject_midi_message(i_lp, 0x90, 81, 100, app2); // Launchpad MK3 top-left (row 0, col 0) -> toggles Step 0!
+            if (!check(app2.effective_pattern_for_view(0, 0).steps[0].active != step0_before, "Launchpad MK3 toggled Step 0")) return 1;
+            host.inject_midi_message(i_lp, 0xB0, 94, 127, app2); // Top-row CC 94 -> Gesture-Grids Conductor mode
+            if (!check(host.devices[i_lp].grid_mode == GridMode::GestureGrids && host.conductor_enabled, "Launchpad MK3 switched to Gesture-Grids")) return 1;
+
+            host.inject_midi_message(i_apc, 0xB0, 48, 64, app2); // APC Mini fader 1 -> CH1 Vol (~50% of 1.5 = 0.756)
+            host.inject_midi_message(i_apc, 0xB0, 56, 127, app2); // APC Mini master fader -> Master Vol (1.5)
+            if (!check(std::abs(app2.channels[0].track->gain() - (64.0f / 127.0f) * 1.5f) < 0.03f &&
+                       std::abs(app2.mixer.master_volume() - 1.5f) < 0.03f, "APC Mini faders controlled CH1 & Master Vol")) return 1;
+
+            host.inject_midi_message(i_mpk, 0xB0, 70, 120, app2); // MPK Mini Knob 1 -> Selected ODE Cutoff
+            if (!check(app2.channels[0].ode_lpg->cutoff_hz() > 10000.0f, "MPK Mini Knob 1 swept ODE Cutoff")) return 1;
+
+            const bool nk_mute_before = app2.channels[0].track->is_muted();
+            host.inject_midi_message(i_nk2, 0xB0, 0, 100, app2);   // nanoKONTROL2 Fader 1
+            host.inject_midi_message(i_nk2, 0xB0, 48, 127, app2);  // nanoKONTROL2 Mute 1
+            if (!check(app2.channels[0].track->is_muted() != nk_mute_before, "nanoKONTROL2 Mute 1 toggled CH1")) return 1;
+            host.inject_midi_message(i_nk2, 0xB0, 48, 127, app2);  // restore mute
+
+            host.inject_midi_message(i_mmix, 0xB0, 19, 85, app2);  // MIDIMix Fader 1
+            host.inject_midi_message(i_mmix, 0xB0, 62, 64, app2);  // MIDIMix Master Fader
+            if (!check(std::abs(app2.mixer.master_volume() - (64.0f / 127.0f) * 1.5f) < 0.03f, "MIDIMix Master Fader worked")) return 1;
+
+            const bool mcu_mute_before = app2.channels[0].track->is_muted();
+            host.inject_midi_message(i_mcu, 0xE0, 0x00, 0x40, app2); // MCU 14-bit PitchBend Ch0 (8192/16383 = 0.5 -> 0.75)
+            host.inject_midi_message(i_mcu, 0x90, 0x10, 127, app2);  // MCU Mute Ch0
+            if (!check(std::abs(app2.channels[0].track->gain() - 0.75f) < 0.03f &&
+                       app2.channels[0].track->is_muted() != mcu_mute_before, "Mackie MCU 14-bit Fader & Mute worked")) return 1;
+            host.inject_midi_message(i_mcu, 0x90, 0x10, 127, app2);  // restore mute
+
+            // 7c. 1-Click MIDI Learn capture + Save/Load persistence roundtrip + Firmware-Safe Auto Relative Encoder detection!
+            host.arm_learn(MidiTarget{MidiTargetKind::SelOdeDrive, 0});
+            host.inject_midi_message(i_mpk, 0xB0, 77, 10, app2); // Learns MPK CC 77 -> SelOdeDrive!
+            if (!check(!host.learn_armed_target.valid() && host.bindings.size() == 1, "1-Click MIDI Learn captured CC 77")) return 1;
+
+            // Test Auto Relative 63/65 detection: starting from 0.10, 5 ticks of '65' must smoothly climb to ~0.16 (NOT jump to 0.51!)
+            app2.channels[0].ode_lpg->set_drive(0.10f);
+            for (int t = 0; t < 5; ++t) host.inject_midi_message(i_mpk, 0xB0, 77, 65, app2);
+            const float drv_after_rel64 = app2.channels[0].ode_lpg->drive();
+            if (!check(drv_after_rel64 > 0.14f && drv_after_rel64 < 0.22f,
+                       "Auto-Encoder classified Rel 63/65 without jumping to 51%")) {
+                std::cerr << "  drv_after_rel64=" << drv_after_rel64 << "\n";
+                return 1;
+            }
+
+            // Test Auto Relative 1/127 detection on a newly learned CC 76 -> SelDarkMemory
+            host.arm_learn(MidiTarget{MidiTargetKind::SelDarkMemory, 0});
+            host.inject_midi_message(i_mpk, 0xB0, 76, 1, app2);
+            app2.channels[0].ode_lpg->set_memory_depth(0.50f);
+            for (int t = 0; t < 4; ++t) host.inject_midi_message(i_mpk, 0xB0, 76, 1, app2);
+            const float mem_after_rel01 = app2.channels[0].ode_lpg->memory_depth();
+            if (!check(mem_after_rel01 > 0.53f && mem_after_rel01 < 0.62f,
+                       "Auto-Encoder classified Rel 1/127 without jumping to 0%")) {
+                std::cerr << "  mem_after_rel01=" << mem_after_rel01 << "\n";
+                return 1;
+            }
+
+            // Persistence roundtrip: fresh UniversalMidiHost must auto-reload saved bindings from disk!
+            UniversalMidiHost host_reload;
+            host_reload.init(tmp_midi_cfg);
+            if (!check(host_reload.bindings.size() == 2 &&
+                       host_reload.bindings[0].target.kind == MidiTargetKind::SelOdeDrive,
+                       "Saved MIDI Learn map persisted & reloaded cleanly")) return 1;
+            host.shutdown();
+            host_reload.shutdown();
+            std::filesystem::remove_all(tmp_midi_cfg, ec);
+
+            // 7d. RT-Safe Mutable-Grids-Style Phrase Density Gate verification!
+            {
+                struct CountingSynth final : audio_core::sequencer::ISynthEngine {
+                    int hits{0};
+                    void init(uint32_t) noexcept override {}
+                    void note_on(float, float, float, float, float, audio_core::dsp::FilterType,
+                                 float, float, uint32_t) noexcept override { ++hits; }
+                    void note_off() noexcept override {}
+                    void panic() noexcept override {}
+                    void render_stereo(audio_core::Sample*, audio_core::Sample*, uint32_t) noexcept override {}
+                    [[nodiscard]] float amp_env_level() const noexcept override { return 0.0f; }
+                    [[nodiscard]] bool is_active() const noexcept override { return false; }
+                };
+
+                auto counter = std::make_shared<CountingSynth>();
+                audio_core::sequencer::StepSequencer gseq;
+                gseq.set_live_synth(true);
+                gseq.set_synth_engine(counter);
+                gseq.pattern(0).clear();
+                gseq.pattern(0).num_steps = 16;
+                gseq.pattern(0).set_step(0, 0, 0.95f, 1.0f); // Launches armed Phrase Z01 on Beat 1!
+                gseq.phrase(0).load_preset_acid_303();       // 8 active notes across 16 lines!
+                gseq.set_active_phrase_id(1);
+
+                auto count_hits_at_density = [&](float dens) -> int {
+                    counter->hits = 0;
+                    gseq.stop();
+                    gseq.set_phrase_density(dens);
+                    audio_core::clock::TimelineClock clk(48000, 120.0);
+                    clk.set_playing(true);
+                    std::array<audio_core::Sample, 256> dl{}, dr{};
+                    // 1 bar @ 120 BPM = 2.0 s = 96000 samples = 375 blocks of 256
+                    for (int b = 0; b < 375; ++b) {
+                        gseq.render(dl.data(), dr.data(), 256, clk);
+                        clk.set_sample_position(clk.sample_position() + 256);
+                    }
+                    return counter->hits;
+                };
+
+                const int h_zero = count_hits_at_density(0.0f);
+                const int h_mid  = count_hits_at_density(0.45f);
+                const int h_full = count_hits_at_density(1.0f);
+                if (!check(h_zero == 0 && h_mid > 0 && h_mid < h_full && h_full >= 8,
+                           "RT-safe Grids Density Gate scales Phrase smoothly (0 < sparse < full)")) {
+                    std::cerr << "  hits: zero=" << h_zero << " mid=" << h_mid << " full=" << h_full << "\n";
+                    return 1;
+                }
+            }
+        }
+
         std::cout << "[SUCCESS] Verified Universal Undo/Redo, Matrix Copy/Drag-Down/Aliases, Polyphony, Kit Roundtrip, "
-                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid/.xrnp Importers, Airwindows WASM3 Suite & Serial FX Rack!\n";
+                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid/.xrnp Importers, Airwindows WASM3 Suite, "
+                  << "Serial FX Rack, Universal MIDI Auto-Profiles, 1-Click Learn & Gesture-Grids Density Gate!\n";
         return 0;
     }
 
@@ -1364,6 +1533,9 @@ int main(int argc, char** argv) {
         std::cout << "[Aethel Groove] PreSonus FaderPort V2 connected: " << fp2.device_name << std::endl;
     }
 
+    aethel_groove::UniversalMidiHost midi_host;
+    midi_host.init(aethel_groove::GrooveApp::config_dir_path());
+
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
@@ -1376,6 +1548,7 @@ int main(int argc, char** argv) {
         app.tick_autosave();
         hw_lab.poll_and_sync(app);
         fp2.poll_and_sync(app);
+        midi_host.poll_and_sync(app, hw_lab.is_connected(), fp2.is_connected());
         app.clear_hover_dial();
 
         // Global shortcuts (SPACE, ESC Panic, Renoise Transpose Ctrl/Shift/Alt+F1/F2/F11/F12, F1-F5 Views, F9 REC, Ctrl+Z/Y/S/M)
@@ -1389,6 +1562,9 @@ int main(int argc, char** argv) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
                 if (io.KeyShift) {
                     app.panic_stop_all_voices(io.KeyCtrl);
+                } else if (midi_host.learn_mode) {
+                    midi_host.cancel_learn();
+                    app.status_banner = "MIDI Learn mode exited [ESC]";
                 } else if (app.selection.active || app.sample_has_sel || app.matrix_sel.active) {
                     app.selection.clear();
                     app.matrix_sel.clear();
@@ -1421,6 +1597,13 @@ int main(int argc, char** argv) {
                     if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
                         app.status_banner = "Saved kit [Ctrl+S] -> " + aethel_groove::GrooveApp::default_kit_path();
                     }
+                } else if (ImGui::IsKeyPressed(ImGuiKey_L) && !io.KeyShift) {
+                    midi_host.learn_mode = !midi_host.learn_mode;
+                    if (!midi_host.learn_mode) midi_host.learn_armed_target = aethel_groove::MidiTarget{};
+                    else midi_host.show_panel = true;
+                    app.status_banner = midi_host.learn_mode
+                        ? "MIDI LEARN ON [Ctrl+L] — Click any highlighted slider, then move hardware (ESC to exit)"
+                        : "MIDI Learn OFF";
                 } else if (ImGui::IsKeyPressed(ImGuiKey_M)) {
                     auto* trk = app.channels[active_ch].track;
                     if (io.KeyShift) {
@@ -1805,6 +1988,7 @@ int main(int argc, char** argv) {
             ImGui::BulletText("Ctrl + Z / Y      : Universal Undo / Redo (logs EVERY action & parameter change!)");
             ImGui::BulletText("Ctrl + C / X / V / D / A : Copy / Cut / Paste / Duplicate / Select All");
             ImGui::BulletText("Ctrl + M / +Shift : Mute / Solo Active Track");
+            ImGui::BulletText("Ctrl + L          : Toggle 1-Click MIDI Learn Mode (click any slider -> move knob/fader)");
             ImGui::BulletText("Ctrl + S          : Save Kit");
             ImGui::BulletText("Right-Click Track / P# : Rename, Color-Code & Pattern Sections");
             ImGui::EndPopup();
@@ -1874,12 +2058,19 @@ int main(int argc, char** argv) {
         const bool hw_conn = hw_lab.is_connected();
         const bool fp2_open = fp2.show_panel;
         const bool fp2_conn = fp2.is_connected();
+        const bool midi_open = midi_host.show_panel;
+        const bool midi_learn = midi_host.learn_mode;
+        const size_t midi_cnt = midi_host.devices.size();
         const char* hw_lbl = hw_conn ? "HW · On" : "HW";
         const char* fp_lbl = fp2_conn ? "FP2 · On" : "FP2";
+        char midi_lbl[32];
+        if (midi_learn) std::snprintf(midi_lbl, sizeof(midi_lbl), "MIDI · Learn");
+        else if (midi_cnt > 0) std::snprintf(midi_lbl, sizeof(midi_lbl), "MIDI · %zu", midi_cnt);
+        else std::snprintf(midi_lbl, sizeof(midi_lbl), "MIDI");
 
         {
             float dock_w = measure_btn(mx_lbl) + measure_btn("Samples") + measure_btn("Inspector") +
-                           measure_btn(hw_lbl) + measure_btn(fp_lbl) + app.sc(4.0f) * 4.0f;
+                           measure_btn(midi_lbl) + measure_btn(hw_lbl) + measure_btn(fp_lbl) + app.sc(4.0f) * 5.0f;
             if (is_fl) dock_w += measure_btn("Graph") + app.sc(8.0f);
             const float target_x = win_pad_x + win_w - dock_w;
             if (!compact_w && target_x > ImGui::GetCursorPosX() + app.sc(16.0f)) {
@@ -1945,6 +2136,26 @@ int main(int argc, char** argv) {
             app.save_ui_prefs();
         }
         if (was_insp) ImGui::PopStyleColor(2);
+
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        const bool midi_styled = (midi_learn || midi_cnt > 0 || midi_open);
+        if (midi_learn) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.54f, 0.24f, 0.82f, 0.94f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else if (midi_cnt > 0) {
+            ImGui::PushStyleColor(ImGuiCol_Button, midi_open ? ImVec4(0.16f, 0.44f, 0.72f, 0.94f) : ImVec4(0.18f, 0.36f, 0.58f, 0.86f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else if (midi_open) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.27f, 0.35f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button(midi_lbl, ImVec2(0.0f, rh))) {
+            midi_host.show_panel = !midi_open;
+        }
+        if (midi_styled) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Universal MIDI Controllers, 1-Click Learn (Ctrl+L) & Gesture-Grids Conductor\nAuto-connects Launchpad, APC, MPK, KeyStep/MiniLab, Launchkey, nanoKONTROL2, MIDIMix, MCU & Keyboards");
+        }
 
         ImGui::SameLine(0.0f, app.sc(4.0f));
         if (hw_conn) {
@@ -2017,19 +2228,20 @@ int main(int argc, char** argv) {
         } else if (app.view == aethel_groove::Perspective::Modulation) {
             aethel_groove::render_modulation_tab(app);
         } else {
-            aethel_groove::render_mixer_view(app);
+            aethel_groove::render_mixer_view(app, &midi_host);
         }
         ImGui::EndChild();
 
         if (app.show_inspector) {
             ImGui::SameLine();
-            aethel_groove::render_right_inspector(app);
+            aethel_groove::render_right_inspector(app, &midi_host);
         }
 
         ImGui::EndChild();
 
         hw_lab.render_hw_lab_panel(app);
         fp2.render_panel(app);
+        midi_host.render_panel(app);
 
         // Quiet Status Bar + Clickable Undo/Redo History Log Pill
         {
@@ -2100,6 +2312,7 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
+    midi_host.shutdown();
     fp2.disconnect();
     hw_lab.disconnect();
     app.save_autosave(true);
