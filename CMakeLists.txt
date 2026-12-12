@@ -378,6 +378,11 @@ if (AUDIO_CORE_BUILD_GUI AND NOT ANDROID)
             glfw
             OpenGL::GL
         )
+        find_package(ZLIB QUIET)
+        if (ZLIB_FOUND)
+            target_link_libraries(aethel_groove PRIVATE ZLIB::ZLIB)
+            target_compile_definitions(aethel_groove PRIVATE AETHEL_HAS_ZLIB=1)
+        endif()
         if (UNIX AND NOT APPLE)
             find_library(ALSA_SEQ_LIB NAMES asound)
             if (ALSA_SEQ_LIB)

@@ -1972,6 +1972,87 @@ private:
 };
 
 // ============================================================================
+// WasmFxRackInsert: RT-Safe Serial Multi-Stage WASM3 / Airwindows FX Chain
+// Mounted on Track Slot 3 (and Master Bus Slot 1) so complex Renoise chains
+// (e.g. DrumSlam -> MV -> DoublePaul -> Melt -> Focus -> ToTape6) run 1:1
+// in exact serial order with ZERO dropped plugins and ZERO RT allocations!
+// ============================================================================
+class WasmFxRackInsert : public audio_core::IProcessor {
+public:
+    static constexpr size_t kMaxStages = 8;
+
+    void init(uint32_t sample_rate) noexcept override {
+        m_sample_rate = (sample_rate > 0u) ? sample_rate : 48000u;
+        const size_t n = m_count.load(std::memory_order_acquire);
+        for (size_t i = 0; i < n && i < kMaxStages; ++i) {
+            if (m_stages[i]) m_stages[i]->init(m_sample_rate);
+        }
+    }
+
+    void reset() noexcept override {
+        const size_t n = m_count.load(std::memory_order_acquire);
+        for (size_t i = 0; i < n && i < kMaxStages; ++i) {
+            if (m_stages[i]) m_stages[i]->reset();
+        }
+    }
+
+    [[nodiscard]] const char* name() const noexcept override { return "WASM FX Rack"; }
+    void set_parameter(uint32_t, float) noexcept override {}
+    [[nodiscard]] float get_parameter(uint32_t) const noexcept override { return 0.0f; }
+    [[nodiscard]] uint32_t parameter_count() const noexcept override { return 0; }
+
+    void set_bypassed(bool byp) noexcept { m_bypassed.store(byp, std::memory_order_relaxed); }
+    [[nodiscard]] bool is_bypassed() const noexcept { return m_bypassed.load(std::memory_order_relaxed); }
+    [[nodiscard]] size_t count() const noexcept { return m_count.load(std::memory_order_acquire); }
+
+    [[nodiscard]] std::shared_ptr<WasmFxBridge> stage(size_t idx) const noexcept {
+        return (idx < m_count.load(std::memory_order_acquire) && idx < kMaxStages) ? m_stages[idx] : nullptr;
+    }
+
+    // Mutators: call while audio render is paused (via GrooveApp::with_audio_paused)
+    bool push_stage(std::shared_ptr<WasmFxBridge> bridge) {
+        const size_t n = m_count.load(std::memory_order_relaxed);
+        if (!bridge || n >= kMaxStages) return false;
+        m_stages[n] = std::move(bridge);
+        m_count.store(n + 1u, std::memory_order_release);
+        return true;
+    }
+
+    bool remove_stage(size_t idx) {
+        const size_t n = m_count.load(std::memory_order_relaxed);
+        if (idx >= n) return false;
+        for (size_t i = idx; i + 1u < n; ++i) {
+            m_stages[i] = std::move(m_stages[i + 1u]);
+        }
+        m_stages[n - 1u].reset();
+        m_count.store(n - 1u, std::memory_order_release);
+        return true;
+    }
+
+    void clear_stages() {
+        m_count.store(0u, std::memory_order_release);
+        for (auto& s : m_stages) s.reset();
+    }
+
+    void process_stereo(audio_core::Sample* left, audio_core::Sample* right, uint32_t frames) noexcept override {
+        if (!left || !right || frames == 0u || m_bypassed.load(std::memory_order_relaxed)) return;
+        const size_t n = m_count.load(std::memory_order_acquire);
+        if (n == 0u) return;
+        for (size_t i = 0; i < n && i < kMaxStages; ++i) {
+            if (m_stages[i] && !m_stages[i]->is_bypassed()) {
+                m_stages[i]->process_stereo_with_mods(left, right, frames, nullptr, 0);
+            }
+        }
+    }
+
+private:
+    uint32_t m_sample_rate{48000};
+    std::array<std::shared_ptr<WasmFxBridge>, kMaxStages> m_stages{};
+    std::atomic<size_t> m_count{0};
+    std::atomic<bool> m_bypassed{false};
+};
+
+// ============================================================================
 // TrackAutoGainPanInsert: Post-FX Per-Pattern Volume Trim & Stereo Pan Stage
 // Mounted on Track Slot 2 (post ODE + post WASM FX -> smoothly fades tails!)
 // ============================================================================

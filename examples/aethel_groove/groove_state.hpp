@@ -2,6 +2,7 @@
 
 #include "groove_dsp.hpp"
 #include "phrase_library.hpp"
+#include "renoise_importer.hpp"
 #include "synth_engine.hpp"
 
 #include "audio_core/mixer_graph.hpp"
@@ -237,6 +238,7 @@ struct GrooveChannel {
     std::shared_ptr<ChannelSynthEngine> synth;
     std::shared_ptr<LiquidOdeLpgInsert> ode_lpg;
     std::shared_ptr<WasmFxBridge> wasm_fx;
+    std::shared_ptr<WasmFxRackInsert> wasm_fx_rack;
     std::shared_ptr<TrackAutoGainPanInsert> auto_vol_pan;
     std::string wasm_fx_path;
     int synth_preset_idx{0};
@@ -823,6 +825,8 @@ struct GrooveApp {
     std::array<GrooveChannel, kMaxChannels> channels{};
     int num_channels{kInitialChannels};
     std::shared_ptr<MasterChainInsert> master_chain;
+    std::shared_ptr<WasmFxRackInsert> master_wasm_rack;
+    int wasm_fx_browser_mode{0}; // 0 = replace primary WASM FX slot, 1 = append to serial WASM FX Rack
     audio_core::dsp::ConsoleType console_type{audio_core::dsp::ConsoleType::Purest};
     float console_depth{0.0f}; // K1 continuous Console Summing Depth (0.0 = exact bypass -> 1.0 = 1.35x hot!)
     std::array<TwoBusSnapshot, kNumTwoBusSnapshots> two_bus_snaps{};
@@ -1543,6 +1547,9 @@ struct GrooveApp {
         master_chain->init(kSampleRate);
         init_default_two_bus_snapshots();
         mixer.master_bus().slot(0).set_processor(master_chain);
+        master_wasm_rack = std::make_shared<WasmFxRackInsert>();
+        master_wasm_rack->init(kSampleRate);
+        mixer.master_bus().slot(1).set_processor(master_wasm_rack);
         mixer.set_master_volume(0.85f);
 
         struct InitSpec {
@@ -1643,6 +1650,9 @@ struct GrooveApp {
             ch.auto_vol_pan->bind_source(ch.ode_lpg.get());
             ch.auto_vol_pan->init(kSampleRate);
             ch.track->slot(2).set_processor(ch.auto_vol_pan);
+            ch.wasm_fx_rack = std::make_shared<WasmFxRackInsert>();
+            ch.wasm_fx_rack->init(kSampleRate);
+            ch.track->slot(3).set_processor(ch.wasm_fx_rack);
         }
 
         // Default Cross-Wired Eurorack Patch on CH5 (ACID SAW):
@@ -3736,6 +3746,417 @@ struct GrooveApp {
         status_banner = "Unloaded WASM FX on CH" + std::to_string(ch_idx + 1);
     }
 
+    bool add_wasm_fx_rack_stage(int ch_idx, const std::string& path,
+                                const std::vector<float>& params = {}, bool bypassed = false) {
+        if (ch_idx < 0 || ch_idx >= kMaxChannels) return false;
+        auto& ch = channels[ch_idx];
+        if (!ch.wasm_fx_rack || ch.wasm_fx_rack->count() >= WasmFxRackInsert::kMaxStages) return false;
+        auto bridge = std::make_shared<WasmFxBridge>();
+        if (!bridge->load_plugin(path, kSampleRate)) return false;
+        bridge->set_bypassed(bypassed);
+        const int np = std::min<int>(bridge->num_params(), static_cast<int>(params.size()));
+        for (int p = 0; p < np; ++p) {
+            bridge->set_parameter(static_cast<uint32_t>(p), params[static_cast<size_t>(p)]);
+        }
+        bool ok = false;
+        with_audio_paused([&]() {
+            ok = ch.wasm_fx_rack->push_stage(bridge);
+        });
+        if (ok) {
+            status_banner = "Chained WASM FX [" + bridge->plugin_name() + "] -> CH" + std::to_string(ch_idx + 1) +
+                            " Rack (#" + std::to_string(ch.wasm_fx_rack->count() + (ch.wasm_fx ? 1 : 0)) + ")";
+        }
+        return ok;
+    }
+
+    void remove_wasm_fx_rack_stage(int ch_idx, size_t stage_idx) {
+        if (ch_idx < 0 || ch_idx >= kMaxChannels || !channels[ch_idx].wasm_fx_rack) return;
+        with_audio_paused([&]() {
+            channels[ch_idx].wasm_fx_rack->remove_stage(stage_idx);
+        });
+    }
+
+    void clear_wasm_fx_rack(int ch_idx) {
+        if (ch_idx < 0 || ch_idx >= kMaxChannels || !channels[ch_idx].wasm_fx_rack) return;
+        with_audio_paused([&]() {
+            channels[ch_idx].wasm_fx_rack->clear_stages();
+        });
+    }
+
+    // ------------------------------------------------------------------------
+    // Native Renoise (.xrns Song & .xrni Instrument) Importer + Airwindows Matcher
+    // ------------------------------------------------------------------------
+    [[nodiscard]] std::string resolve_renoise_plugin_to_wasm(const RenoisePluginRef& ref) const {
+        auto norm = [](std::string s) {
+            std::string out;
+            out.reserve(s.size());
+            for (unsigned char c : s) {
+                if (std::isalnum(c)) out.push_back(static_cast<char>(std::tolower(c)));
+            }
+            return out;
+        };
+
+        auto find_by_name = [&](const std::string& candidate) -> std::string {
+            const std::string target = norm(candidate);
+            if (target.empty()) return {};
+            for (const auto& e : wasm_fx_entries) {
+                if (norm(e.name) == target) return e.path.string();
+            }
+            return {};
+        };
+
+        if (ref.tag == "AudioPluginDevice") {
+            if (auto hit = find_by_name(ref.identifier); !hit.empty()) return hit;
+            // Strip "VST: airwindows: Name" -> "Name"
+            const size_t colon = ref.display_name.rfind(':');
+            if (colon != std::string::npos && colon + 1 < ref.display_name.size()) {
+                if (auto hit = find_by_name(ref.display_name.substr(colon + 1)); !hit.empty()) return hit;
+            }
+            if (auto hit = find_by_name(ref.display_name); !hit.empty()) return hit;
+            return {};
+        }
+
+        // Map native Renoise DSP devices to Sovereign WASM3 FX equivalents
+        const std::string& t = ref.tag;
+        if (t == "DelayDevice" || t == "MultitapDelayDevice") return find_by_name("dub_delay");
+        if (t == "ReverbDevice" || t == "mpReverbDevice" || t == "ConvolverDevice") return find_by_name("plate_reverb");
+        if (t == "ChorusDevice" || t == "FlangerDevice") return find_by_name("stereo_chorus");
+        if (t == "PhaserDevice") return find_by_name("analog_phaser");
+        if (t == "CompressorDevice" || t == "BusCompressorDevice" || t == "MaximizerDevice") return find_by_name("ott_glue_comp");
+        if (t == "DistortionDevice" || t == "ScreamFilterDevice") return find_by_name("wavefolder");
+        if (t == "LofiMatDevice") return find_by_name("lofi_sp1200");
+        if (t == "StereoExpanderDevice") return find_by_name("stereo_imager");
+        if (t == "Eq5Device" || t == "Eq10Device") return find_by_name("pultec_tilt_eq");
+        return {};
+    }
+
+    bool apply_renoise_instrument_to_channel(int ch_idx, const RenoiseInstrumentDef& idef,
+                                             int& fx_loaded_out, int& phrases_loaded_out) {
+        if (ch_idx < 0 || ch_idx >= kMaxChannels || idef.generated_sfz_path.empty()) return false;
+        if (!load_sfz_into_channel(ch_idx, idef.generated_sfz_path, false)) return false;
+
+        auto& ch = channels[ch_idx];
+        ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
+        if (ch.synth) {
+            ch.synth->voice_mode.store(static_cast<int>(SynthVoiceMode::Poly), std::memory_order_relaxed);
+            // Map Renoise Instrument SampleDeviceChains -> 4 internal SFZ FX Chains (output=1..4)
+            const int n_chains = std::min<int>(static_cast<int>(idef.fx_chains.size()), kNumSfzFxChains);
+            for (int ci = 0; ci < n_chains; ++ci) {
+                const auto& fc = idef.fx_chains[static_cast<size_t>(ci)];
+                auto& dst = ch.synth->sfz_chain(ci);
+                std::snprintf(dst.name, sizeof(dst.name), "%s", fc.name.empty() ? ("FX " + std::to_string(ci + 1)).c_str() : fc.name.c_str());
+                dst.muted.store(fc.muted, std::memory_order_relaxed);
+                dst.gain.store(std::clamp(fc.volume, 0.0f, 2.0f), std::memory_order_relaxed);
+                dst.pan.store(std::clamp((fc.pan - 0.5f) * 2.0f, -1.0f, 1.0f), std::memory_order_relaxed);
+                for (const auto& pref : fc.plugins) {
+                    const std::string wp = resolve_renoise_plugin_to_wasm(pref);
+                    if (!wp.empty() && load_sfz_chain_wasm(ch_idx, ci, wp)) {
+                        if (dst.wasm_fx) {
+                            dst.wasm_fx->set_bypassed(!pref.active);
+                            const int np = std::min<int>(dst.wasm_fx->num_params(), static_cast<int>(pref.params.size()));
+                            for (int p = 0; p < np; ++p) {
+                                dst.wasm_fx->set_parameter(static_cast<uint32_t>(p), pref.params[static_cast<size_t>(p)]);
+                            }
+                        }
+                        ++fx_loaded_out;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Import Renoise Instrument Phrases -> Z01..Z08
+        const size_t n_ph = std::min<size_t>(idef.phrases.size(), audio_core::sequencer::StepSequencer::kMaxPhrases);
+        for (size_t pi = 0; pi < n_ph; ++pi) {
+            ch.seq->phrase(pi) = idef.phrases[pi];
+            ++phrases_loaded_out;
+        }
+        return true;
+    }
+
+    bool import_renoise_xrni(int ch_idx, const std::string& path) {
+        if (ch_idx < 0 || ch_idx >= kMaxChannels) return false;
+        RenoiseInstrumentDef idef{};
+        std::string err;
+        const std::string cache_root = (std::filesystem::path(config_dir_path()) / "renoise_cache").string();
+        if (!parse_renoise_xrni(path, cache_root, idef, err)) {
+            status_banner = "XRNI Import failed: " + err;
+            return false;
+        }
+        push_undo("Import XRNI: " + idef.name);
+        int fx_cnt = 0, ph_cnt = 0;
+        if (!apply_renoise_instrument_to_channel(ch_idx, idef, fx_cnt, ph_cnt)) {
+            status_banner = "XRNI Import failed to load extracted SFZ";
+            return false;
+        }
+        channels[ch_idx].custom_name = idef.name;
+        status_banner = "Imported XRNI [" + idef.name + "] -> CH" + std::to_string(ch_idx + 1) +
+                        " (" + std::to_string(idef.samples.size()) + " smp, " +
+                        std::to_string(fx_cnt) + " FX, " + std::to_string(ph_cnt) + " phrases)";
+        return true;
+    }
+
+    bool import_renoise_xrns(const std::string& path) {
+        RenoiseSongDef song{};
+        std::string err;
+        const std::string cache_root = (std::filesystem::path(config_dir_path()) / "renoise_cache").string();
+        if (!parse_renoise_xrns(path, cache_root, song, err)) {
+            status_banner = "XRNS Import failed: " + err;
+            return false;
+        }
+
+        push_undo("Import Renoise: " + song.name);
+        set_playing(false);
+        panic_stop_all_voices(true);
+
+        bpm = std::clamp(song.bpm, 40.0f, 240.0f);
+        mixer.clock().set_bpm(bpm);
+        swing = 0.0f;
+        steps_per_beat = std::clamp(song.lpb, 1, 8);
+
+        auto lpb_to_subdiv = [](int lpb) noexcept {
+            if (lpb <= 1) return audio_core::sequencer::StepSubdivision::Quarter;
+            if (lpb == 2) return audio_core::sequencer::StepSubdivision::Eighth;
+            if (lpb == 3) return audio_core::sequencer::StepSubdivision::EighthTriplet;
+            if (lpb == 6) return audio_core::sequencer::StepSubdivision::SixteenthTriplet;
+            if (lpb >= 8) return audio_core::sequencer::StepSubdivision::ThirtySecond;
+            return audio_core::sequencer::StepSubdivision::Sixteenth;
+        };
+        const auto subdiv = lpb_to_subdiv(song.lpb);
+
+        const int n_tracks = std::clamp<int>(static_cast<int>(song.tracks.size()), 1, kMaxChannels);
+        num_channels = n_tracks;
+
+        // 1. Find dominant Renoise instrument index for each track across all patterns
+        std::vector<int> track_inst(static_cast<size_t>(n_tracks), -1);
+        std::vector<bool> inst_claimed(song.instruments.size(), false);
+        for (int ti = 0; ti < n_tracks; ++ti) {
+            std::unordered_map<int, int> counts;
+            for (const auto& pd : song.patterns) {
+                if (static_cast<size_t>(ti) >= pd.track_events.size()) continue;
+                for (const auto& ev : pd.track_events[static_cast<size_t>(ti)]) {
+                    if (ev.instrument >= 0 && static_cast<size_t>(ev.instrument) < song.instruments.size()) {
+                        counts[ev.instrument]++;
+                    }
+                }
+            }
+            int best_i = -1, best_c = 0;
+            for (const auto& [ii, cnt] : counts) {
+                if (cnt > best_c) { best_c = cnt; best_i = ii; }
+            }
+            if (best_i >= 0) {
+                track_inst[static_cast<size_t>(ti)] = best_i;
+                inst_claimed[static_cast<size_t>(best_i)] = true;
+            }
+        }
+        // Fallback: assign remaining playable instruments to tracks without notes yet
+        for (int ti = 0; ti < n_tracks; ++ti) {
+            if (track_inst[static_cast<size_t>(ti)] < 0 &&
+                static_cast<size_t>(ti) < song.instruments.size() &&
+                !song.instruments[static_cast<size_t>(ti)].generated_sfz_path.empty()) {
+                track_inst[static_cast<size_t>(ti)] = ti;
+            }
+        }
+
+        // 2. Reset all channels cleanly and configure imported tracks, instruments & Airwindows FX chains
+        int fx_loaded = 0;
+        int fx_skipped = 0;
+        int inst_loaded = 0;
+        int phrases_loaded = 0;
+        if (master_wasm_rack) {
+            with_audio_paused([&]() { master_wasm_rack->clear_stages(); });
+        }
+
+        for (int c = 0; c < kMaxChannels; ++c) {
+            auto& ch = channels[c];
+            ch.custom_name.clear();
+            ch.track->set_active(c < n_tracks);
+            ch.track->set_mute(false);
+            ch.track->set_solo(false);
+            ch.track->set_gain(0.85f);
+            ch.track->set_pan(0.0f);
+            unload_wasm_fx(c);
+            clear_wasm_fx_rack(c);
+            ch.seq->set_active_phrase_id(0);
+            ch.seq->set_note_cols(1);
+            ch.ode_lpg->clear_all_automation();
+            for (size_t r = 0; r < kMaxModRoutes; ++r) {
+                ch.ode_lpg->route(r).active.store(false, std::memory_order_relaxed);
+            }
+            for (int p = 0; p < kMaxPatterns; ++p) {
+                ch.seq->pattern(p).clear();
+                ch.seq->pattern(p).subdivision = subdiv;
+                ch.seq->pattern(p).swing = 0.0f;
+            }
+            if (c >= n_tracks) continue;
+
+            const auto& td = song.tracks[static_cast<size_t>(c)];
+            // Transparent ODE LPG so imported Renoise mix & Airwindows FX sound authentic
+            ch.ode_lpg->set_mode(0);
+            ch.ode_lpg->set_cutoff_hz(18000.0f);
+            ch.ode_lpg->set_drive(0.0f);
+            ch.ode_lpg->set_purest_drive(0.0f);
+
+            ch.track->set_gain(std::clamp(td.volume * 0.85f, 0.0f, 1.5f));
+            ch.track->set_pan(std::clamp((td.pan - 0.5f) * 2.0f, -1.0f, 1.0f));
+            ch.track->set_mute(td.muted);
+
+            const int ii = track_inst[static_cast<size_t>(c)];
+            if (ii >= 0 && static_cast<size_t>(ii) < song.instruments.size()) {
+                const auto& idef = song.instruments[static_cast<size_t>(ii)];
+                if (apply_renoise_instrument_to_channel(c, idef, fx_loaded, phrases_loaded)) {
+                    ++inst_loaded;
+                }
+                const bool generic_trk = (td.name.empty() || td.name.compare(0, 6, "Track ") == 0);
+                ch.custom_name = generic_trk ? idef.name : td.name;
+            } else if (!td.name.empty()) {
+                ch.custom_name = td.name;
+            }
+
+            // Load Track Airwindows / Renoise DSP chain: #1 -> Primary Slot 1, #2..#9 -> Serial Rack Slot 3!
+            bool primary_filled = false;
+            for (const auto& pref : td.plugins) {
+                const std::string wp = resolve_renoise_plugin_to_wasm(pref);
+                if (wp.empty()) {
+                    ++fx_skipped;
+                    continue;
+                }
+                if (!primary_filled) {
+                    if (load_wasm_fx(c, wp) && ch.wasm_fx) {
+                        ch.wasm_fx->set_bypassed(!pref.active);
+                        const int np = std::min<int>(ch.wasm_fx->num_params(), static_cast<int>(pref.params.size()));
+                        for (int p = 0; p < np; ++p) {
+                            ch.wasm_fx->set_parameter(static_cast<uint32_t>(p), pref.params[static_cast<size_t>(p)]);
+                        }
+                        primary_filled = true;
+                        ++fx_loaded;
+                    }
+                } else {
+                    if (add_wasm_fx_rack_stage(c, wp, pref.params, !pref.active)) {
+                        ++fx_loaded;
+                    }
+                }
+            }
+        }
+
+        // Load Master Track Airwindows FX chain into Master Bus Slot 1
+        if (master_wasm_rack) {
+            for (const auto& pref : song.master_plugins) {
+                const std::string wp = resolve_renoise_plugin_to_wasm(pref);
+                if (wp.empty()) { ++fx_skipped; continue; }
+                auto bridge = std::make_shared<WasmFxBridge>();
+                if (bridge->load_plugin(wp, kSampleRate)) {
+                    bridge->set_bypassed(!pref.active);
+                    const int np = std::min<int>(bridge->num_params(), static_cast<int>(pref.params.size()));
+                    for (int p = 0; p < np; ++p) {
+                        bridge->set_parameter(static_cast<uint32_t>(p), pref.params[static_cast<size_t>(p)]);
+                    }
+                    with_audio_paused([&]() { master_wasm_rack->push_stage(bridge); });
+                    ++fx_loaded;
+                }
+            }
+        }
+
+        // 3. Import Patterns (auto-splitting >64-line patterns cleanly into consecutive 64-step chunks!)
+        // Map each unique Renoise pattern index -> list of Aethel Groove pattern indices
+        std::unordered_map<int, std::vector<int>> rns_to_ag_pats;
+        int next_ag_pat = 0;
+        std::vector<int> max_cols_per_ch(static_cast<size_t>(n_tracks), 1);
+
+        for (int rns_p : song.sequence) {
+            if (rns_to_ag_pats.count(rns_p)) continue;
+            if (rns_p < 0 || static_cast<size_t>(rns_p) >= song.patterns.size()) continue;
+            const auto& pd = song.patterns[static_cast<size_t>(rns_p)];
+            const int total_lines = std::max(1, pd.num_lines);
+            const int chunks = (total_lines + 63) / 64;
+            std::vector<int> ag_list;
+
+            for (int chnk = 0; chnk < chunks && next_ag_pat < kMaxPatterns; ++chnk) {
+                const int ag_p = next_ag_pat++;
+                const int line_start = chnk * 64;
+                const int chunk_len = std::clamp(total_lines - line_start, 1, 64);
+                ag_list.push_back(ag_p);
+
+                pattern_meta[static_cast<size_t>(ag_p)] = PatternMeta{};
+                if (chunks > 1) {
+                    char pn[32];
+                    std::snprintf(pn, sizeof(pn), "P%02d%c", rns_p + 1, static_cast<char>('a' + chnk));
+                    pattern_meta[static_cast<size_t>(ag_p)].name = pn;
+                } else {
+                    char pn[32];
+                    std::snprintf(pn, sizeof(pn), "P%02d", rns_p + 1);
+                    pattern_meta[static_cast<size_t>(ag_p)].name = pn;
+                }
+
+                for (int ti = 0; ti < n_tracks; ++ti) {
+                    auto& dst_pat = channels[ti].seq->pattern(static_cast<size_t>(ag_p));
+                    dst_pat.clear();
+                    dst_pat.num_steps = static_cast<uint32_t>(chunk_len);
+                    dst_pat.subdivision = subdiv;
+                    dst_pat.swing = 0.0f;
+                    dst_pat.gate = 0.96f;
+
+                    if (static_cast<size_t>(ti) >= pd.track_events.size()) continue;
+                    for (const auto& ev : pd.track_events[static_cast<size_t>(ti)]) {
+                        if (ev.line < line_start || ev.line >= line_start + chunk_len) continue;
+                        const uint32_t st = static_cast<uint32_t>(ev.line - line_start);
+                        const size_t col = static_cast<size_t>(std::clamp(ev.col, 0, 3));
+                        max_cols_per_ch[static_cast<size_t>(ti)] = std::max(max_cols_per_ch[static_cast<size_t>(ti)], static_cast<int>(col + 1));
+                        if (ev.note == -2) {
+                            dst_pat.set_note_off_col(st, col);
+                        } else if (ev.note >= 0) {
+                            const float pr = midi_to_pitch_ratio(ev.note);
+                            if (col == 0) {
+                                dst_pat.set_step(st, 0u, ev.velocity, pr, 100, false, 0.0f, ev.delay, 0.0f, 0,
+                                                 20000.0f, 0.707f, audio_core::dsp::FilterType::Lowpass,
+                                                 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.96f);
+                            } else {
+                                dst_pat.set_note_col(st, col, 0u, ev.velocity, pr, ev.delay);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!ag_list.empty()) rns_to_ag_pats[rns_p] = std::move(ag_list);
+        }
+
+        num_patterns = std::clamp(next_ag_pat, 1, kMaxPatterns);
+        for (int ti = 0; ti < n_tracks; ++ti) {
+            const int cols = std::max(max_cols_per_ch[static_cast<size_t>(ti)],
+                                      song.tracks[static_cast<size_t>(ti)].visible_cols);
+            set_track_note_cols(ti, std::clamp(cols, 1, 4));
+        }
+
+        // 4. Rebuild Song Sequence Chain in exact Renoise order
+        song_chain.clear();
+        for (int rns_p : song.sequence) {
+            auto it = rns_to_ag_pats.find(rns_p);
+            if (it == rns_to_ag_pats.end()) continue;
+            for (int ag_p : it->second) {
+                song_chain.push_back(ag_p);
+            }
+        }
+        if (song_chain.empty()) song_chain.push_back(0);
+        song_mode = (song_chain.size() > 1);
+        song_play_idx = 0;
+        active_pattern = song_chain[0];
+        num_steps = static_cast<int>(channels[0].seq->pattern(static_cast<size_t>(active_pattern)).num_steps);
+        for (int c = 0; c < num_channels; ++c) {
+            channels[c].seq->switch_pattern_immediate(static_cast<uint32_t>(active_pattern));
+        }
+        selected_ch = 0;
+        tracker_ch = 0;
+        tracker_row = 0;
+
+        char msg[256];
+        std::snprintf(msg, sizeof(msg), "Imported Renoise [%s]: %d trk, %d inst, %d pat (%zu seq), %d Airwindows/WASM FX%s, %.0f BPM",
+                      song.name.c_str(), n_tracks, inst_loaded, num_patterns, song_chain.size(), fx_loaded,
+                      (fx_skipped > 0 ? (" (+" + std::to_string(fx_skipped) + " ext)").c_str() : ""),
+                      bpm);
+        status_banner = msg;
+        return true;
+    }
+
     // ------------------------------------------------------------------------
     // Offline 16-bit 48kHz Stereo WAV Song / Pattern Bounce (100% Race-Free!)
     // ------------------------------------------------------------------------
@@ -5782,7 +6203,8 @@ struct GrooveApp {
                     return static_cast<char>(std::tolower(c));
                 });
                 if (audio_core::sampling::is_supported_audio_extension(ext) ||
-                    audio_core::sampling::is_sfz_extension(ext)) {
+                    audio_core::sampling::is_sfz_extension(ext) ||
+                    ext == ".xrns" || ext == ".xrni") {
                     browser_wavs.push_back(p);
                 }
             }
@@ -5836,7 +6258,8 @@ struct GrooveApp {
                         return static_cast<char>(std::tolower(c));
                     });
                     const bool is_sfz = audio_core::sampling::is_sfz_extension(ext);
-                    if (!is_sfz && !audio_core::sampling::is_supported_audio_extension(ext)) continue;
+                    const bool is_rns = (ext == ".xrns" || ext == ".xrni");
+                    if (!is_sfz && !is_rns && !audio_core::sampling::is_supported_audio_extension(ext)) continue;
 
                     std::string hay = p.parent_path().filename().string() + " " + fn;
                     std::transform(hay.begin(), hay.end(), hay.begin(), [](unsigned char c) {
@@ -6055,6 +6478,17 @@ struct GrooveApp {
                 out << "WASMFX " << c << " " << (ch.wasm_fx->is_bypassed() ? 1 : 0) << " " << np;
                 for (int p = 0; p < np; ++p) out << " " << ch.wasm_fx->get_parameter(static_cast<uint32_t>(p));
                 out << " " << ch.wasm_fx_path << "\n";
+            }
+            if (ch.wasm_fx_rack) {
+                const size_t rn = ch.wasm_fx_rack->count();
+                for (size_t ri = 0; ri < rn; ++ri) {
+                    auto stg = ch.wasm_fx_rack->stage(ri);
+                    if (!stg || stg->filepath().empty()) continue;
+                    const int np = stg->num_params();
+                    out << "WASMFX_RACK " << c << " " << (stg->is_bypassed() ? 1 : 0) << " " << np;
+                    for (int p = 0; p < np; ++p) out << " " << stg->get_parameter(static_cast<uint32_t>(p));
+                    out << " " << stg->filepath() << "\n";
+                }
             }
             if (ch.synth) {
                 const auto& sy = *ch.synth;
@@ -6277,6 +6711,7 @@ struct GrooveApp {
             default_channel_rgb(c, ch.accent_rgb);
             ch.track->set_active(c < num_channels);
             unload_wasm_fx(c);
+            clear_wasm_fx_rack(c);
             if (ch.synth) {
                 with_audio_paused([&]() {
                     ch.synth->unload_wasm_synth();
@@ -6674,6 +7109,20 @@ struct GrooveApp {
                         for (size_t p = 0; p < pvals.size(); ++p) {
                             channels[c].wasm_fx->set_parameter(static_cast<uint32_t>(p), pvals[p]);
                         }
+                    }
+                }
+            } else if (tag == "WASMFX_RACK") {
+                int c = 0, byp = 0, np = 0;
+                if (iss >> c >> byp >> np && c >= 0 && c < kMaxChannels) {
+                    std::vector<float> pvals;
+                    for (int p = 0; p < std::clamp(np, 0, WasmFxBridge::kMaxParams); ++p) {
+                        float pv = 0.0f;
+                        if (iss >> pv) pvals.push_back(pv);
+                    }
+                    std::string wp;
+                    std::getline(iss >> std::ws, wp);
+                    if (!wp.empty() && std::filesystem::exists(wp)) {
+                        add_wasm_fx_rack_stage(c, wp, pvals, byp != 0);
                     }
                 }
             } else if (tag == "SYNTH") {

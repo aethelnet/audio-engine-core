@@ -48,6 +48,10 @@ inline void render_sample_browser(GrooveApp& app) {
             std::filesystem::path("/run/media/nhrlyn/Travel/Input/Samples"),
             home / "Music" / "Samples",
         };
+        const std::array<std::filesystem::path, 2> rns_candidates = {
+            home / "Music" / "Renoise",
+            home / "Documents" / "Renoise",
+        };
         std::error_code ec;
         std::filesystem::path sfz_vault_path;
         for (const auto& c : vault_candidates) {
@@ -57,24 +61,40 @@ inline void render_sample_browser(GrooveApp& app) {
         for (const auto& c : root_candidates) {
             if (std::filesystem::is_directory(c, ec)) { samples_root = c; break; }
         }
+        std::filesystem::path renoise_root;
+        for (const auto& c : rns_candidates) {
+            if (std::filesystem::is_directory(c, ec)) { renoise_root = c; break; }
+        }
         const bool has_vault = !sfz_vault_path.empty();
         const bool has_root  = !samples_root.empty();
-        if (has_vault || has_root) {
+        const bool has_rns   = !renoise_root.empty();
+        if (has_vault || has_root || has_rns) {
             if (has_vault) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.54f, 0.50f, 0.90f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                if (ImGui::Button("SFZ Vault (812)", ImVec2(0.0f, sh))) {
+                if (ImGui::Button("SFZ Vault", ImVec2(0.0f, sh))) {
                     app.browser_dir = sfz_vault_path.string();
                     app.refresh_browser();
                 }
                 ImGui::PopStyleColor(2);
-                if (has_root) ImGui::SameLine(0.0f, app.sc(4.0f));
+                if (has_root || has_rns) ImGui::SameLine(0.0f, app.sc(3.0f));
             }
             if (has_root) {
-                if (ImGui::Button("Samples Drive", ImVec2(0.0f, sh))) {
+                if (ImGui::Button("Samples", ImVec2(0.0f, sh))) {
                     app.browser_dir = samples_root.string();
                     app.refresh_browser();
                 }
+                if (has_rns) ImGui::SameLine(0.0f, app.sc(3.0f));
+            }
+            if (has_rns) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.44f, 0.12f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                if (ImGui::Button("Renoise", ImVec2(0.0f, sh))) {
+                    app.browser_dir = renoise_root.string();
+                    app.refresh_browser();
+                }
+                ImGui::PopStyleColor(2);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Browse synced .xrns Renoise songs & .xrni instruments");
             }
         }
     }
@@ -113,17 +133,32 @@ inline void render_sample_browser(GrooveApp& app) {
                 return static_cast<char>(std::tolower(c));
             });
             const bool is_sfz = (ext == ".sfz");
+            const bool is_xrns = (ext == ".xrns");
+            const bool is_xrni = (ext == ".xrni");
             const char* badge = is_sfz ? "SFZ  "
+                              : is_xrns ? "XRNS "
+                              : is_xrni ? "XRNI "
                               : (ext == ".flac") ? "FLAC "
                               : (ext == ".mp3")  ? "MP3  "
                               : (ext == ".aif" || ext == ".aiff") ? "AIFF "
                               : "WAV  ";
             std::string lbl = std::string(badge) + w.filename().string() + "##srch_" + w.string();
+            const bool colored = is_sfz || is_xrns || is_xrni;
             if (is_sfz) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.52f, 0.48f, 1.0f));
+            else if (is_xrns || is_xrni) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.78f, 0.42f, 0.08f, 1.0f));
             if (ImGui::Selectable(lbl.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, app.sc(22.0f)))) {
-                app.load_sample_into_channel(app.selected_ch, w.string());
+                if (is_xrns) {
+                    if (app.import_renoise_xrns(w.string())) {
+                        app.view = Perspective::RenoiseTracker;
+                        app.last_seq_view = Perspective::RenoiseTracker;
+                    }
+                } else if (is_xrni) {
+                    app.import_renoise_xrni(app.selected_ch, w.string());
+                } else {
+                    app.load_sample_into_channel(app.selected_ch, w.string());
+                }
             }
-            if (is_sfz) ImGui::PopStyleColor();
+            if (colored) ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", w.string().c_str());
         }
         if (app.browser_search_results.empty()) {
@@ -144,17 +179,32 @@ inline void render_sample_browser(GrooveApp& app) {
                 return static_cast<char>(std::tolower(c));
             });
             const bool is_sfz = (ext == ".sfz");
+            const bool is_xrns = (ext == ".xrns");
+            const bool is_xrni = (ext == ".xrni");
             const char* badge = is_sfz ? "SFZ  "
+                              : is_xrns ? "XRNS "
+                              : is_xrni ? "XRNI "
                               : (ext == ".flac") ? "FLAC "
                               : (ext == ".mp3")  ? "MP3  "
                               : (ext == ".aif" || ext == ".aiff") ? "AIFF "
                               : "WAV  ";
             std::string lbl = std::string(badge) + w.filename().string();
+            const bool colored = is_sfz || is_xrns || is_xrni;
             if (is_sfz) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.08f, 0.52f, 0.48f, 1.0f));
+            else if (is_xrns || is_xrni) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.78f, 0.42f, 0.08f, 1.0f));
             if (ImGui::Selectable(lbl.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, app.sc(22.0f)))) {
-                app.load_sample_into_channel(app.selected_ch, w.string());
+                if (is_xrns) {
+                    if (app.import_renoise_xrns(w.string())) {
+                        app.view = Perspective::RenoiseTracker;
+                        app.last_seq_view = Perspective::RenoiseTracker;
+                    }
+                } else if (is_xrni) {
+                    app.import_renoise_xrni(app.selected_ch, w.string());
+                } else {
+                    app.load_sample_into_channel(app.selected_ch, w.string());
+                }
             }
-            if (is_sfz) ImGui::PopStyleColor();
+            if (colored) ImGui::PopStyleColor();
         }
         if (app.browser_dirs.empty() && app.browser_wavs.empty()) {
             ImGui::TextDisabled("No .sfz/.wav/.flac/.mp3/.aif files here.\nDrop audio or .sfz files onto the window.");
@@ -427,11 +477,17 @@ inline void render_right_inspector(GrooveApp& app) {
     }
 
     // ========================================================================
-    // 04 // FX 3: SOVEREIGN & AIRWINDOWS WASM3 PLUGIN SLOT (.wasm — Sandboxed!)
+    // 04 // FX 3: SOVEREIGN & AIRWINDOWS WASM3 PLUGIN SLOT + SERIAL RACK
     // ========================================================================
-    char wasm_hdr[80];
-    if (ch.wasm_fx) {
+    const size_t rack_n = ch.wasm_fx_rack ? ch.wasm_fx_rack->count() : 0u;
+    char wasm_hdr[96];
+    if (ch.wasm_fx && rack_n > 0u) {
+        std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX: %s (+%zu)###WasmFxHdr",
+                      ch.wasm_fx->plugin_name().c_str(), rack_n);
+    } else if (ch.wasm_fx) {
         std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX: %s###WasmFxHdr", ch.wasm_fx->plugin_name().c_str());
+    } else if (rack_n > 0u) {
+        std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX RACK (%zu)###WasmFxHdr", rack_n);
     } else {
         std::snprintf(wasm_hdr, sizeof(wasm_hdr), "04 // WASM FX SLOT (%zu)###WasmFxHdr", app.wasm_fx_entries.size());
     }
@@ -441,6 +497,7 @@ inline void render_right_inspector(GrooveApp& app) {
             : ("Load WASM / Airwindows (" + std::to_string(app.wasm_fx_entries.size()) + ")...");
         const float pick_w = std::max(app.sc(120.0f), ImGui::GetContentRegionAvail().x - app.sc(52.0f));
         if (ImGui::Button((cur_wasm_lbl + "##WasmFxPickBtn").c_str(), ImVec2(pick_w, sh))) {
+            app.wasm_fx_browser_mode = 0;
             ImGui::OpenPopup("##WasmFxBrowserPopup");
         }
         if (ImGui::IsItemHovered()) {
@@ -547,7 +604,11 @@ inline void render_right_inspector(GrooveApp& app) {
                                           e.recommended ? " · Top" : "", row);
                         }
                         if (ImGui::Selectable(rlbl, is_cur)) {
-                            app.load_wasm_fx(app.selected_ch, e.path.string());
+                            if (app.wasm_fx_browser_mode == 1) {
+                                app.add_wasm_fx_rack_stage(app.selected_ch, e.path.string());
+                            } else {
+                                app.load_wasm_fx(app.selected_ch, e.path.string());
+                            }
                             ImGui::CloseCurrentPopup();
                         }
                         if (ImGui::IsItemHovered() && !e.description.empty()) {
@@ -575,6 +636,14 @@ inline void render_right_inspector(GrooveApp& app) {
             ImGui::SameLine(0.0f, 4.0f);
             if (ImGui::Button("Unload", ImVec2(0.0f, sh))) {
                 app.unload_wasm_fx(app.selected_ch);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            if (ImGui::Button("+Chain", ImVec2(0.0f, sh))) {
+                app.wasm_fx_browser_mode = 1;
+                ImGui::OpenPopup("##WasmFxBrowserPopup");
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Append another Airwindows / WASM3 FX in series on this track (up to 8 chained)");
             }
             if (ch.wasm_fx) {
                 ImGui::SameLine(0.0f, 8.0f);
@@ -637,7 +706,55 @@ inline void render_right_inspector(GrooveApp& app) {
                 if (use_scroll) ImGui::EndChild();
             }
         } else {
-            ImGui::TextDisabled("Pick above, drop .wasm here, or add to ~/.config/aethel_groove/plugins/");
+            ImGui::TextDisabled("Pick above, drop .wasm/.xrns/.xrni, or add to ~/.config/aethel_groove/plugins/");
+        }
+
+        // Serial Multi-Stage WASM3 / Airwindows FX Rack (Slot 3: #2 .. #9 in Renoise order!)
+        if (ch.wasm_fx_rack && ch.wasm_fx_rack->count() > 0u) {
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextDisabled("SERIAL FX CHAIN (+%zu)", ch.wasm_fx_rack->count());
+            int remove_idx = -1;
+            const size_t n_stg = ch.wasm_fx_rack->count();
+            for (size_t si = 0; si < n_stg; ++si) {
+                auto stg = ch.wasm_fx_rack->stage(si);
+                if (!stg) continue;
+                ImGui::PushID(static_cast<int>(si + 200));
+                const bool sbyp = stg->is_bypassed();
+                if (sbyp) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.45f, 0.05f, 0.88f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::SmallButton(sbyp ? "BYP" : "ON ")) {
+                    stg->set_bypassed(!sbyp);
+                }
+                if (sbyp) ImGui::PopStyleColor(2);
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::SmallButton("x")) remove_idx = static_cast<int>(si);
+                ImGui::SameLine(0.0f, 6.0f);
+                char tn[96];
+                std::snprintf(tn, sizeof(tn), "#%zu %s (%dp)###rack_stg",
+                              si + (ch.wasm_fx ? 2u : 1u), stg->plugin_name().c_str(), stg->num_params());
+                if (ImGui::TreeNode(tn)) {
+                    const int np = stg->num_params();
+                    for (int p = 0; p < np; ++p) {
+                        float v = stg->get_parameter(static_cast<uint32_t>(p));
+                        float vp = v * 100.0f;
+                        char sid[24], sfmt[64];
+                        std::snprintf(sid, sizeof(sid), "##rp%d", p);
+                        std::snprintf(sfmt, sizeof(sfmt), "%s  %%.0f%%%%", stg->param_label(p).c_str());
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (ImGui::SliderFloat(sid, &vp, 0.0f, 100.0f, sfmt)) {
+                            stg->set_parameter(static_cast<uint32_t>(p), vp * 0.01f);
+                        }
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (remove_idx >= 0) {
+                app.remove_wasm_fx_rack_stage(app.selected_ch, static_cast<size_t>(remove_idx));
+            }
         }
         ImGui::Spacing();
     }

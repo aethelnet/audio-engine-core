@@ -56,6 +56,16 @@ void on_files_dropped(GLFWwindow* /*window*/, int count, const char** paths) {
         });
         if (ext == ".wasm") {
             g_drop_app->load_wasm_auto(g_drop_app->selected_ch, p);
+        } else if (ext == ".xrns") {
+            if (g_drop_app->import_renoise_xrns(p)) {
+                g_drop_app->view = aethel_groove::Perspective::RenoiseTracker;
+                g_drop_app->last_seq_view = aethel_groove::Perspective::RenoiseTracker;
+            }
+        } else if (ext == ".xrni") {
+            if (g_drop_app->import_renoise_xrni(g_drop_app->selected_ch, p)) {
+                g_drop_app->view = aethel_groove::Perspective::SampleEditor;
+                g_drop_app->last_inst_view = aethel_groove::Perspective::SampleEditor;
+            }
         } else if (ext == ".mid" || ext == ".midi" || ext == ".xrnp") {
             if (g_drop_app->import_phrase_file(g_drop_app->selected_ch, g_drop_app->phrase_edit_slot, p, true)) {
                 g_drop_app->view = aethel_groove::Perspective::PhraseEditor;
@@ -1032,10 +1042,85 @@ int main(int argc, char** argv) {
                        "Loaded Airwindows Galactic.wasm (5 params)")) return 1;
             if (!check(app2.load_wasm_fx(4, "plugins/wasm/airwindows/ConsoleXChannel.wasm") && app2.channels[4].wasm_fx && app2.channels[4].wasm_fx->num_params() == 37,
                        "Loaded Airwindows ConsoleXChannel.wasm (37 params)")) return 1;
+            if (!check(app2.add_wasm_fx_rack_stage(4, "plugins/wasm/airwindows/ToTape6.wasm", {0.45f, 0.5f, 0.5f, 0.5f, 0.5f, 0.9f}, false) &&
+                       app2.channels[4].wasm_fx_rack && app2.channels[4].wasm_fx_rack->count() == 1,
+                       "Chained Airwindows ToTape6.wasm into serial WASM FX Rack")) return 1;
+            // Verify WASMFX_RACK save/load roundtrip
+            const std::string tmp_rack_kit = "/tmp/aethel_groove_verify_rack.txt";
+            if (!check(app2.save_kit(tmp_rack_kit), "Save kit with WASMFX_RACK")) return 1;
+            aethel_groove::GrooveApp app3;
+            app3.init();
+            if (!check(app3.load_kit(tmp_rack_kit), "Load kit with WASMFX_RACK")) return 1;
+            std::filesystem::remove(tmp_rack_kit, ec);
+            if (!check(app3.channels[4].wasm_fx_rack && app3.channels[4].wasm_fx_rack->count() == 1 &&
+                       app3.channels[4].wasm_fx_rack->stage(0)->plugin_name() == "ToTape6",
+                       "Roundtrip preserved WASMFX_RACK stage")) return 1;
         }
 
         std::cout << "[SUCCESS] Verified Universal Undo/Redo, Matrix Copy/Drag-Down/Aliases, Polyphony, Kit Roundtrip, "
-                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid/.xrnp Importers & Airwindows WASM3 Suite!\n";
+                  << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid/.xrnp Importers, Airwindows WASM3 Suite & Serial FX Rack!\n";
+        return 0;
+    }
+
+    // Headless Real Renoise (.xrns) Song Importer & Live Audio Render Verification!
+    if (argc > 2 && std::string(argv[1]) == "--verify-renoise") {
+        aethel_groove::GrooveApp app;
+        app.init();
+        int ok_songs = 0;
+        for (int ai = 2; ai < argc; ++ai) {
+            const std::string fp = argv[ai];
+            if (!app.import_renoise_xrns(fp)) {
+                std::cerr << "[FAIL] Renoise import failed: " << fp << " -> " << app.status_banner << "\n";
+                return 1;
+            }
+            std::cout << "[RENOISE] " << app.status_banner << "\n";
+            for (int c = 0; c < app.num_channels; ++c) {
+                const auto& ch = app.channels[c];
+                std::cout << "  CH" << (c + 1) << " [" << ch.custom_name << "] cols=" << static_cast<int>(ch.seq->note_cols())
+                          << " sfz=" << (ch.synth && ch.synth->has_sfz() ? ch.synth->sfz().instrument()->regions.size() : 0)
+                          << " fx1=" << (ch.wasm_fx ? ch.wasm_fx->plugin_name() : "-")
+                          << " rack=" << (ch.wasm_fx_rack ? ch.wasm_fx_rack->count() : 0) << "\n";
+            }
+            // Actually play & render 48 blocks (~0.51s) of stereo audio through MixerGraph + SFZ + Airwindows WASM3!
+            app.set_playing(true);
+            audio_core::AudioBuffer buf(2, aethel_groove::GrooveApp::kBlockFrames);
+            float peak = 0.0f;
+            for (int blk = 0; blk < 48; ++blk) {
+                auto view = buf.view();
+                app.mixer.render(view);
+                for (uint32_t i = 0; i < aethel_groove::GrooveApp::kBlockFrames; ++i) {
+                    const float l = view.channel(0)[i];
+                    const float r = view.channel(1)[i];
+                    if (!std::isfinite(l) || !std::isfinite(r)) {
+                        std::cerr << "[FAIL] Non-finite audio rendering " << fp << "\n";
+                        return 1;
+                    }
+                    peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+                }
+            }
+            app.set_playing(false);
+            for (int c = 0; c < app.num_channels; ++c) {
+                if (app.channels[c].wasm_fx && app.channels[c].wasm_fx->has_fault()) {
+                    std::cerr << "[FAIL] WASM fault on CH" << (c + 1) << " in " << fp << "\n";
+                    return 1;
+                }
+                if (app.channels[c].wasm_fx_rack) {
+                    for (size_t s = 0; s < app.channels[c].wasm_fx_rack->count(); ++s) {
+                        if (app.channels[c].wasm_fx_rack->stage(s)->has_fault()) {
+                            std::cerr << "[FAIL] WASM rack fault on CH" << (c + 1) << " stage " << s << " in " << fp << "\n";
+                            return 1;
+                        }
+                    }
+                }
+            }
+            if (peak < 1e-4f) {
+                std::cerr << "[FAIL] Silent render (peak=" << peak << ") for " << fp << "\n";
+                return 1;
+            }
+            std::cout << "  -> Rendered 0.51s stereo audio OK (peak=" << peak << ", traps=0, NaNs=0)\n";
+            ++ok_songs;
+        }
+        std::cout << "[SUCCESS] Verified " << ok_songs << " real Renoise .xrns song(s) end-to-end (samples + Airwindows chains + audio)!\n";
         return 0;
     }
 
