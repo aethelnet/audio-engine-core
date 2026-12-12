@@ -1443,6 +1443,20 @@ struct GrooveApp {
     int wasm_fx_cat_idx{0};
     bool wasm_fx_only_recommended{false};
 
+    // Named Multi-Project Management (~/Music/AethelProjects/*.aethel — synced cross-device!)
+    struct ProjectEntry {
+        std::string name;
+        std::string path;
+        std::string mtime_str;
+        std::filesystem::file_time_type mtime{};
+        uint64_t bytes{0};
+    };
+    std::string active_project_name;
+    std::string active_project_path;
+    char project_save_name[96]{};
+    char project_search[64]{};
+    std::vector<ProjectEntry> project_entries;
+
     // Sample browser & Right Inspector state
     bool show_browser{false};
     bool show_inspector{true};
@@ -3878,7 +3892,7 @@ struct GrooveApp {
         if (ch_idx < 0 || ch_idx >= kMaxChannels) return false;
         RenoiseInstrumentDef idef{};
         std::string err;
-        const std::string cache_root = (std::filesystem::path(config_dir_path()) / "renoise_cache").string();
+        const std::string cache_root = renoise_cache_dir_path();
         if (!parse_renoise_xrni(path, cache_root, idef, err)) {
             status_banner = "XRNI Import failed: " + err;
             return false;
@@ -3899,11 +3913,14 @@ struct GrooveApp {
     bool import_renoise_xrns(const std::string& path) {
         RenoiseSongDef song{};
         std::string err;
-        const std::string cache_root = (std::filesystem::path(config_dir_path()) / "renoise_cache").string();
+        const std::string cache_root = renoise_cache_dir_path();
         if (!parse_renoise_xrns(path, cache_root, song, err)) {
             status_banner = "XRNS Import failed: " + err;
             return false;
         }
+        active_project_path.clear();
+        active_project_name = sanitize_vault_name(song.name);
+        std::snprintf(project_save_name, sizeof(project_save_name), "%s", active_project_name.c_str());
 
         push_undo("Import Renoise: " + song.name);
         set_playing(false);
@@ -6309,6 +6326,310 @@ struct GrooveApp {
         return (std::filesystem::path(config_dir_path()) / "autosave_session.txt").string();
     }
 
+    static std::string projects_dir_path() {
+        std::error_code ec;
+        std::filesystem::path dir = user_home_dir() / "Music" / "AethelProjects";
+        std::filesystem::create_directories(dir, ec);
+        if (ec || !std::filesystem::is_directory(dir, ec)) {
+            ec.clear();
+            dir = std::filesystem::path(config_dir_path()) / "projects";
+            std::filesystem::create_directories(dir, ec);
+        }
+        return dir.string();
+    }
+
+    static std::string renoise_cache_dir_path() {
+        std::error_code ec;
+        std::filesystem::path dir = std::filesystem::path(projects_dir_path()) / "_cache" / "renoise";
+        std::filesystem::create_directories(dir, ec);
+        if (ec || !std::filesystem::is_directory(dir, ec)) {
+            ec.clear();
+            dir = std::filesystem::path(config_dir_path()) / "renoise_cache";
+            std::filesystem::create_directories(dir, ec);
+        }
+        return dir.string();
+    }
+
+    // Cross-Device Portable Path Encoding:
+    // Normalizes /home/<user>/... -> ~/... and bundled WASM paths -> plugins/wasm/...
+    static std::string to_portable_path(const std::string& raw) {
+        if (raw.empty()) return {};
+        std::string p = raw;
+        std::replace(p.begin(), p.end(), '\\', '/');
+        if (const auto pos = p.find("/plugins/wasm_synths/"); pos != std::string::npos) {
+            return p.substr(pos + 1);
+        }
+        if (const auto pos = p.find("/plugins/wasm/"); pos != std::string::npos) {
+            return p.substr(pos + 1);
+        }
+        if (p.rfind("plugins/wasm/", 0) == 0 || p.rfind("plugins/wasm_synths/", 0) == 0) {
+            return p;
+        }
+        std::string home = user_home_dir().generic_string();
+        while (home.size() > 1 && home.back() == '/') home.pop_back();
+        if (!home.empty() && p.size() > home.size() && p.compare(0, home.size(), home) == 0 && p[home.size()] == '/') {
+            return std::string("~/") + p.substr(home.size() + 1);
+        }
+        return p;
+    }
+
+    // Cross-Device Portable Path Resolution:
+    // Expands ~/..., remaps /Music/ across machines (/home/nikahrlyn <-> /var/home/nhrlyn),
+    // remaps legacy Travel external drive paths, Renoise cache paths, and bundled WASM plugins!
+    [[nodiscard]] std::string resolve_portable_path(const std::string& raw, bool is_wasm = false) const {
+        if (raw.empty()) return {};
+        std::error_code ec;
+        std::string p = raw;
+        if (p.size() >= 2 && p[0] == '~' && (p[1] == '/' || p[1] == '\\')) {
+            p = (user_home_dir() / p.substr(2)).string();
+        }
+        if (std::filesystem::exists(p, ec)) return p;
+
+        if (is_wasm) {
+            const std::filesystem::path rel_p(raw);
+            const std::string fname = rel_p.filename().string();
+            const std::array<std::filesystem::path, 4> cands = {
+                std::filesystem::path(raw),
+                user_home_dir() / ".local" / "share" / "aethel-groove" / raw,
+                std::filesystem::path(config_dir_path()) / "plugins" / fname,
+                user_home_dir() / ".local" / "share" / "aethel-groove" / "plugins" / "wasm" / fname,
+            };
+            for (const auto& c : cands) {
+                ec.clear();
+                if (std::filesystem::exists(c, ec)) return c.string();
+            }
+            for (const auto& e : wasm_fx_entries) {
+                if (e.path.filename().string() == fname) {
+                    ec.clear();
+                    if (std::filesystem::exists(e.path, ec)) return e.path.string();
+                }
+            }
+            for (const auto& s : wasm_synth_catalog) {
+                if (s.filename().string() == fname) {
+                    ec.clear();
+                    if (std::filesystem::exists(s, ec)) return s.string();
+                }
+            }
+            return {};
+        }
+
+        // Cross-device /Music/ remap (e.g. /var/home/nhrlyn/Music/... <-> /home/nikahrlyn/Music/...)
+        std::string norm = raw;
+        std::replace(norm.begin(), norm.end(), '\\', '/');
+        if (const auto pos = norm.find("/Music/"); pos != std::string::npos) {
+            const std::filesystem::path cand = user_home_dir() / "Music" / norm.substr(pos + 7);
+            ec.clear();
+            if (std::filesystem::exists(cand, ec)) return cand.string();
+        }
+        // Remap old external drive paths (/Input/Samples/... -> ~/Music/Samples/...)
+        if (const auto pos = norm.find("/Input/Samples/"); pos != std::string::npos) {
+            const std::filesystem::path cand = user_home_dir() / "Music" / "Samples" / norm.substr(pos + 15);
+            ec.clear();
+            if (std::filesystem::exists(cand, ec)) return cand.string();
+        }
+        // Remap Renoise cache between ~/.config/aethel_groove/renoise_cache and synced ~/Music/AethelProjects/_cache/renoise
+        if (const auto pos = norm.find("renoise_cache/"); pos != std::string::npos) {
+            const std::string sub = norm.substr(pos + 14);
+            const std::filesystem::path c1 = std::filesystem::path(renoise_cache_dir_path()) / sub;
+            ec.clear();
+            if (std::filesystem::exists(c1, ec)) return c1.string();
+            const std::filesystem::path c2 = std::filesystem::path(config_dir_path()) / "renoise_cache" / sub;
+            ec.clear();
+            if (std::filesystem::exists(c2, ec)) return c2.string();
+        }
+        if (const auto pos = norm.find("_cache/renoise/"); pos != std::string::npos) {
+            const std::string sub = norm.substr(pos + 15);
+            const std::filesystem::path c1 = std::filesystem::path(renoise_cache_dir_path()) / sub;
+            ec.clear();
+            if (std::filesystem::exists(c1, ec)) return c1.string();
+            const std::filesystem::path c2 = std::filesystem::path(config_dir_path()) / "renoise_cache" / sub;
+            ec.clear();
+            if (std::filesystem::exists(c2, ec)) return c2.string();
+        }
+        return {};
+    }
+
+    void refresh_project_list() {
+        project_entries.clear();
+        const std::string dir = projects_dir_path();
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec)) return;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string ext = entry.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ext != ".aethel" && ext != ".txt") continue;
+            ProjectEntry pe{};
+            pe.name = entry.path().stem().string();
+            pe.path = entry.path().string();
+            pe.mtime = entry.last_write_time(ec);
+            pe.bytes = entry.file_size(ec);
+            // Convert file_time to readable local timestamp
+            auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                pe.mtime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+            const std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
+            char tbuf[24]{};
+            if (const std::tm* lt = std::localtime(&tt)) {
+                std::strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M", lt);
+                pe.mtime_str = tbuf;
+            }
+            project_entries.push_back(std::move(pe));
+        }
+        std::sort(project_entries.begin(), project_entries.end(), [](const ProjectEntry& a, const ProjectEntry& b) {
+            return a.mtime > b.mtime;
+        });
+    }
+
+    bool save_named_project(const std::string& raw_name) {
+        const std::string clean = sanitize_vault_name(raw_name);
+        if (clean.empty()) return false;
+        const std::filesystem::path dst = std::filesystem::path(projects_dir_path()) / (clean + ".aethel");
+        active_project_name = clean;
+        active_project_path = dst.string();
+        std::snprintf(project_save_name, sizeof(project_save_name), "%s", clean.c_str());
+        if (!save_kit(active_project_path)) {
+            status_banner = "Failed to save project -> " + active_project_path;
+            return false;
+        }
+        save_kit(default_kit_path());
+        save_autosave(true);
+        refresh_project_list();
+        status_banner = "Saved project [" + clean + "] -> " + to_portable_path(active_project_path);
+        return true;
+    }
+
+    bool save_current_project() {
+        if (!active_project_path.empty()) {
+            if (!save_kit(active_project_path)) {
+                status_banner = "Failed to save project -> " + active_project_path;
+                return false;
+            }
+            save_kit(default_kit_path());
+            save_autosave(true);
+            refresh_project_list();
+            status_banner = "Saved [" + active_project_name + "] -> " + to_portable_path(active_project_path);
+            return true;
+        }
+        if (save_kit(default_kit_path())) {
+            save_autosave(true);
+            status_banner = "Saved quick kit -> " + to_portable_path(default_kit_path());
+            return true;
+        }
+        return false;
+    }
+
+    bool open_named_project(const std::string& path) {
+        std::error_code ec;
+        if (path.empty() || !std::filesystem::exists(path, ec)) {
+            status_banner = "Project file not found: " + path;
+            return false;
+        }
+        push_undo("Open Project");
+        set_playing(false);
+        panic_stop_all_voices(true);
+        if (!load_kit(path, true)) {
+            status_banner = "Failed to load project: " + path;
+            return false;
+        }
+        active_project_path = path;
+        active_project_name = std::filesystem::path(path).stem().string();
+        std::snprintf(project_save_name, sizeof(project_save_name), "%s", active_project_name.c_str());
+        save_kit(default_kit_path());
+        save_autosave(true);
+        status_banner = "Opened project [" + active_project_name + "]";
+        return true;
+    }
+
+    bool delete_named_project(const std::string& path) {
+        std::error_code ec;
+        if (path.empty() || !std::filesystem::exists(path, ec)) return false;
+        const std::string removed_nm = std::filesystem::path(path).stem().string();
+        if (!std::filesystem::remove(path, ec)) return false;
+        if (active_project_path == path) {
+            active_project_path.clear();
+            active_project_name.clear();
+        }
+        refresh_project_list();
+        status_banner = "Deleted project [" + removed_nm + "]";
+        return true;
+    }
+
+    void new_clean_project() {
+        push_undo("New Clean Project");
+        set_playing(false);
+        panic_stop_all_voices(true);
+
+        bpm = 124.0f;
+        mixer.clock().set_bpm(bpm);
+        swing = 0.0f;
+        num_steps = 16;
+        time_sig_num = 4;
+        time_sig_den = 4;
+        steps_per_beat = 4;
+        num_channels = kInitialChannels;
+        num_patterns = kInitialPatterns;
+        active_pattern = 0;
+        selected_ch = 0;
+        tracker_ch = 0;
+        scale_root = 9;
+        scale_type = 0;
+        song_mode = false;
+        song_chain = {0, 1, 2, 3};
+        if (master_wasm_rack) {
+            with_audio_paused([&]() { master_wasm_rack->clear_stages(); });
+        }
+        reset_two_bus_neutral();
+        for (int p = 0; p < kMaxPatterns; ++p) pattern_meta[p] = PatternMeta{};
+
+        for (int c = 0; c < kMaxChannels; ++c) {
+            auto& ch = channels[c];
+            ch.custom_name.clear();
+            ch.wav_path.clear();
+            ch.wav_filename.clear();
+            default_channel_rgb(c, ch.accent_rgb);
+            ch.kind = (c < 4) ? ChannelKind::SampleSlot : ChannelKind::SynthVoice;
+            ch.synth_waveform = (c < 4) ? audio_core::dsp::Waveform::Sine : audio_core::dsp::Waveform::Saw;
+            ch.track->set_active(c < num_channels);
+            ch.track->set_gain(0.85f);
+            ch.track->set_pan(0.0f);
+            ch.track->set_mute(false);
+            ch.track->set_solo(false);
+            unload_wasm_fx(c);
+            clear_wasm_fx_rack(c);
+            ch.seq->set_clip(nullptr);
+            ch.seq->set_live_synth(ch.kind == ChannelKind::SynthVoice, ch.synth_waveform);
+            ch.seq->set_active_phrase_id(0);
+            ch.seq->set_phrase_density(1.0f);
+            ch.seq->set_loop_deck_enabled(false);
+            ch.seq->set_note_cols(1);
+            for (size_t pi = 0; pi < audio_core::sequencer::StepSequencer::kMaxPhrases; ++pi) ch.seq->phrase(pi).clear();
+            for (int p = 0; p < kMaxPatterns; ++p) ch.seq->pattern(p).clear();
+            ch.ode_lpg->clear_all_automation();
+            for (size_t r = 0; r < kMaxModRoutes; ++r) ch.ode_lpg->route(r).active.store(false, std::memory_order_relaxed);
+            ch.ode_lpg->set_mode(c == 4 ? 1 : (c == 5 ? 4 : 0));
+            ch.ode_lpg->set_cutoff_hz(c == 4 ? 720.0f : (c == 5 ? 1100.0f : 14000.0f));
+            ch.ode_lpg->set_drive(c == 4 ? 0.45f : (c == 5 ? 0.55f : 0.15f));
+            ch.ode_lpg->set_memory_depth(c == 5 ? 0.75f : 0.40f);
+            ch.ode_lpg->set_purest_drive(c >= 4 ? 0.28f : 0.08f);
+            ch.mixer_pins = {0, 3};
+            if (ch.synth) {
+                with_audio_paused([&]() {
+                    ch.synth->unload_wasm_synth();
+                    ch.synth->unload_sfz_instrument();
+                    ch.synth->set_basic_waveform(ch.synth_waveform);
+                    ch.synth->set_engine_mode(SynthEngineMode::NativeMultiOsc);
+                });
+            }
+        }
+        seed_starter_synth_pattern();
+        sync_pattern_meta();
+        active_project_name.clear();
+        active_project_path.clear();
+        project_save_name[0] = '\0';
+        save_autosave(true);
+        status_banner = "Started new clean project (use Save As to name it)";
+    }
+
     static bool write_text_atomic(const std::string& path, const std::string& data) {
         const std::string tmp_path = path + ".tmp";
         {
@@ -6333,6 +6654,12 @@ struct GrooveApp {
     std::string serialize_kit_to_string() const {
         std::ostringstream out;
         out << "AETHEL_GROOVE_KIT_V2\n";
+        if (!active_project_name.empty()) {
+            out << "PROJECT_NAME " << sanitize_single_line(active_project_name) << "\n";
+        }
+        if (!active_project_path.empty()) {
+            out << "PROJECT_PATH " << to_portable_path(active_project_path) << "\n";
+        }
         out << "BPM " << bpm << "\n";
         out << "SWING " << swing << "\n";
         out << "STEPS " << num_steps << "\n";
@@ -6378,6 +6705,17 @@ struct GrooveApp {
                 << sanitize_single_line(sn.name) << "\n";
         }
         out << "SCALE " << scale_root << " " << scale_type << "\n";
+        if (master_wasm_rack) {
+            const size_t mn = master_wasm_rack->count();
+            for (size_t mi = 0; mi < mn; ++mi) {
+                auto stg = master_wasm_rack->stage(mi);
+                if (!stg || stg->filepath().empty()) continue;
+                const int np = stg->num_params();
+                out << "MASTER_WASM_RACK " << (stg->is_bypassed() ? 1 : 0) << " " << np;
+                for (int p = 0; p < np; ++p) out << " " << stg->get_parameter(static_cast<uint32_t>(p));
+                out << " " << to_portable_path(stg->filepath()) << "\n";
+            }
+        }
         out << "SONG " << (song_mode ? 1 : 0) << " " << song_chain.size();
         for (int sp : song_chain) out << " " << sp;
         out << "\n";
@@ -6477,7 +6815,7 @@ struct GrooveApp {
                 const int np = ch.wasm_fx->num_params();
                 out << "WASMFX " << c << " " << (ch.wasm_fx->is_bypassed() ? 1 : 0) << " " << np;
                 for (int p = 0; p < np; ++p) out << " " << ch.wasm_fx->get_parameter(static_cast<uint32_t>(p));
-                out << " " << ch.wasm_fx_path << "\n";
+                out << " " << to_portable_path(ch.wasm_fx_path) << "\n";
             }
             if (ch.wasm_fx_rack) {
                 const size_t rn = ch.wasm_fx_rack->count();
@@ -6487,7 +6825,7 @@ struct GrooveApp {
                     const int np = stg->num_params();
                     out << "WASMFX_RACK " << c << " " << (stg->is_bypassed() ? 1 : 0) << " " << np;
                     for (int p = 0; p < np; ++p) out << " " << stg->get_parameter(static_cast<uint32_t>(p));
-                    out << " " << stg->filepath() << "\n";
+                    out << " " << to_portable_path(stg->filepath()) << "\n";
                 }
             }
             if (ch.synth) {
@@ -6518,7 +6856,7 @@ struct GrooveApp {
                     const int np = sy.wasm_num_params();
                     out << "WASMSYNTH " << c << " " << (sy.engine_mode() == SynthEngineMode::WasmSynth ? 1 : 0) << " " << np;
                     for (int p = 0; p < np; ++p) out << " " << sy.wasm_param(p);
-                    out << " " << sy.wasm_path() << "\n";
+                    out << " " << to_portable_path(sy.wasm_path()) << "\n";
                 }
                 if (sy.has_sfz() && !sy.sfz_path().empty()) {
                     auto inst = sy.sfz().instrument();
@@ -6528,7 +6866,7 @@ struct GrooveApp {
                         const int ccn = inst->cc_macros[static_cast<size_t>(m)].cc_num;
                         out << " " << ccn << " " << sy.sfz_cc_base(ccn);
                     }
-                    out << " " << sy.sfz_path() << "\n";
+                    out << " " << to_portable_path(sy.sfz_path()) << "\n";
                     if (inst) {
                         for (size_t ri = 0; ri < inst->regions.size(); ++ri) {
                             if (inst->regions[ri].output > 0) {
@@ -6555,7 +6893,7 @@ struct GrooveApp {
                             out << "SFZ_FX_WASM " << c << " " << ci << " "
                                 << (chn.wasm_fx->is_bypassed() ? 1 : 0) << " " << np;
                             for (int p = 0; p < np; ++p) out << " " << chn.wasm_fx->get_parameter(static_cast<uint32_t>(p));
-                            out << " " << chn.wasm_path << "\n";
+                            out << " " << to_portable_path(chn.wasm_path) << "\n";
                         }
                     }
                 }
@@ -6564,7 +6902,7 @@ struct GrooveApp {
                 }
             }
             if (!ch.wav_path.empty()) {
-                out << "WAV " << c << " " << ch.wav_path << "\n";
+                out << "WAV " << c << " " << to_portable_path(ch.wav_path) << "\n";
                 out << "SLICE_CFG " << c << " " << ch.seq->beat_sync_bars() << " "
                     << (ch.seq->is_slice_play_through() ? 1 : 0) << " "
                     << (ch.seq->is_loop_clip() ? 1 : 0) << " "
@@ -6691,7 +7029,7 @@ struct GrooveApp {
         }
     }
 
-    bool load_kit(const std::string& path) {
+    bool load_kit(const std::string& path, bool is_named_project = false) {
         std::ifstream in(path);
         if (!in.is_open()) return false;
         std::string header;
@@ -6700,6 +7038,9 @@ struct GrooveApp {
             return false;
         }
 
+        if (master_wasm_rack) {
+            with_audio_paused([&]() { master_wasm_rack->clear_stages(); });
+        }
         num_channels = kInitialChannels;
         num_patterns = kInitialPatterns;
         for (int p = 0; p < kMaxPatterns; ++p) {
@@ -6708,14 +7049,25 @@ struct GrooveApp {
         for (int c = 0; c < kMaxChannels; ++c) {
             auto& ch = channels[c];
             ch.custom_name.clear();
+            ch.wav_path.clear();
+            ch.wav_filename.clear();
             default_channel_rgb(c, ch.accent_rgb);
             ch.track->set_active(c < num_channels);
             unload_wasm_fx(c);
             clear_wasm_fx_rack(c);
+            ch.seq->set_clip(nullptr);
+            ch.seq->set_active_phrase_id(0);
+            ch.seq->set_phrase_density(1.0f);
+            ch.seq->set_loop_deck_enabled(false);
+            for (size_t pi = 0; pi < audio_core::sequencer::StepSequencer::kMaxPhrases; ++pi) {
+                ch.seq->phrase(pi).clear();
+            }
             if (ch.synth) {
                 with_audio_paused([&]() {
                     ch.synth->unload_wasm_synth();
+                    ch.synth->unload_sfz_instrument();
                     ch.synth->set_basic_waveform(ch.synth_waveform);
+                    ch.synth->set_engine_mode(SynthEngineMode::NativeMultiOsc);
                 });
             }
             ch.mixer_pins = {0, 3};
@@ -6737,7 +7089,42 @@ struct GrooveApp {
             std::istringstream iss(line);
             std::string tag;
             iss >> tag;
-            if (tag == "BPM") {
+            if (tag == "PROJECT_NAME") {
+                std::string pn;
+                std::getline(iss >> std::ws, pn);
+                if (!is_named_project && !pn.empty()) {
+                    active_project_name = pn;
+                    std::snprintf(project_save_name, sizeof(project_save_name), "%s", pn.c_str());
+                }
+            } else if (tag == "PROJECT_PATH") {
+                std::string pp;
+                std::getline(iss >> std::ws, pp);
+                if (!is_named_project && !pp.empty()) {
+                    const std::string res = resolve_portable_path(pp, false);
+                    if (!res.empty()) active_project_path = res;
+                }
+            } else if (tag == "MASTER_WASM_RACK") {
+                int byp = 0, np = 0;
+                if (iss >> byp >> np && master_wasm_rack) {
+                    std::vector<float> pvals;
+                    for (int p = 0; p < std::clamp(np, 0, WasmFxBridge::kMaxParams); ++p) {
+                        float pv = 0.0f;
+                        if (iss >> pv) pvals.push_back(pv);
+                    }
+                    std::string wp_raw;
+                    std::getline(iss >> std::ws, wp_raw);
+                    const std::string wp = resolve_portable_path(wp_raw, true);
+                    if (!wp.empty()) {
+                        auto bridge = std::make_shared<WasmFxBridge>();
+                        if (bridge->load_plugin(wp, kSampleRate)) {
+                            bridge->set_bypassed(byp != 0);
+                            const int nset = std::min<int>(bridge->num_params(), static_cast<int>(pvals.size()));
+                            for (int p = 0; p < nset; ++p) bridge->set_parameter(static_cast<uint32_t>(p), pvals[static_cast<size_t>(p)]);
+                            with_audio_paused([&]() { master_wasm_rack->push_stage(bridge); });
+                        }
+                    }
+                }
+            } else if (tag == "BPM") {
                 iss >> bpm;
                 mixer.clock().set_bpm(bpm);
             } else if (tag == "SWING") {
@@ -7102,9 +7489,10 @@ struct GrooveApp {
                         float pv = 0.0f;
                         if (iss >> pv) pvals.push_back(pv);
                     }
-                    std::string wp;
-                    std::getline(iss >> std::ws, wp);
-                    if (!wp.empty() && std::filesystem::exists(wp) && load_wasm_fx(c, wp) && channels[c].wasm_fx) {
+                    std::string wp_raw;
+                    std::getline(iss >> std::ws, wp_raw);
+                    const std::string wp = resolve_portable_path(wp_raw, true);
+                    if (!wp.empty() && load_wasm_fx(c, wp) && channels[c].wasm_fx) {
                         channels[c].wasm_fx->set_bypassed(byp != 0);
                         for (size_t p = 0; p < pvals.size(); ++p) {
                             channels[c].wasm_fx->set_parameter(static_cast<uint32_t>(p), pvals[p]);
@@ -7119,9 +7507,10 @@ struct GrooveApp {
                         float pv = 0.0f;
                         if (iss >> pv) pvals.push_back(pv);
                     }
-                    std::string wp;
-                    std::getline(iss >> std::ws, wp);
-                    if (!wp.empty() && std::filesystem::exists(wp)) {
+                    std::string wp_raw;
+                    std::getline(iss >> std::ws, wp_raw);
+                    const std::string wp = resolve_portable_path(wp_raw, true);
+                    if (!wp.empty()) {
                         add_wasm_fx_rack_stage(c, wp, pvals, byp != 0);
                     }
                 }
@@ -7165,9 +7554,10 @@ struct GrooveApp {
                         int ccn = 0; float ccv = 0.0f;
                         if (iss >> ccn >> ccv) ccs.emplace_back(ccn, ccv);
                     }
-                    std::string sp;
-                    std::getline(iss >> std::ws, sp);
-                    if (!sp.empty() && std::filesystem::exists(sp) && load_sfz_into_channel(c, sp, false)) {
+                    std::string sp_raw;
+                    std::getline(iss >> std::ws, sp_raw);
+                    const std::string sp = resolve_portable_path(sp_raw, false);
+                    if (!sp.empty() && load_sfz_into_channel(c, sp, false)) {
                         for (const auto& [ccn, ccv] : ccs) {
                             channels[c].synth->set_sfz_cc_base(ccn, ccv);
                         }
@@ -7213,9 +7603,10 @@ struct GrooveApp {
                         float pv = 0.0f;
                         if (iss >> pv) pvals.push_back(pv);
                     }
-                    std::string wp;
-                    std::getline(iss >> std::ws, wp);
-                    if (!wp.empty() && std::filesystem::exists(wp) && load_sfz_chain_wasm(c, ci, wp)) {
+                    std::string wp_raw;
+                    std::getline(iss >> std::ws, wp_raw);
+                    const std::string wp = resolve_portable_path(wp_raw, true);
+                    if (!wp.empty() && load_sfz_chain_wasm(c, ci, wp)) {
                         auto& chn = channels[c].synth->sfz_chain(ci);
                         if (chn.wasm_fx) {
                             chn.wasm_fx->set_bypassed(byp != 0);
@@ -7239,9 +7630,10 @@ struct GrooveApp {
                         float pv = 0.0f;
                         if (iss >> pv) pvals.push_back(pv);
                     }
-                    std::string wp;
-                    std::getline(iss >> std::ws, wp);
-                    if (!wp.empty() && std::filesystem::exists(wp) && load_wasm_synth(c, wp)) {
+                    std::string wp_raw;
+                    std::getline(iss >> std::ws, wp_raw);
+                    const std::string wp = resolve_portable_path(wp_raw, true);
+                    if (!wp.empty() && load_wasm_synth(c, wp)) {
                         for (size_t p = 0; p < pvals.size(); ++p) {
                             channels[c].synth->set_wasm_param(static_cast<int>(p), pvals[p]);
                         }
@@ -7253,9 +7645,10 @@ struct GrooveApp {
             } else if (tag == "WAV") {
                 int c = 0;
                 iss >> c;
-                std::string wav_p;
-                std::getline(iss >> std::ws, wav_p);
-                if (c >= 0 && c < kMaxChannels && !wav_p.empty() && std::filesystem::exists(wav_p)) {
+                std::string wav_raw;
+                std::getline(iss >> std::ws, wav_raw);
+                const std::string wav_p = resolve_portable_path(wav_raw, false);
+                if (c >= 0 && c < kMaxChannels && !wav_p.empty()) {
                     load_sample_into_channel(c, wav_p);
                 }
             } else if (tag == "SLICE_CFG") {

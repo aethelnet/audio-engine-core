@@ -1225,9 +1225,36 @@ int main(int argc, char** argv) {
             }
         }
 
+        // 8. Named Multi-Project Save / Open / New & Cross-Device Portable Path Resolution
+        {
+            const std::string home_str = aethel_groove::GrooveApp::user_home_dir().generic_string();
+            const std::string port_sample = aethel_groove::GrooveApp::to_portable_path(home_str + "/Music/Samples/kick.wav");
+            const std::string port_wasm   = aethel_groove::GrooveApp::to_portable_path(home_str + "/.local/share/aethel-groove/plugins/wasm/airwindows/Galactic.wasm");
+            if (!check(port_sample == "~/Music/Samples/kick.wav", "Portable path collapses HOME -> ~/")) return 1;
+            if (!check(port_wasm == "plugins/wasm/airwindows/Galactic.wasm", "Portable path collapses bundled WASM -> plugins/wasm/...")) return 1;
+
+            if (std::filesystem::exists("plugins/wasm/dub_delay.wasm", ec)) {
+                const std::string res_w = app2.resolve_portable_path("plugins/wasm/dub_delay.wasm", true);
+                if (!check(!res_w.empty() && std::filesystem::exists(res_w, ec), "Resolved portable WASM plugin path")) return 1;
+            }
+
+            // Roundtrip: Save Named Project -> New Clean Project -> Open Named Project -> Delete temporary test project!
+            const std::string tmp_proj_name = "_verify_cross_device_proj_tmp";
+            app2.bpm = 133.5f;
+            app2.mixer.clock().set_bpm(app2.bpm);
+            if (!check(app2.save_named_project(tmp_proj_name), "Save named .aethel project")) return 1;
+            const std::string saved_proj_path = app2.active_project_path;
+            app2.new_clean_project();
+            if (!check(std::abs(app2.bpm - 124.0f) < 0.01f && app2.active_project_name.empty(), "New Clean Project reset state cleanly")) return 1;
+            if (!check(app2.open_named_project(saved_proj_path), "Open named .aethel project")) return 1;
+            if (!check(std::abs(app2.bpm - 133.5f) < 0.01f && app2.active_project_name == tmp_proj_name,
+                       "Opened named project restored BPM & project name")) return 1;
+            if (!check(app2.delete_named_project(saved_proj_path), "Cleaned up temporary test project")) return 1;
+        }
+
         std::cout << "[SUCCESS] Verified Universal Undo/Redo, Matrix Copy/Drag-Down/Aliases, Polyphony, Kit Roundtrip, "
                   << lib.size() << "-Preset Phrase Library, Scale-Fit, Stamp-to-Pattern, .mid/.xrnp Importers, Airwindows WASM3 Suite, "
-                  << "Serial FX Rack, Universal MIDI Auto-Profiles, 1-Click Learn & Gesture-Grids Density Gate!\n";
+                  << "Serial FX Rack, Universal MIDI Auto-Profiles, 1-Click Learn, Gesture-Grids Density Gate & Cross-Device Projects!\n";
         return 0;
     }
 
@@ -1535,6 +1562,9 @@ int main(int argc, char** argv) {
 
     aethel_groove::UniversalMidiHost midi_host;
     midi_host.init(aethel_groove::GrooveApp::config_dir_path());
+    app.refresh_project_list();
+    bool open_projects_popup_req = false;
+    bool focus_project_name_req = false;
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -1593,10 +1623,18 @@ int main(int argc, char** argv) {
                     else app.undo();
                 } else if (ImGui::IsKeyPressed(ImGuiKey_Y)) {
                     app.redo();
-                } else if (ImGui::IsKeyPressed(ImGuiKey_S) && !io.KeyShift) {
-                    if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                        app.status_banner = "Saved kit [Ctrl+S] -> " + aethel_groove::GrooveApp::default_kit_path();
+                } else if (ImGui::IsKeyPressed(ImGuiKey_S)) {
+                    if (io.KeyShift) {
+                        app.refresh_project_list();
+                        open_projects_popup_req = true;
+                        focus_project_name_req = true;
+                    } else {
+                        app.save_current_project();
                     }
+                } else if (ImGui::IsKeyPressed(ImGuiKey_O) && !io.KeyShift) {
+                    app.refresh_project_list();
+                    open_projects_popup_req = true;
+                    focus_project_name_req = false;
                 } else if (ImGui::IsKeyPressed(ImGuiKey_L) && !io.KeyShift) {
                     midi_host.learn_mode = !midi_host.learn_mode;
                     if (!midi_host.learn_mode) midi_host.learn_armed_target = aethel_groove::MidiTarget{};
@@ -1908,10 +1946,18 @@ int main(int argc, char** argv) {
             ImGui::EndPopup();
         }
 
-        // Right-aligned utility cluster on Row 1: [100%] [Save] [Load] [?]
+        // Right-aligned utility cluster on Row 1: [100%] [Save] [Projects] [?]
         {
             const char* zoom_lbl = aethel_groove::GrooveApp::kUiScaleLabels[app.ui_scale_idx];
-            const float util_w = measure_btn(zoom_lbl) + measure_btn("Save") + measure_btn("Load") +
+            char proj_btn_lbl[40];
+            if (!app.active_project_name.empty()) {
+                std::string short_pn = app.active_project_name;
+                if (short_pn.size() > 14) short_pn = short_pn.substr(0, 13) + ".";
+                std::snprintf(proj_btn_lbl, sizeof(proj_btn_lbl), "Proj · %s", short_pn.c_str());
+            } else {
+                std::snprintf(proj_btn_lbl, sizeof(proj_btn_lbl), "Projects");
+            }
+            const float util_w = measure_btn(zoom_lbl) + measure_btn("Save") + measure_btn(proj_btn_lbl) +
                                  app.sc(28.0f) + app.sc(4.0f) * 3.0f;
             const float target_x = win_pad_x + win_w - util_w;
             if (!compact_w && target_x > ImGui::GetCursorPosX() + app.sc(14.0f)) {
@@ -1952,16 +1998,146 @@ int main(int argc, char** argv) {
 
             ImGui::SameLine(0.0f, app.sc(4.0f));
             if (ImGui::Button("Save", ImVec2(0.0f, hh))) {
-                if (app.save_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                    app.status_banner = "Saved kit -> " + aethel_groove::GrooveApp::default_kit_path();
+                if (!app.active_project_path.empty()) {
+                    app.save_current_project();
+                } else {
+                    app.refresh_project_list();
+                    open_projects_popup_req = true;
+                    focus_project_name_req = true;
                 }
             }
+            if (ImGui::IsItemHovered()) {
+                if (!app.active_project_name.empty()) {
+                    ImGui::SetTooltip("Save [%s] (Ctrl+S) | Ctrl+Shift+S: Save As...", app.active_project_name.c_str());
+                } else {
+                    ImGui::SetTooltip("Save Project As... (Ctrl+S quick-saves kit, Ctrl+Shift+S names a project)");
+                }
+            }
+
             ImGui::SameLine(0.0f, app.sc(4.0f));
-            if (ImGui::Button("Load", ImVec2(0.0f, hh))) {
-                if (app.load_kit(aethel_groove::GrooveApp::default_kit_path())) {
-                    app.status_banner = "Reloaded saved kit.";
-                }
+            if (!app.active_project_name.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.25f, 0.36f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
+            if (ImGui::Button(proj_btn_lbl, ImVec2(0.0f, hh))) {
+                app.refresh_project_list();
+                open_projects_popup_req = true;
+                focus_project_name_req = false;
+            }
+            if (!app.active_project_name.empty()) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Save As, Open & Manage Synced Projects (Ctrl+O)\nFolder: %s",
+                                  aethel_groove::GrooveApp::projects_dir_path().c_str());
+            }
+
+            if (open_projects_popup_req) {
+                ImGui::OpenPopup("##ProjectsPopup");
+                open_projects_popup_req = false;
+            }
+            ImGui::SetNextWindowSize(ImVec2(app.sc(430.0f), app.sc(430.0f)), ImGuiCond_Appearing);
+            if (ImGui::BeginPopup("##ProjectsPopup")) {
+                const float sh = app.sm_btn_h();
+                ImGui::TextDisabled("AETHEL GROOVE PROJECTS  (%zu)", app.project_entries.size());
+                ImGui::TextDisabled("Synced folder: %s", aethel_groove::GrooveApp::to_portable_path(
+                    aethel_groove::GrooveApp::projects_dir_path()).c_str());
+                ImGui::Separator();
+
+                if (focus_project_name_req && ImGui::IsWindowAppearing()) {
+                    ImGui::SetKeyboardFocusHere();
+                    focus_project_name_req = false;
+                }
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - app.sc(84.0f));
+                const bool enter_save = ImGui::InputTextWithHint(
+                    "##ProjSaveName", "Project name (e.g. Dub_Session_01)...",
+                    app.project_save_name, sizeof(app.project_save_name),
+                    ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine(0.0f, 4.0f);
+                if ((ImGui::Button("Save As", ImVec2(-1.0f, sh)) || enter_save) && app.project_save_name[0] != '\0') {
+                    if (app.save_named_project(app.project_save_name)) {
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+
+                if (ImGui::Button("Save Now [Ctrl+S]", ImVec2(0.0f, sh))) {
+                    app.save_current_project();
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::Button("New Project", ImVec2(0.0f, sh))) {
+                    app.new_clean_project();
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::Button("Renoise .xrns", ImVec2(0.0f, sh))) {
+                    std::error_code rec;
+                    const auto rdir = aethel_groove::GrooveApp::user_home_dir() / "Music" / "Renoise";
+                    if (std::filesystem::is_directory(rdir, rec)) {
+                        app.browser_dir = rdir.string();
+                        app.refresh_browser();
+                    }
+                    app.show_browser = true;
+                    app.show_matrix = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open Sample/Renoise Browser directly in ~/Music/Renoise");
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ImGui::Button("Refresh", ImVec2(-1.0f, sh))) {
+                    app.refresh_project_list();
+                }
+
+                ImGui::Spacing();
+                ImGui::SetNextItemWidth(-1.0f);
+                ImGui::InputTextWithHint("##ProjSearch", "Filter saved projects...", app.project_search, sizeof(app.project_search));
+                ImGui::Separator();
+
+                std::string pq(app.project_search);
+                std::transform(pq.begin(), pq.end(), pq.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+                if (ImGui::BeginChild("##ProjListScroll", ImVec2(0.0f, -1.0f), false)) {
+                    if (app.project_entries.empty()) {
+                        ImGui::TextDisabled("No named projects saved yet. Enter a name above and click Save As.");
+                    } else {
+                        std::string delete_req;
+                        for (size_t i = 0; i < app.project_entries.size(); ++i) {
+                            const auto& pe = app.project_entries[i];
+                            if (!pq.empty()) {
+                                std::string hay = pe.name;
+                                std::transform(hay.begin(), hay.end(), hay.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                                if (hay.find(pq) == std::string::npos) continue;
+                            }
+                            const bool is_cur = (!app.active_project_path.empty() && pe.path == app.active_project_path);
+                            char row_lbl[196];
+                            std::snprintf(row_lbl, sizeof(row_lbl), "%s%s   [%s · %.1f KB]##pr_%zu",
+                                          is_cur ? "* " : "", pe.name.c_str(), pe.mtime_str.c_str(),
+                                          static_cast<double>(pe.bytes) / 1024.0, i);
+                            if (ImGui::Selectable(row_lbl, is_cur)) {
+                                if (app.open_named_project(pe.path)) {
+                                    ImGui::CloseCurrentPopup();
+                                }
+                            }
+                            if (ImGui::BeginPopupContextItem()) {
+                                if (ImGui::MenuItem("Open Project")) {
+                                    if (app.open_named_project(pe.path)) ImGui::CloseCurrentPopup();
+                                }
+                                if (ImGui::MenuItem("Load Name into Save As")) {
+                                    std::snprintf(app.project_save_name, sizeof(app.project_save_name), "%s_v2", pe.name.c_str());
+                                }
+                                ImGui::Separator();
+                                if (ImGui::MenuItem("Delete Project")) {
+                                    delete_req = pe.path;
+                                }
+                                ImGui::EndPopup();
+                            }
+                        }
+                        if (!delete_req.empty()) {
+                            app.delete_named_project(delete_req);
+                        }
+                    }
+                    ImGui::EndChild();
+                }
+                ImGui::EndPopup();
+            }
+
             ImGui::SameLine(0.0f, app.sc(4.0f));
             if (ImGui::Button("?", ImVec2(app.sc(28.0f), hh))) ImGui::OpenPopup("##ShortcutsPopup");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keyboard Shortcuts (Renoise-Style)");
@@ -1989,7 +2165,7 @@ int main(int argc, char** argv) {
             ImGui::BulletText("Ctrl + C / X / V / D / A : Copy / Cut / Paste / Duplicate / Select All");
             ImGui::BulletText("Ctrl + M / +Shift : Mute / Solo Active Track");
             ImGui::BulletText("Ctrl + L          : Toggle 1-Click MIDI Learn Mode (click any slider -> move knob/fader)");
-            ImGui::BulletText("Ctrl + S          : Save Kit");
+            ImGui::BulletText("Ctrl + S / Shift+S: Save Project / Save Project As...  (Ctrl+O: Open Projects)");
             ImGui::BulletText("Right-Click Track / P# : Rename, Color-Code & Pattern Sections");
             ImGui::EndPopup();
         }
