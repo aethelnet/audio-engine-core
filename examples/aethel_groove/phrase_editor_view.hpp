@@ -124,6 +124,20 @@ inline void render_phrase_editor_view(GrooveApp& app) {
     const float lib_w = std::clamp(total_w * 0.34f, app.sc(248.0f), app.sc(370.0f));
     const ImVec4 slate_active(0.16f, 0.20f, 0.27f, 0.96f);
 
+    // Deferred outer popup triggers (kept strictly outside child/PushID scopes!)
+    static int s_ctx_preset_idx = -1;
+    static std::string s_ctx_user_path;
+    static char s_new_folder_buf[40] = "";
+    static char s_save_name_buf[44] = "";
+    static char s_rename_buf[44] = "";
+    static bool s_vary_clone_first = true;
+    bool open_preset_ctx = false;
+    bool open_vault_ctx = false;
+    bool open_new_folder = false;
+    bool open_save_popup = false;
+    bool open_vary_popup = false;
+    bool open_rename_popup = false;
+
     // ========================================================================
     // LEFT PANE: CURATED GROOVE, RHYTHM, POLYRHYTHM, MELODY & AMEN-BREAK ARCHIVE
     // ========================================================================
@@ -169,8 +183,12 @@ inline void render_phrase_editor_view(GrooveApp& app) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.14f, 0.28f, 0.56f, 1.0f));
             }
             char clbl[32];
-            if (kCats[ci] == PhraseCat::UserFiles && !app.phrase_user_files.empty()) {
-                std::snprintf(clbl, sizeof(clbl), "Files(%zu)", app.phrase_user_files.size());
+            if (kCats[ci] == PhraseCat::UserFiles) {
+                if (!app.phrase_user_files.empty()) {
+                    std::snprintf(clbl, sizeof(clbl), "Vault(%zu)", app.phrase_user_files.size());
+                } else {
+                    std::snprintf(clbl, sizeof(clbl), "Vault");
+                }
             } else {
                 std::snprintf(clbl, sizeof(clbl), "%s", phrase_cat_label(kCats[ci]));
             }
@@ -194,32 +212,134 @@ inline void render_phrase_editor_view(GrooveApp& app) {
         const PhraseCat active_cat = static_cast<PhraseCat>(std::clamp(app.phrase_lib_cat, 0, 8));
 
         if (active_cat == PhraseCat::UserFiles) {
-            if (ImGui::Button("Rescan ~/Music/MIDI & Phrases", ImVec2(-1.0f, sh))) {
+            // User Vault Controls: [+ Folder] [Save Z -> Vault] [Rescan]
+            if (ImGui::Button("+ Folder", ImVec2(0.0f, sh))) {
+                s_new_folder_buf[0] = '\0';
+                open_new_folder = true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Create a new folder inside ~/Music/Phrases");
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.36f, 0.78f, 0.16f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.26f, 0.62f, 1.0f));
+            if (ImGui::Button("Save Slot", ImVec2(0.0f, sh))) {
+                std::snprintf(s_save_name_buf, sizeof(s_save_name_buf), "%s", ph.name[0] ? ph.name : "MyClip");
+                open_save_popup = true;
+            }
+            ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save active slot Z%02d as a reusable .xrnp clip in your Vault", app.phrase_edit_slot + 1);
+            ImGui::SameLine(0.0f, app.sc(4.0f));
+            if (ImGui::Button("Rescan", ImVec2(0.0f, sh))) {
                 app.refresh_phrase_user_files();
             }
             ImGui::Spacing();
-            if (app.phrase_user_files.empty()) {
-                ImGui::TextWrapped("No .mid or .xrnp files found in ~/Music/MIDI, ~/Music/Phrases, or ~/.config/aethel_groove/phrases.");
-                ImGui::Spacing();
-                ImGui::TextDisabled("Tip: Drag & drop any .mid or .xrnp file directly onto Aethel Groove!");
-            } else {
-                for (size_t fi = 0; fi < app.phrase_user_files.size(); ++fi) {
-                    const std::string fn = app.phrase_user_files[fi].filename().string();
-                    std::string fn_low = fn;
-                    std::transform(fn_low.begin(), fn_low.end(), fn_low.begin(), [](unsigned char x) {
-                        return static_cast<char>(std::tolower(x));
-                    });
-                    if (!q_low.empty() && fn_low.find(q_low) == std::string::npos) continue;
-                    ImGui::PushID(static_cast<int>(5000 + fi));
-                    if (ImGui::Selectable(fn.c_str(), false, ImGuiSelectableFlags_None, ImVec2(0.0f, app.sc(22.0f)))) {
-                        if (app.import_phrase_file(app.selected_ch, app.phrase_edit_slot, app.phrase_user_files[fi].string(), true) &&
-                            app.phrase_lib_auto_preview && !ch.seq->is_loop_deck_enabled()) {
-                            app.audition_channel(app.selected_ch, kRootMidiNote, 0.92f, true);
-                        }
-                    }
-                    ImGui::PopID();
+
+            // Build folder -> file list map (always includes starter + custom folders so users can drop straight in!)
+            std::vector<std::string> folder_order = app.phrase_vault_folders;
+            for (const auto& fp : app.phrase_user_files) {
+                const std::string fl = app.phrase_file_folder_label(fp);
+                if (std::find(folder_order.begin(), folder_order.end(), fl) == folder_order.end()) {
+                    folder_order.push_back(fl);
                 }
             }
+
+            const float list_w = ImGui::GetContentRegionAvail().x;
+            for (size_t fdi = 0; fdi < folder_order.size(); ++fdi) {
+                const std::string& fname = folder_order[fdi];
+                std::vector<std::filesystem::path> items;
+                for (const auto& fp : app.phrase_user_files) {
+                    if (app.phrase_file_folder_label(fp) != fname) continue;
+                    if (!q_low.empty()) {
+                        std::string fn_low = fp.stem().string();
+                        std::transform(fn_low.begin(), fn_low.end(), fn_low.begin(), [](unsigned char x) {
+                            return static_cast<char>(std::tolower(x));
+                        });
+                        std::string fl_low = fname;
+                        std::transform(fl_low.begin(), fl_low.end(), fl_low.begin(), [](unsigned char x) {
+                            return static_cast<char>(std::tolower(x));
+                        });
+                        if (fn_low.find(q_low) == std::string::npos && fl_low.find(q_low) == std::string::npos) continue;
+                    }
+                    items.push_back(fp);
+                }
+                if (!q_low.empty() && items.empty()) continue;
+
+                ImGui::PushID(static_cast<int>(6000 + fdi));
+                const bool is_active_folder = (app.phrase_save_folder == fname);
+                char hdr[96];
+                std::snprintf(hdr, sizeof(hdr), "%s (%zu)%s", fname.c_str(), items.size(), is_active_folder ? " *" : "");
+                const ImGuiTreeNodeFlags tflags =
+                    ((!items.empty() || is_active_folder) ? ImGuiTreeNodeFlags_DefaultOpen : 0) |
+                    ImGuiTreeNodeFlags_SpanAvailWidth;
+                const bool open = ImGui::TreeNodeEx("##vfold", tflags, "%s", hdr);
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && fname != "External / MIDI" && fname != "Root") {
+                    app.phrase_save_folder = fname;
+                }
+                if (open) {
+                    if (items.empty() && fname != "External / MIDI" && fname != "Root") {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.47f, 0.56f, 1.0f));
+                        char ebtn[64];
+                        std::snprintf(ebtn, sizeof(ebtn), "+ Save Z%02d into %s##sv_empty", app.phrase_edit_slot + 1, fname.c_str());
+                        if (ImGui::SmallButton(ebtn)) {
+                            app.phrase_save_folder = fname;
+                            std::snprintf(s_save_name_buf, sizeof(s_save_name_buf), "%s", ph.name[0] ? ph.name : "MyClip");
+                            open_save_popup = true;
+                        }
+                        ImGui::PopStyleColor();
+                    }
+                    for (size_t fi = 0; fi < items.size(); ++fi) {
+                        const auto& fp = items[fi];
+                        const std::string stem = fp.stem().string();
+                        const std::string ext = fp.extension().string();
+                        const bool is_cur = (app.phrase_loaded_user_path == fp.string());
+                        ImGui::PushID(static_cast<int>(fi));
+                        if (is_cur) {
+                            ImGui::PushStyleColor(ImGuiCol_Header, slate_active);
+                            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.20f, 0.25f, 0.34f, 0.96f));
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                        }
+                        const ImVec2 rp0 = ImGui::GetCursorScreenPos();
+                        if (ImGui::Selectable(stem.c_str(), is_cur, ImGuiSelectableFlags_None, ImVec2(list_w - app.sc(18.0f), app.sc(22.0f)))) {
+                            if (app.import_phrase_file(app.selected_ch, app.phrase_edit_slot, fp.string(), true)) {
+                                app.phrase_loaded_user_path = fp.string();
+                                app.phrase_lib_selected = -1;
+                                if (app.phrase_lib_auto_preview && !ch.seq->is_loop_deck_enabled()) {
+                                    app.audition_channel(app.selected_ch, kRootMidiNote, 0.92f, true);
+                                }
+                            }
+                        }
+                        if (is_cur) ImGui::PopStyleColor(3);
+
+                        // Subtle format tag on right (.xrnp / .mid)
+                        const ImVec2 esz = ImGui::CalcTextSize(ext.c_str());
+                        if (list_w > esz.x + app.sc(90.0f)) {
+                            const ImU32 ecol = is_cur ? IM_COL32(220, 228, 244, 210) : IM_COL32(120, 130, 148, 200);
+                            ImGui::GetWindowDrawList()->AddText(
+                                ImVec2(rp0.x + (list_w - app.sc(18.0f)) - esz.x - app.sc(4.0f), rp0.y + (app.sc(22.0f) - esz.y) * 0.5f),
+                                ecol, ext.c_str());
+                        }
+                        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                            s_ctx_user_path = fp.string();
+                            open_vault_ctx = true;
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s/%s\nClick: Load & Audition | Double-Click: Stamp -> P%d\nRight-Click: Duplicate (_v2), Move Folder, Rename, Delete",
+                                              fname.c_str(), fp.filename().string().c_str(), app.active_pattern + 1);
+                            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                                if (app.import_phrase_file(app.selected_ch, app.phrase_edit_slot, fp.string(), false)) {
+                                    app.phrase_loaded_user_path = fp.string();
+                                    app.stamp_phrase_to_pattern(app.selected_ch, app.phrase_edit_slot, kRootMidiNote);
+                                }
+                            }
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+
+            ImGui::Spacing();
+            ImGui::TextDisabled("Tip: Right-click any built-in clip -> Fork Copy to Vault, or drop .mid/.xrnp files onto the window.");
         } else {
             int shown = 0;
             const float list_w = ImGui::GetContentRegionAvail().x;
@@ -259,11 +379,15 @@ inline void render_phrase_editor_view(GrooveApp& app) {
                         mcol, pr.meter_tag);
                 }
 
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                    s_ctx_preset_idx = static_cast<int>(i);
+                    open_preset_ctx = true;
+                }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s  [%s]\nTags: %s\nClick: Load into Z%02d%s\nDouble-Click: Load & Stamp into Pattern P%d",
+                    ImGui::SetTooltip("%s  [%s]\nTags: %s\nClick: Load into Z%02d%s | Double-Click: Stamp -> P%d\nRight-Click: Fork Editable Copy -> My Vault (%s)",
                                       pr.name, pr.meter_tag, pr.tags, app.phrase_edit_slot + 1,
                                       app.phrase_lib_auto_preview ? " & Preview Live" : "",
-                                      app.active_pattern + 1);
+                                      app.active_pattern + 1, app.phrase_save_folder.c_str());
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                         app.apply_phrase_preset(app.selected_ch, app.phrase_edit_slot, i, false, false);
                         app.stamp_phrase_to_pattern(app.selected_ch, app.phrase_edit_slot, kRootMidiNote);
@@ -366,6 +490,39 @@ inline void render_phrase_editor_view(GrooveApp& app) {
         }
 
         ImGui::SameLine(0.0f, app.sc(8.0f));
+        if (ImGui::Button("+Var", ImVec2(0.0f, sh))) {
+            app.clone_phrase_to_next_slot(app.selected_ch, app.phrase_edit_slot);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Clone Z%02d into next free slot Z01..Z08 so you can build a variation without losing the original!", app.phrase_edit_slot + 1);
+
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.28f, 0.68f, 0.16f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.32f, 0.18f, 0.58f, 1.0f));
+        if (ImGui::Button("Vary", ImVec2(0.0f, sh))) {
+            open_vary_popup = true;
+        }
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Musical Variation Mutators: Rotate, Humanize, Ghost Notes, Thin Breakdown, Reverse, Invert, Ratchet Fill");
+
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        char grab_lbl[24];
+        std::snprintf(grab_lbl, sizeof(grab_lbl), "Grab P%d", app.active_pattern + 1);
+        if (ImGui::Button(grab_lbl, ImVec2(0.0f, sh))) {
+            app.capture_pattern_to_phrase(app.selected_ch, app.phrase_edit_slot);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Capture CH%d Pattern P%d into Z%02d (turn any live jam into a reusable Vault clip!)", app.selected_ch + 1, app.active_pattern + 1, app.phrase_edit_slot + 1);
+
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.36f, 0.78f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button("Save -> Vault", ImVec2(0.0f, sh))) {
+            std::snprintf(s_save_name_buf, sizeof(s_save_name_buf), "%s", ph.name[0] ? ph.name : "MyClip");
+            open_save_popup = true;
+        }
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save Z%02d (or Save Variation _v2) as a Renoise-compatible .xrnp clip into ~/Music/Phrases/<folder>", app.phrase_edit_slot + 1);
+
+        ImGui::SameLine(0.0f, app.sc(6.0f));
         if (ImGui::Button("Fit Scale", ImVec2(0.0f, sh))) {
             app.push_undo("Fit Phrase Scale");
             app.fit_phrase_to_active_scale(ph);
@@ -378,6 +535,37 @@ inline void render_phrase_editor_view(GrooveApp& app) {
         if (ch.seq->is_loop_deck_enabled()) {
             ImGui::SameLine(0.0f, app.sc(8.0f));
             ImGui::TextColored(ImVec4(0.82f, 0.45f, 0.06f, 1.0f), "Loop Deck ON");
+        } else if (armed_pid > 0) {
+            // Helpful live diagnostic: warn if Main Pattern has >1 active hit that keeps restarting the Phrase mid-loop!
+            const auto& cur_pat = app.effective_pattern_for_edit(app.selected_ch, app.active_pattern);
+            int pat_hits = 0;
+            const uint32_t psteps = std::min<uint32_t>(cur_pat.num_steps, audio_core::sequencer::Pattern::kMaxSteps);
+            for (uint32_t si = 0; si < psteps; ++si) {
+                if (cur_pat.steps[si].active) ++pat_hits;
+            }
+            if (pat_hits > 1) {
+                ImGui::SameLine(0.0f, app.sc(8.0f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.95f, 0.62f, 0.14f, 0.22f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.68f, 0.36f, 0.02f, 1.0f));
+                char pwarn[48];
+                std::snprintf(pwarn, sizeof(pwarn), "Pat: %d hits -> 1-Hit", pat_hits);
+                if (ImGui::Button(pwarn, ImVec2(0.0f, sh))) {
+                    app.push_undo("Pattern 1-Hit for Phrase");
+                    auto& ep = app.effective_pattern_for_edit(app.selected_ch, app.active_pattern);
+                    const int8_t preserved_alias = ep.alias_source;
+                    ep.clear();
+                    ep.alias_source = preserved_alias;
+                    ep.set_step(0, 0, 0.95f, 1.0f);
+                    app.status_banner = "Set CH" + std::to_string(app.selected_ch + 1) +
+                                        " P" + std::to_string(app.active_pattern + 1) +
+                                        " to 1-Hit on Step 1 so Phrase Z0" + std::to_string(armed_pid) + " plays full length!";
+                }
+                ImGui::PopStyleColor(2);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Pattern P%d currently has %d active steps — every step restarts Z%02d back to Line 0!\nClick to reduce P%d to a single trigger on Step 1 (Undoable), or double-click a clip to Stamp it directly.",
+                                      app.active_pattern + 1, pat_hits, armed_pid, app.active_pattern + 1);
+                }
+            }
         }
 
         // Engine Controls Row 1: Name, Mode, Length, LPB
@@ -724,6 +912,201 @@ inline void render_phrase_editor_view(GrooveApp& app) {
         ImGui::EndChild();
     }
     ImGui::EndChild();
+
+    // ========================================================================
+    // OUTER POPUPS (Vault Context, Built-in Fork, Save, New Folder, Rename, Vary)
+    // ========================================================================
+    if (open_preset_ctx)   ImGui::OpenPopup("##PresetClipCtx");
+    if (open_vault_ctx)    ImGui::OpenPopup("##VaultClipCtx");
+    if (open_new_folder)   ImGui::OpenPopup("##VaultNewFolderPopup");
+    if (open_save_popup)   ImGui::OpenPopup("##VaultSavePopup");
+    if (open_vary_popup)   ImGui::OpenPopup("##PhraseVaryPopup");
+    if (open_rename_popup) ImGui::OpenPopup("##VaultRenamePopup");
+
+    // 1. Built-in Preset Right-Click Menu -> Fork Editable Copy to Vault!
+    if (ImGui::BeginPopup("##PresetClipCtx")) {
+        const auto& lib = get_phrase_library();
+        if (s_ctx_preset_idx >= 0 && static_cast<size_t>(s_ctx_preset_idx) < lib.size()) {
+            const auto& pr = lib[static_cast<size_t>(s_ctx_preset_idx)];
+            ImGui::TextDisabled("%s [%s]", pr.name, pr.meter_tag);
+            ImGui::Separator();
+            char load_lbl[48];
+            std::snprintf(load_lbl, sizeof(load_lbl), "Load into Z%02d", app.phrase_edit_slot + 1);
+            if (ImGui::MenuItem(load_lbl)) {
+                app.apply_phrase_preset(app.selected_ch, app.phrase_edit_slot, static_cast<size_t>(s_ctx_preset_idx), true, app.phrase_lib_auto_preview);
+            }
+            char st_lbl[48];
+            std::snprintf(st_lbl, sizeof(st_lbl), "Load & Stamp -> Pattern P%d", app.active_pattern + 1);
+            if (ImGui::MenuItem(st_lbl)) {
+                app.apply_phrase_preset(app.selected_ch, app.phrase_edit_slot, static_cast<size_t>(s_ctx_preset_idx), false, false);
+                app.stamp_phrase_to_pattern(app.selected_ch, app.phrase_edit_slot, kRootMidiNote);
+            }
+            ImGui::Separator();
+            char fk_lbl[64];
+            std::snprintf(fk_lbl, sizeof(fk_lbl), "Fork Copy -> Vault (%s)", app.phrase_save_folder.c_str());
+            if (ImGui::MenuItem(fk_lbl)) {
+                app.fork_preset_to_vault(static_cast<size_t>(s_ctx_preset_idx), app.phrase_save_folder);
+                app.phrase_lib_cat = static_cast<int>(PhraseCat::UserFiles);
+            }
+            if (ImGui::BeginMenu("Fork Copy -> Folder...")) {
+                for (const auto& fn : app.phrase_vault_folders) {
+                    if (ImGui::MenuItem(fn.c_str())) {
+                        app.fork_preset_to_vault(static_cast<size_t>(s_ctx_preset_idx), fn);
+                        app.phrase_lib_cat = static_cast<int>(PhraseCat::UserFiles);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+        }
+        ImGui::EndPopup();
+    }
+
+    // 2. User Vault Clip Right-Click Menu (Duplicate, Move Folder, Rename, Delete)
+    bool defer_open_rename = false;
+    if (ImGui::BeginPopup("##VaultClipCtx")) {
+        const std::filesystem::path fp(s_ctx_user_path);
+        ImGui::TextDisabled("%s", fp.filename().string().c_str());
+        ImGui::Separator();
+        char load_lbl[48];
+        std::snprintf(load_lbl, sizeof(load_lbl), "Load into Z%02d", app.phrase_edit_slot + 1);
+        if (ImGui::MenuItem(load_lbl)) {
+            if (app.import_phrase_file(app.selected_ch, app.phrase_edit_slot, s_ctx_user_path, true)) {
+                app.phrase_loaded_user_path = s_ctx_user_path;
+            }
+        }
+        if (ImGui::MenuItem("Duplicate Variation (_v2)")) {
+            app.duplicate_user_phrase_file(fp);
+        }
+        if (ImGui::BeginMenu("Move to Folder...")) {
+            for (const auto& fn : app.phrase_vault_folders) {
+                if (ImGui::MenuItem(fn.c_str())) {
+                    app.move_user_phrase_file(fp, fn);
+                }
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Rename...")) {
+            std::snprintf(s_rename_buf, sizeof(s_rename_buf), "%s", fp.stem().string().c_str());
+            defer_open_rename = true;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Delete from Vault")) {
+            app.delete_user_phrase_file(fp);
+        }
+        ImGui::EndPopup();
+    }
+    if (defer_open_rename) ImGui::OpenPopup("##VaultRenamePopup");
+
+    // 3. Rename Clip Popup
+    if (ImGui::BeginPopup("##VaultRenamePopup")) {
+        ImGui::TextDisabled("RENAME VAULT CLIP");
+        ImGui::Separator();
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(app.sc(190.0f));
+        const bool enter = ImGui::InputText("##vrnm", s_rename_buf, sizeof(s_rename_buf), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (enter || ImGui::Button("Rename", ImVec2(app.sc(90.0f), sh))) {
+            app.rename_user_phrase_file(std::filesystem::path(s_ctx_user_path), s_rename_buf);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(0.0f, app.sc(6.0f));
+        if (ImGui::Button("Cancel##vrnm_c", ImVec2(app.sc(74.0f), sh))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    // 4. Create New Vault Folder Popup
+    if (ImGui::BeginPopup("##VaultNewFolderPopup")) {
+        ImGui::TextDisabled("NEW CLIP ARCHIVE FOLDER (~/Music/Phrases/)");
+        ImGui::Separator();
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(app.sc(200.0f));
+        const bool enter = ImGui::InputTextWithHint("##vnf", "e.g. Bristol_2026, Live_Set...", s_new_folder_buf, sizeof(s_new_folder_buf), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (enter || ImGui::Button("Create Folder", ImVec2(app.sc(110.0f), sh))) {
+            if (app.create_phrase_vault_folder(s_new_folder_buf)) {
+                app.phrase_lib_cat = static_cast<int>(PhraseCat::UserFiles);
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine(0.0f, app.sc(6.0f));
+        if (ImGui::Button("Cancel##vnf_c", ImVec2(app.sc(74.0f), sh))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    // 5. Save Slot / Save Variation to Vault Popup
+    if (ImGui::BeginPopup("##VaultSavePopup")) {
+        ImGui::TextDisabled("SAVE Z%02d TO CLIP VAULT (.xrnp)", app.phrase_edit_slot + 1);
+        ImGui::Separator();
+        ImGui::TextDisabled("Clip Name:");
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(app.sc(230.0f));
+        const bool enter = ImGui::InputText("##vsv_nm", s_save_name_buf, sizeof(s_save_name_buf), ImGuiInputTextFlags_EnterReturnsTrue);
+
+        ImGui::Spacing();
+        ImGui::TextDisabled("Target Folder:");
+        for (size_t fi = 0; fi < app.phrase_vault_folders.size(); ++fi) {
+            if (fi % 3 != 0) ImGui::SameLine(0.0f, app.sc(4.0f));
+            const auto& fn = app.phrase_vault_folders[fi];
+            const bool is_f = (app.phrase_save_folder == fn);
+            if (is_f) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.36f, 0.78f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button(fn.c_str(), ImVec2(app.sc(74.0f), sh))) {
+                app.phrase_save_folder = fn;
+            }
+            if (is_f) ImGui::PopStyleColor(2);
+        }
+        ImGui::Separator();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.36f, 0.78f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (enter || ImGui::Button("Save Clip", ImVec2(app.sc(104.0f), bh))) {
+            app.save_phrase_to_vault(app.selected_ch, app.phrase_edit_slot, app.phrase_save_folder, s_save_name_buf, false);
+            app.phrase_lib_cat = static_cast<int>(PhraseCat::UserFiles);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::SameLine(0.0f, app.sc(5.0f));
+        if (ImGui::Button("Save Var (_v2)", ImVec2(app.sc(120.0f), bh))) {
+            app.save_phrase_to_vault(app.selected_ch, app.phrase_edit_slot, app.phrase_save_folder, s_save_name_buf, true);
+            app.phrase_lib_cat = static_cast<int>(PhraseCat::UserFiles);
+            ImGui::CloseCurrentPopup();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Never overwrites original — always writes next _v2 / _v3 variation file!");
+        ImGui::EndPopup();
+    }
+
+    // 6. Musical Variation Mutator Studio Popup (Non-Destructive!)
+    if (ImGui::BeginPopup("##PhraseVaryPopup")) {
+        ImGui::TextDisabled("MUSICAL VARIATION STUDIO (Z%02d)", app.phrase_edit_slot + 1);
+        ImGui::Separator();
+        ImGui::Checkbox("Clone to next free Z first (keep original safe)", &s_vary_clone_first);
+        ImGui::Separator();
+
+        auto mut_btn = [&](const char* lbl, const char* op, float w, bool sameline = false) {
+            if (sameline) ImGui::SameLine(0.0f, app.sc(4.0f));
+            if (ImGui::Button(lbl, ImVec2(app.sc(w), sh))) {
+                app.mutate_phrase_slot(app.selected_ch, app.phrase_edit_slot, op, s_vary_clone_first);
+                if (app.phrase_lib_auto_preview && !ch.seq->is_loop_deck_enabled()) {
+                    app.audition_channel(app.selected_ch, kRootMidiNote, 0.92f, true);
+                }
+                ImGui::CloseCurrentPopup();
+            }
+        };
+
+        mut_btn("Rotate -1", "rotate_left", 108.0f, false);
+        mut_btn("Rotate +1", "rotate_right", 108.0f, true);
+        mut_btn("Half-Time", "half_time", 108.0f, false);
+        mut_btn("Double-Time", "double_time", 108.0f, true);
+        mut_btn("Humanize Groove", "humanize", 108.0f, false);
+        mut_btn("Ghost Notes +", "ghost_notes", 108.0f, true);
+        mut_btn("Thin Breakdown", "thin_out", 108.0f, false);
+        mut_btn("Ratchet Fill", "ratchet_fill", 108.0f, true);
+        mut_btn("Reverse Order", "reverse_lines", 108.0f, false);
+        mut_btn("Invert Melody", "invert", 108.0f, true);
+        mut_btn("Octave -12", "oct_down", 108.0f, false);
+        mut_btn("Octave +12", "oct_up", 108.0f, true);
+
+        ImGui::EndPopup();
+    }
 
     ImGui::EndChild();
 }

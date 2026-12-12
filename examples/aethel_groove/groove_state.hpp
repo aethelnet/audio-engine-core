@@ -855,6 +855,9 @@ struct GrooveApp {
     bool phrase_lib_auto_preview{true};
     bool phrase_lib_fit_scale{true};
     std::vector<std::filesystem::path> phrase_user_files;
+    std::vector<std::string> phrase_vault_folders{"Drums", "Bass", "Chords", "Melody", "Sketchpad"};
+    std::string phrase_save_folder{"Sketchpad"};
+    std::string phrase_loaded_user_path;
     int brush_midi{kRootMidiNote}; // Active "Brush Note": last played/picked note used when tapping new steps!
     HoverDialTarget hover_dial{}; // Optional "Speed-Dial" mouse-hover grab target for Big Dial
 
@@ -2654,17 +2657,66 @@ struct GrooveApp {
     }
 
     // ------------------------------------------------------------------------
-    // Phrase Library, Scale-Fitting, MIDI/XRNP Import & Stamp-to-Pattern
+    // Phrase Library, User Clip Vault (Folders/Save/Fork/Duplicate), Capture & Mutators
     // ------------------------------------------------------------------------
+    static std::filesystem::path phrase_vault_root() {
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            return std::filesystem::path(home) / "Music" / "Phrases";
+        }
+        return std::filesystem::path("phrases");
+    }
+
+    static std::string sanitize_vault_name(const std::string& raw, const std::string& fallback = "Clip") {
+        std::string out;
+        out.reserve(std::min<size_t>(raw.size(), 44));
+        for (unsigned char c : raw) {
+            if (std::isalnum(c) || c == '-' || c == '_' || c == ' ') {
+                out.push_back(static_cast<char>(c));
+            }
+        }
+        while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        if (out.empty()) return fallback;
+        if (out.size() > 40) out.resize(40);
+        return out;
+    }
+
+    std::string phrase_file_folder_label(const std::filesystem::path& file_path) const {
+        const auto vroot = phrase_vault_root();
+        std::error_code ec;
+        auto rel = std::filesystem::relative(file_path, vroot, ec);
+        if (!ec && !rel.empty() && rel.native().rfind("..", 0) != 0) {
+            if (rel.has_parent_path() && !rel.parent_path().empty() && rel.parent_path() != ".") {
+                return rel.parent_path().generic_string();
+            }
+            return "Root";
+        }
+        return "External / MIDI";
+    }
+
     void refresh_phrase_user_files() {
         phrase_user_files.clear();
+        phrase_vault_folders = {"Drums", "Bass", "Chords", "Melody", "Sketchpad"};
+        const auto vroot = phrase_vault_root();
         std::vector<std::filesystem::path> roots;
+        roots.push_back(vroot);
         if (const char* home = std::getenv("HOME"); home && *home) {
             roots.push_back(std::filesystem::path(home) / "Music" / "MIDI");
-            roots.push_back(std::filesystem::path(home) / "Music" / "Phrases");
             roots.push_back(std::filesystem::path(home) / ".config" / "aethel_groove" / "phrases");
         }
         std::error_code ec;
+        if (std::filesystem::is_directory(vroot, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(vroot, ec)) {
+                if (ec) break;
+                if (entry.is_directory(ec)) {
+                    const std::string fn = entry.path().filename().string();
+                    if (!fn.empty() && fn[0] != '.' &&
+                        std::find(phrase_vault_folders.begin(), phrase_vault_folders.end(), fn) == phrase_vault_folders.end()) {
+                        phrase_vault_folders.push_back(fn);
+                    }
+                }
+            }
+        }
         for (const auto& r : roots) {
             if (!std::filesystem::is_directory(r, ec)) continue;
             for (const auto& entry : std::filesystem::recursive_directory_iterator(
@@ -2677,11 +2729,424 @@ struct GrooveApp {
                 });
                 if (ext == ".mid" || ext == ".midi" || ext == ".xrnp") {
                     phrase_user_files.push_back(entry.path());
-                    if (phrase_user_files.size() >= 256) break;
+                    if (phrase_user_files.size() >= 512) break;
                 }
             }
         }
         std::sort(phrase_user_files.begin(), phrase_user_files.end());
+    }
+
+    bool create_phrase_vault_folder(const std::string& raw_name) {
+        const std::string clean = sanitize_vault_name(raw_name, "");
+        if (clean.empty()) return false;
+        std::error_code ec;
+        const auto dir = phrase_vault_root() / clean;
+        std::filesystem::create_directories(dir, ec);
+        if (ec) return false;
+        phrase_save_folder = clean;
+        refresh_phrase_user_files();
+        status_banner = "Created Vault folder: " + clean;
+        return true;
+    }
+
+    std::filesystem::path unique_vault_xrnp_path(const std::filesystem::path& dir,
+                                                 const std::string& base_stem,
+                                                 bool force_version_suffix) const {
+        std::error_code ec;
+        const std::string clean = sanitize_vault_name(base_stem, "Clip");
+        auto candidate = dir / (clean + ".xrnp");
+        if (!force_version_suffix && !std::filesystem::exists(candidate, ec)) {
+            return candidate;
+        }
+        // Strip existing _vN suffix so repeated variations become _v2, _v3, _v4 cleanly
+        std::string root = clean;
+        const size_t pos = root.rfind("_v");
+        if (pos != std::string::npos && pos + 2 < root.size()) {
+            bool all_dig = true;
+            for (size_t k = pos + 2; k < root.size(); ++k) {
+                if (!std::isdigit(static_cast<unsigned char>(root[k]))) { all_dig = false; break; }
+            }
+            if (all_dig) root = root.substr(0, pos);
+        }
+        for (int v = 2; v <= 99; ++v) {
+            auto c = dir / (root + "_v" + std::to_string(v) + ".xrnp");
+            if (!std::filesystem::exists(c, ec)) return c;
+        }
+        return dir / (root + "_var.xrnp");
+    }
+
+    std::filesystem::path save_phrase_to_vault(int ch_idx, int slot_idx,
+                                               const std::string& folder,
+                                               const std::string& custom_name = "",
+                                               bool force_variation = false) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int sl = std::clamp(slot_idx, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1);
+        auto& ph = channels[c].seq->phrase(static_cast<size_t>(sl));
+        const std::string clean_folder = sanitize_vault_name(folder, "Sketchpad");
+        const auto dir = phrase_vault_root() / clean_folder;
+        const std::string stem = custom_name.empty() ? std::string(ph.name[0] ? ph.name : "Clip") : custom_name;
+        const auto target = unique_vault_xrnp_path(dir, stem, force_variation);
+        ph.set_name(target.stem().string().c_str());
+        if (!export_phrase_to_xrnp(ph, target.string())) {
+            status_banner = "Failed to save clip to Vault.";
+            return {};
+        }
+        phrase_save_folder = clean_folder;
+        phrase_loaded_user_path = target.string();
+        refresh_phrase_user_files();
+        status_banner = "Saved clip -> " + clean_folder + "/" + target.filename().string();
+        return target;
+    }
+
+    bool fork_preset_to_vault(size_t preset_idx, const std::string& folder) {
+        const auto& lib = get_phrase_library();
+        if (preset_idx >= lib.size()) return false;
+        const auto& pr = lib[preset_idx];
+        const int c = std::clamp(selected_ch, 0, num_channels - 1);
+        const uint16_t n_slices = (channels[c].seq->clip() && !channels[c].seq->clip()->slices().empty())
+            ? static_cast<uint16_t>(channels[c].seq->clip()->slices().size())
+            : 16u;
+        audio_core::sequencer::RtPhrase tmp{};
+        pr.build(tmp, n_slices);
+        if (phrase_lib_fit_scale && pr.is_melodic && scale_type > 0) {
+            fit_phrase_to_active_scale(tmp);
+        }
+        const std::string clean_folder = sanitize_vault_name(folder, "Sketchpad");
+        const auto dir = phrase_vault_root() / clean_folder;
+        const auto target = unique_vault_xrnp_path(dir, pr.name, false);
+        tmp.set_name(target.stem().string().c_str());
+        if (!export_phrase_to_xrnp(tmp, target.string())) return false;
+        phrase_save_folder = clean_folder;
+        phrase_loaded_user_path = target.string();
+        refresh_phrase_user_files();
+        import_phrase_file(c, phrase_edit_slot, target.string(), true);
+        status_banner = "Forked to Vault: " + clean_folder + "/" + target.filename().string();
+        return true;
+    }
+
+    bool duplicate_user_phrase_file(const std::filesystem::path& src) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(src, ec)) return false;
+        const auto dst = unique_vault_xrnp_path(src.parent_path(), src.stem().string(), true);
+        if (src.extension() == ".xrnp") {
+            audio_core::sequencer::RtPhrase tmp{};
+            if (import_xrnp_file_to_phrase(src.string(), tmp)) {
+                tmp.set_name(dst.stem().string().c_str());
+                if (export_phrase_to_xrnp(tmp, dst.string())) {
+                    phrase_loaded_user_path = dst.string();
+                    refresh_phrase_user_files();
+                    status_banner = "Duplicated -> " + dst.filename().string();
+                    return true;
+                }
+            }
+        }
+        const auto raw_dst = src.parent_path() / (dst.stem().string() + src.extension().string());
+        std::filesystem::copy_file(src, raw_dst, ec);
+        if (ec) return false;
+        phrase_loaded_user_path = raw_dst.string();
+        refresh_phrase_user_files();
+        status_banner = "Duplicated -> " + raw_dst.filename().string();
+        return true;
+    }
+
+    bool move_user_phrase_file(const std::filesystem::path& src, const std::string& target_folder) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(src, ec)) return false;
+        const std::string clean_folder = sanitize_vault_name(target_folder, "Sketchpad");
+        const auto dst_dir = phrase_vault_root() / clean_folder;
+        std::filesystem::create_directories(dst_dir, ec);
+        if (ec) return false;
+        auto dst = dst_dir / src.filename();
+        if (std::filesystem::exists(dst, ec)) {
+            dst = unique_vault_xrnp_path(dst_dir, src.stem().string(), true);
+            if (src.extension() != ".xrnp") {
+                dst = dst_dir / (dst.stem().string() + src.extension().string());
+            }
+        }
+        std::filesystem::rename(src, dst, ec);
+        if (ec) {
+            ec.clear();
+            std::filesystem::copy_file(src, dst, ec);
+            if (!ec) std::filesystem::remove(src, ec);
+        }
+        if (ec) return false;
+        if (phrase_loaded_user_path == src.string()) phrase_loaded_user_path = dst.string();
+        refresh_phrase_user_files();
+        status_banner = "Moved -> " + clean_folder + "/" + dst.filename().string();
+        return true;
+    }
+
+    bool rename_user_phrase_file(const std::filesystem::path& src, const std::string& new_stem) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(src, ec)) return false;
+        const std::string clean = sanitize_vault_name(new_stem, "");
+        if (clean.empty()) return false;
+        const auto dst = src.parent_path() / (clean + src.extension().string());
+        if (dst == src || std::filesystem::exists(dst, ec)) return false;
+        std::filesystem::rename(src, dst, ec);
+        if (ec) return false;
+        if (dst.extension() == ".xrnp") {
+            audio_core::sequencer::RtPhrase tmp{};
+            if (import_xrnp_file_to_phrase(dst.string(), tmp)) {
+                tmp.set_name(clean.c_str());
+                export_phrase_to_xrnp(tmp, dst.string());
+            }
+        }
+        if (phrase_loaded_user_path == src.string()) phrase_loaded_user_path = dst.string();
+        refresh_phrase_user_files();
+        status_banner = "Renamed -> " + dst.filename().string();
+        return true;
+    }
+
+    bool delete_user_phrase_file(const std::filesystem::path& src) {
+        std::error_code ec;
+        const auto vroot = std::filesystem::weakly_canonical(phrase_vault_root(), ec);
+        const auto target = std::filesystem::weakly_canonical(src, ec);
+        if (ec) return false;
+        // Safety rail: only ever delete files inside ~/Music/Phrases!
+        const std::string rs = vroot.string();
+        const std::string ts = target.string();
+        if (ts.size() <= rs.size() || ts.compare(0, rs.size(), rs) != 0) return false;
+        if (!std::filesystem::remove(target, ec)) return false;
+        if (phrase_loaded_user_path == src.string()) phrase_loaded_user_path.clear();
+        refresh_phrase_user_files();
+        status_banner = "Deleted clip: " + src.filename().string();
+        return true;
+    }
+
+    bool capture_pattern_to_phrase(int ch_idx, int slot_idx) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int sl = std::clamp(slot_idx, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1);
+        auto& ch = channels[c];
+        const auto& pat = effective_pattern_for_edit(c, active_pattern);
+        const uint32_t nl = std::clamp<uint32_t>(
+            pat.num_steps > 0u ? pat.num_steps : static_cast<uint32_t>(num_steps),
+            1u, audio_core::sequencer::RtPhrase::kMaxLines);
+
+        push_undo("Capture Pattern -> Phrase");
+        auto& ph = ch.seq->phrase(static_cast<size_t>(sl));
+        ph.clear();
+        const std::string nm = channel_display_name(c, false, false, 18) + " P" + std::to_string(active_pattern + 1);
+        ph.set_name(nm.c_str());
+        ph.num_lines = nl;
+        ph.lpb = static_cast<uint8_t>(std::clamp(steps_per_beat_for(pat.subdivision), 1, 16));
+        ph.loop = true;
+        ph.swing = pat.swing;
+
+        const bool is_drum = is_sfz_drum_kit(c);
+        const bool is_sliced = (ch.kind == ChannelKind::SampleSlot && ch.seq->clip() && ch.seq->clip()->slices().size() > 1);
+        ph.mode = is_sliced ? audio_core::sequencer::PhraseMode::Slices
+                            : (is_drum ? audio_core::sequencer::PhraseMode::Direct
+                                       : audio_core::sequencer::PhraseMode::Transposed);
+        ph.gate = (is_drum || is_sliced) ? 0.99f : std::clamp(pat.gate, 0.05f, 1.0f);
+
+        auto ratio_to_offset = [](float pr) -> int8_t {
+            const double semis = 12.0 * std::log2(std::max(0.0625, static_cast<double>(pr)));
+            return static_cast<int8_t>(std::clamp<int>(static_cast<int>(std::lround(semis)), -36, 36));
+        };
+
+        uint8_t max_col = 1;
+        const size_t pat_cols = std::min<size_t>(
+            std::max<size_t>(1u, static_cast<size_t>(ch.seq->note_cols())),
+            audio_core::sequencer::PhraseSlotLine::kMaxCols);
+        for (uint32_t li = 0; li < nl; ++li) {
+            const auto& st = pat.steps[li];
+            for (size_t ci = 0; ci < pat_cols; ++ci) {
+                if (ci == 0) {
+                    if (st.note_off && !st.active) {
+                        ph.set_off(li, 0);
+                    } else if (st.active) {
+                        const float dly = std::clamp(st.micro_timing * 2.0f, 0.0f, 0.90f);
+                        if (is_sliced) {
+                            ph.set_slice(li, 0, static_cast<uint16_t>(st.slice_id),
+                                         st.velocity, st.probability, st.ratchet_count,
+                                         st.reverse, dly, st.filter_cutoff);
+                        } else {
+                            ph.set_note(li, 0, ratio_to_offset(st.pitch_ratio),
+                                        st.velocity, st.probability, st.ratchet_count,
+                                        st.reverse, dly, st.filter_cutoff);
+                        }
+                        ph.lines[li].cols[0].pan = std::clamp(st.pan, -1.0f, 1.0f);
+                    }
+                } else {
+                    const auto& ex = st.poly_notes[ci - 1];
+                    if (ex.note_off && !ex.active) {
+                        ph.set_off(li, ci);
+                        max_col = std::max<uint8_t>(max_col, static_cast<uint8_t>(ci + 1));
+                    } else if (ex.active) {
+                        const float dly = std::clamp(ex.micro_timing * 2.0f, 0.0f, 0.90f);
+                        if (is_sliced) {
+                            ph.set_slice(li, ci, static_cast<uint16_t>(ex.slice_id),
+                                         ex.velocity, st.probability, 1,
+                                         st.reverse, dly, st.filter_cutoff);
+                        } else {
+                            ph.set_note(li, ci, ratio_to_offset(ex.pitch_ratio),
+                                        ex.velocity, st.probability, 1,
+                                        st.reverse, dly, st.filter_cutoff);
+                        }
+                        max_col = std::max<uint8_t>(max_col, static_cast<uint8_t>(ci + 1));
+                    }
+                }
+            }
+        }
+        ph.num_cols = max_col;
+        phrase_edit_slot = sl;
+        status_banner = "Captured CH" + std::to_string(c + 1) + " P" + std::to_string(active_pattern + 1) + " -> Z0" + std::to_string(sl + 1);
+        return ph.has_any_active();
+    }
+
+    int clone_phrase_to_next_slot(int ch_idx, int src_slot) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        const int nmax = static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases);
+        const int s = std::clamp(src_slot, 0, nmax - 1);
+        int dst = (s + 1) % nmax;
+        for (int k = 1; k < nmax; ++k) {
+            const int cand = (s + k) % nmax;
+            if (!channels[c].seq->phrase(static_cast<size_t>(cand)).has_any_active()) {
+                dst = cand;
+                break;
+            }
+        }
+        push_undo("Clone Phrase Z0" + std::to_string(s + 1) + " -> Z0" + std::to_string(dst + 1));
+        auto src_copy = channels[c].seq->phrase(static_cast<size_t>(s));
+        std::string nm(src_copy.name[0] ? src_copy.name : "Phrase");
+        if (nm.size() < 26) nm += " v2";
+        src_copy.set_name(nm.c_str());
+        channels[c].seq->phrase(static_cast<size_t>(dst)) = src_copy;
+        phrase_edit_slot = dst;
+        channels[c].seq->set_active_phrase_id(static_cast<uint8_t>(dst + 1));
+        status_banner = "Cloned Z0" + std::to_string(s + 1) + " -> Z0" + std::to_string(dst + 1) + " (ready to vary!)";
+        return dst;
+    }
+
+    int mutate_phrase_slot(int ch_idx, int slot_idx, const std::string& op, bool clone_first = false) {
+        const int c = std::clamp(ch_idx, 0, num_channels - 1);
+        int sl = std::clamp(slot_idx, 0, static_cast<int>(audio_core::sequencer::StepSequencer::kMaxPhrases) - 1);
+        if (clone_first) {
+            sl = clone_phrase_to_next_slot(c, sl);
+        }
+        auto& ph = channels[c].seq->phrase(static_cast<size_t>(sl));
+        const uint32_t nl = std::clamp<uint32_t>(ph.num_lines, 1u, audio_core::sequencer::RtPhrase::kMaxLines);
+        push_undo("Vary Phrase: " + op);
+
+        if (op == "rotate_right" || op == "rotate_left") {
+            const int dir = (op == "rotate_right") ? 1 : -1;
+            std::array<audio_core::sequencer::PhraseSlotLine, audio_core::sequencer::RtPhrase::kMaxLines> tmp{};
+            for (uint32_t i = 0; i < nl; ++i) {
+                const uint32_t dst = static_cast<uint32_t>((static_cast<int>(i) + dir + static_cast<int>(nl)) % static_cast<int>(nl));
+                tmp[dst] = ph.lines[i];
+            }
+            for (uint32_t i = 0; i < nl; ++i) ph.lines[i] = tmp[i];
+            status_banner = (dir > 0) ? "Rotated phrase +1 step" : "Rotated phrase -1 step";
+        } else if (op == "reverse_lines") {
+            for (uint32_t i = 0; i < nl / 2; ++i) {
+                std::swap(ph.lines[i], ph.lines[nl - 1 - i]);
+            }
+            status_banner = "Reversed phrase line order";
+        } else if (op == "double_time") {
+            ph.lpb = static_cast<uint8_t>(std::min<int>(16, static_cast<int>(ph.lpb) * 2));
+            status_banner = "Double-Time (LPB " + std::to_string(ph.lpb) + ")";
+        } else if (op == "half_time") {
+            ph.lpb = static_cast<uint8_t>(std::max<int>(1, static_cast<int>(ph.lpb) / 2));
+            status_banner = "Half-Time (LPB " + std::to_string(ph.lpb) + ")";
+        } else if (op == "humanize") {
+            for (uint32_t i = 0; i < nl; ++i) {
+                for (size_t col = 0; col < ph.num_cols; ++col) {
+                    auto& n = ph.lines[i].cols[col];
+                    if (!n.active) continue;
+                    const uint32_t h = (i * 2654435761u) ^ (static_cast<uint32_t>(col + 1) * 40503u) ^ 0x9E3779B9u;
+                    const float dv = (static_cast<float>((h % 21u)) - 10.0f) * 0.009f; // +-9%
+                    n.velocity = std::clamp(n.velocity + dv, 0.14f, 1.0f);
+                    if (i % 2 == 1) {
+                        const float dd = 0.02f + static_cast<float>((h >> 8) % 6u) * 0.012f;
+                        n.delay = std::clamp(n.delay + dd, 0.0f, 0.35f);
+                    }
+                }
+            }
+            if (ph.swing < 0.08f) ph.swing = 0.12f;
+            status_banner = "Humanized velocities & micro-timing";
+        } else if (op == "ghost_notes") {
+            // Find representative pitch/drum from existing phrase
+            int8_t ghost_off = -10; // GM Snare (38-48) fallback for drums
+            bool is_sl = (ph.mode == audio_core::sequencer::PhraseMode::Slices);
+            uint16_t ghost_slice = 1;
+            for (uint32_t i = 0; i < nl; ++i) {
+                if (ph.lines[i].cols[0].active) {
+                    ghost_off = ph.lines[i].cols[0].note_offset;
+                    ghost_slice = ph.lines[i].cols[0].slice_id;
+                    break;
+                }
+            }
+            int added = 0;
+            for (uint32_t i = 1; i < nl; i += 2) {
+                auto& n = ph.lines[i].cols[0];
+                if (!n.active && !n.note_off && ((i * 7u + 3u) % 5u) < 2u) {
+                    if (is_sl) ph.set_slice(i, 0, ghost_slice, 0.38f, 70, 1, false, 0.08f);
+                    else ph.set_note(i, 0, ghost_off, 0.36f, 72, 1, false, 0.06f);
+                    ++added;
+                }
+            }
+            status_banner = "Added " + std::to_string(added) + " probabilistic ghost notes";
+        } else if (op == "thin_out") {
+            int removed = 0;
+            for (uint32_t i = 1; i < nl; ++i) {
+                if (i % std::max<uint32_t>(1u, ph.lpb) == 0) continue; // Keep downbeats!
+                for (size_t col = 0; col < ph.num_cols; ++col) {
+                    auto& n = ph.lines[i].cols[col];
+                    if (n.active && (n.velocity < 0.72f || ((i + col) % 4 == 3))) {
+                        n = audio_core::sequencer::PhraseSlotNote{};
+                        ++removed;
+                    }
+                }
+            }
+            status_banner = "Thinned out " + std::to_string(removed) + " secondary hits (Breakdown)";
+        } else if (op == "oct_up" || op == "oct_down") {
+            const int delta = (op == "oct_up") ? 12 : -12;
+            for (uint32_t i = 0; i < nl; ++i) {
+                for (size_t col = 0; col < ph.num_cols; ++col) {
+                    auto& n = ph.lines[i].cols[col];
+                    if (n.active && !n.is_slice) {
+                        n.note_offset = static_cast<int8_t>(std::clamp<int>(n.note_offset + delta, -36, 36));
+                    }
+                }
+            }
+            status_banner = (delta > 0) ? "Shifted phrase +1 Octave" : "Shifted phrase -1 Octave";
+        } else if (op == "invert") {
+            int pivot = 0;
+            bool found = false;
+            for (uint32_t i = 0; i < nl && !found; ++i) {
+                if (ph.lines[i].cols[0].active && !ph.lines[i].cols[0].is_slice) {
+                    pivot = ph.lines[i].cols[0].note_offset;
+                    found = true;
+                }
+            }
+            if (found) {
+                for (uint32_t i = 0; i < nl; ++i) {
+                    for (size_t col = 0; col < ph.num_cols; ++col) {
+                        auto& n = ph.lines[i].cols[col];
+                        if (n.active && !n.is_slice) {
+                            const int inv = 2 * pivot - static_cast<int>(n.note_offset);
+                            n.note_offset = static_cast<int8_t>(std::clamp(inv, -36, 36));
+                        }
+                    }
+                }
+                if (phrase_lib_fit_scale && scale_type > 0) fit_phrase_to_active_scale(ph);
+                status_banner = "Inverted melodic contour (B-section variation)";
+            }
+        } else if (op == "ratchet_fill") {
+            const uint32_t start = (nl > 2) ? (nl - 2) : 0;
+            for (uint32_t i = start; i < nl; ++i) {
+                auto& n = ph.lines[i].cols[0];
+                if (n.active) {
+                    n.ratchet = (i == nl - 1) ? 3u : 2u;
+                } else if (i == nl - 1) {
+                    if (ph.mode == audio_core::sequencer::PhraseMode::Slices) ph.set_slice(i, 0, 0, 0.80f, 100, 2);
+                    else ph.set_note(i, 0, (ph.mode == audio_core::sequencer::PhraseMode::Direct) ? -10 : 0, 0.78f, 100, 2);
+                }
+            }
+            status_banner = "Added turnaround ratchet fill on final beat";
+        }
+        return sl;
     }
 
     void fit_phrase_to_active_scale(audio_core::sequencer::RtPhrase& ph) const noexcept {
@@ -2712,13 +3177,15 @@ struct GrooveApp {
             ? static_cast<uint16_t>(ch.seq->clip()->slices().size())
             : static_cast<uint16_t>(std::max<uint8_t>(4u, ch.seq->loop_deck().num_slices));
 
-        auto& ph = ch.seq->phrase(static_cast<size_t>(sl));
-        pr.build(ph, n_slices);
+        audio_core::sequencer::RtPhrase built{};
+        pr.build(built, n_slices);
         if (phrase_lib_fit_scale && pr.is_melodic && scale_type > 0) {
-            fit_phrase_to_active_scale(ph);
+            fit_phrase_to_active_scale(built);
         }
+        ch.seq->phrase(static_cast<size_t>(sl)) = built;
+        ch.seq->request_phrase_reset();
         // Automatically enable polyphonic voice mode if phrase uses multi-column chords or drum hits!
-        if (ph.num_cols > 1) {
+        if (built.num_cols > 1) {
             ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
             if (ch.kind == ChannelKind::SynthVoice && ch.synth) {
                 ch.synth->voice_mode.store(static_cast<int>(SynthVoiceMode::Poly), std::memory_order_relaxed);
@@ -2732,6 +3199,7 @@ struct GrooveApp {
             ch.seq->set_active_phrase_id(static_cast<uint8_t>(sl + 1));
         }
         if (auto_audition && !ch.seq->is_loop_deck_enabled()) {
+            ch.seq->trigger_note_off();
             audition_channel(c, kRootMidiNote, 0.92f, true);
         }
         status_banner = std::string("Loaded Phrase Z0") + std::to_string(sl + 1) + ": " + pr.name;
@@ -2758,6 +3226,7 @@ struct GrooveApp {
         push_undo("Import Phrase " + std::filesystem::path(path).stem().string());
         auto& ch = channels[c];
         ch.seq->phrase(static_cast<size_t>(sl)) = tmp;
+        ch.seq->request_phrase_reset();
         if (tmp.num_cols > 1) {
             ch.seq->set_voice_mode(audio_core::sequencer::VoiceMode::Polyphonic);
             if (ch.kind == ChannelKind::SynthVoice && ch.synth) {
@@ -2767,6 +3236,7 @@ struct GrooveApp {
         phrase_edit_slot = sl;
         phrase_cursor_row = 0;
         phrase_cursor_col = 0;
+        phrase_loaded_user_path = path;
         if (auto_arm) ch.seq->set_active_phrase_id(static_cast<uint8_t>(sl + 1));
         status_banner = "Imported -> Z0" + std::to_string(sl + 1) + ": " + std::string(tmp.name);
         return true;

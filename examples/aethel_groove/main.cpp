@@ -666,12 +666,15 @@ int main(int argc, char** argv) {
         if (!check(app2.channels[4].seq->pattern(0).steps[0].active_note_count() == 3, "Roundtrip preserved 3-note chord")) return 1;
         if (!check(app2.channels[4].seq->pattern_alias_source(2) == 0, "Roundtrip preserved PAT_ALIAS")) return 1;
 
-        // 4. Phrase Library Archive (76 Presets), Scale-Fit, Stamp-to-Pattern, .mid & .xrnp Importers!
+        // 4. Phrase Library Archive (104+ Presets), Scale-Fit, Stamp-to-Pattern, Grab/Mutate, .mid & .xrnp Roundtrip!
         const auto& lib = aethel_groove::get_phrase_library();
-        if (!check(lib.size() >= 70, "Phrase library has >= 70 curated presets")) return 1;
+        if (!check(lib.size() >= 104, "Phrase library has >= 104 curated presets")) return 1;
         size_t amen_gm_idx = lib.size();
         size_t dub_chord_idx = lib.size();
         size_t melody_idx = lib.size();
+        bool found_bristol = false;
+        bool found_gamelan = false;
+        bool found_reich = false;
         for (size_t i = 0; i < lib.size(); ++i) {
             audio_core::sequencer::RtPhrase ph{};
             lib[i].build(ph, 16);
@@ -683,8 +686,12 @@ int main(int argc, char** argv) {
             if (amen_gm_idx == lib.size() && nm.find("Amen Break") != std::string::npos && lib[i].is_drum_gm) amen_gm_idx = i;
             if (dub_chord_idx == lib.size() && nm.find("Dub Techno Min9") != std::string::npos) dub_chord_idx = i;
             if (melody_idx == lib.size() && lib[i].category == aethel_groove::PhraseCat::Melody) melody_idx = i;
+            if (nm.find("Bristol UK Bass") != std::string::npos) found_bristol = true;
+            if (nm.find("Gamelan Kotekan") != std::string::npos) found_gamelan = true;
+            if (nm.find("Steve Reich") != std::string::npos) found_reich = true;
         }
         if (!check(amen_gm_idx < lib.size() && dub_chord_idx < lib.size() && melody_idx < lib.size(), "Found Amen GM, Dub Chord & Melody presets")) return 1;
+        if (!check(found_bristol && found_gamelan && found_reich, "Found new deep bangers (Bristol UK Bass, Gamelan Kotekan, Steve Reich)")) return 1;
 
         // Apply Melody with Scale-Fit ON (D Minor = root 2, type 1) -> verify all active notes quantize cleanly to D Minor!
         app2.scale_root = 2;
@@ -787,6 +794,125 @@ int main(int argc, char** argv) {
             if (!check(std::abs(xph.lines[0].cols[0].delay - 0.25f) < 0.02f, "XRNP hex delay 0x40 == 0.25")) return 1;
             if (!check(xph.lines[0].cols[1].active && xph.lines[0].cols[1].note_offset == 7, "XRNP G-4 == offset +7")) return 1;
             if (!check(xph.lines[4].cols[0].note_off, "XRNP line 4 OFF preserved")) return 1;
+        }
+
+        // Lossless .xrnp Export -> Import Roundtrip (including Aethel slice, ratchet, prob, reverse, cutoff, mode, swing, gate)
+        {
+            audio_core::sequencer::RtPhrase src{};
+            src.clear();
+            src.num_lines = 16;
+            src.lpb = 4;
+            src.set_name("VaultTest_v1");
+            src.num_cols = 2;
+            src.mode = audio_core::sequencer::PhraseMode::Slices;
+            src.swing = 0.24f;
+            src.gate = 0.72f;
+            src.loop = true;
+
+            src.set_slice(0, 0, 5, 0.88f, 75, 3, true, 0.125f, 1450.0f);
+            src.set_note(0, 1, 7, 0.64f, 100, 1, false, 0.0f, 20000.0f);
+            src.set_off(8, 0);
+
+            const std::string tmp_rt = "/tmp/aethel_groove_verify_roundtrip.xrnp";
+            const bool exp_ok = aethel_groove::export_phrase_to_xrnp(src, tmp_rt);
+            audio_core::sequencer::RtPhrase dst{};
+            const bool imp_ok = exp_ok && aethel_groove::import_xrnp_file_to_phrase(tmp_rt, dst);
+            std::filesystem::remove(tmp_rt, ec);
+
+            if (!check(exp_ok && imp_ok, "Lossless .xrnp export -> import roundtrip")) return 1;
+            if (!check(std::string(dst.name) == "VaultTest_v1", "XRNP roundtrip preserved phrase name")) return 1;
+            if (!check(dst.mode == audio_core::sequencer::PhraseMode::Slices, "XRNP roundtrip preserved Slices mode")) return 1;
+            if (!check(std::abs(dst.swing - 0.24f) < 0.02f && std::abs(dst.gate - 0.72f) < 0.02f, "XRNP roundtrip preserved swing & gate")) return 1;
+            if (!check(dst.lines[0].cols[0].is_slice && dst.lines[0].cols[0].slice_id == 5, "XRNP roundtrip preserved slice_id")) return 1;
+            if (!check(dst.lines[0].cols[0].ratchet == 3 && dst.lines[0].cols[0].reverse, "XRNP roundtrip preserved ratchet & reverse")) return 1;
+            if (!check(dst.lines[0].cols[0].probability == 75 && std::abs(dst.lines[0].cols[0].cutoff - 1450.0f) < 1.0f,
+                       "XRNP roundtrip preserved probability & cutoff")) return 1;
+            if (!check(dst.lines[0].cols[1].active && dst.lines[0].cols[1].note_offset == 7, "XRNP roundtrip preserved col 1 chord interval")) return 1;
+            if (!check(dst.lines[8].cols[0].note_off, "XRNP roundtrip preserved OFF")) return 1;
+        }
+
+        // Grab Pattern -> Phrase Slot + Clone -> Next Free Z + Musical Variation Mutators
+        {
+            // CH4 pattern 0 currently holds the stamped 4-voice Dub Techno Min9 chord from step 724 above!
+            const bool grab_ok = app2.capture_pattern_to_phrase(4, 3); // Z04
+            if (!check(grab_ok, "Grab Pattern -> Phrase Slot Z04 succeeded")) return 1;
+            const auto& grabbed = app2.channels[4].seq->phrase(3);
+            if (!check(grabbed.has_any_active() && grabbed.num_cols == 4, "Grabbed phrase preserved 4-voice chord columns")) return 1;
+
+            const int cloned_slot = app2.clone_phrase_to_next_slot(4, 3);
+            if (!check(cloned_slot >= 0 && cloned_slot != 3, "Clone Phrase -> Next Free Slot allocated distinct Z slot")) return 1;
+            if (!check(app2.channels[4].seq->phrase(cloned_slot).has_any_active(), "Cloned Z slot holds active notes")) return 1;
+
+            const int8_t orig_note = app2.channels[4].seq->phrase(cloned_slot).lines[0].cols[0].note_offset;
+            const int mut_slot = app2.mutate_phrase_slot(4, cloned_slot, "oct_up", false);
+            if (!check(mut_slot == cloned_slot, "In-place oct_up mutation kept target slot")) return 1;
+            if (!check(app2.channels[4].seq->phrase(mut_slot).lines[0].cols[0].note_offset == orig_note + 12,
+                       "oct_up transposed phrase note +12 semitones")) return 1;
+
+            const int rot_slot = app2.mutate_phrase_slot(4, mut_slot, "rotate_right", true);
+            if (!check(rot_slot >= 0 && rot_slot != mut_slot, "clone_first mutation allocated fresh variation slot")) return 1;
+            if (!check(app2.channels[4].seq->phrase(rot_slot).lines[1].cols[0].active,
+                       "rotate_right shifted line 0 hit to line 1")) return 1;
+
+            const int rev_slot = app2.mutate_phrase_slot(4, rot_slot, "reverse_lines", false);
+            if (!check(rev_slot == rot_slot && app2.channels[4].seq->phrase(rev_slot).has_any_active(),
+                       "reverse_lines preserved active notes")) return 1;
+            const int ghost_slot = app2.mutate_phrase_slot(4, rev_slot, "ghost_notes", false);
+            if (!check(ghost_slot == rev_slot && app2.channels[4].seq->phrase(ghost_slot).has_any_active(),
+                       "ghost_notes mutation succeeded")) return 1;
+            const int ratch_slot = app2.mutate_phrase_slot(4, ghost_slot, "ratchet_fill", false);
+            if (!check(ratch_slot == ghost_slot && app2.channels[4].seq->phrase(ratch_slot).has_any_active(),
+                       "ratchet_fill mutation succeeded")) return 1;
+
+            if (!check(aethel_groove::GrooveApp::sanitize_vault_name("../My Clip: Test! ") == "My Clip Test" &&
+                       aethel_groove::GrooveApp::sanitize_vault_name("../..") == "Clip",
+                       "sanitize_vault_name stripped path traversal & unsafe chars")) return 1;
+
+            // Phrase Switching & Pattern Gate Isolation Verification (RT audio thread render!)
+            {
+                auto& seq = *app2.channels[4].seq;
+                seq.stop();
+                seq.pattern(0).clear();
+                seq.pattern(0).num_steps = 16;
+                seq.pattern(0).gate = 0.50f; // Short pattern gate MUST NOT kill an armed Phrase mid-bar!
+                seq.pattern(0).set_step(0, 0, 0.95f, 1.0f);
+                seq.phrase(0).clear();
+                seq.phrase(0).num_lines = 16;
+                seq.phrase(0).lpb = 4;
+                seq.phrase(0).loop = true;
+                seq.phrase(0).set_note(0, 0, 0, 0.9f);
+                seq.phrase(0).set_note(4, 0, 7, 0.9f);
+                seq.phrase(1).clear();
+                seq.phrase(1).num_lines = 8;
+                seq.phrase(1).lpb = 8;
+                seq.phrase(1).loop = true;
+                seq.phrase(1).set_note(0, 0, 12, 0.9f);
+                seq.set_active_phrase_id(1);
+
+                audio_core::clock::TimelineClock clk(48000, 120.0);
+                clk.set_playing(true);
+                std::array<audio_core::Sample, 512> out_l{}, out_r{};
+                // Render ~0.6s (more than 1 beat at 120 BPM = 4 sixteenth steps, well past pattern gate 0.50!)
+                for (int b = 0; b < 56; ++b) {
+                    seq.render(out_l.data(), out_r.data(), 512, clk);
+                    clk.set_sample_position(clk.sample_position() + 512);
+                }
+                if (!check(seq.is_phrase_playing(), "Short pattern gate (50%) did NOT kill armed Phrase Z01")) return 1;
+                if (!check(seq.phrase_live_line() >= 3, "Phrase Z01 advanced smoothly past pattern step 0")) return 1;
+
+                // Switch Z01 -> Z02 mid-loop: must cleanly reset to line 0 without jumping to random mid-bar step!
+                seq.set_active_phrase_id(2);
+                seq.render(out_l.data(), out_r.data(), 512, clk);
+                clk.set_sample_position(clk.sample_position() + 512);
+                if (!check(seq.is_phrase_playing() && seq.phrase_live_line() == 0,
+                           "Switching Z01 -> Z02 mid-loop cleanly reset playhead to line 0")) return 1;
+
+                // Switch to OFF (0): must stop cleanly on audio thread!
+                seq.set_active_phrase_id(0);
+                seq.render(out_l.data(), out_r.data(), 512, clk);
+                if (!check(!seq.is_phrase_playing() && seq.phrase_live_line() == -1,
+                           "Switching Phrase to OFF cleanly stopped playback")) return 1;
+            }
         }
 
         // 5. Airwindows MIT WASM3 Suite Integration (Fast Catalog Scan + 37-Param ConsoleXChannel Load!)

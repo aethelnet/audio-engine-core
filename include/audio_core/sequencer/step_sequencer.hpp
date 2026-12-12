@@ -1223,6 +1223,8 @@ public:
             m_synth_engine->panic();
         }
         m_phrase_playing = false;
+        m_phrase_playing_tel.store(false, std::memory_order_relaxed);
+        m_phrase_reset_req.store(false, std::memory_order_relaxed);
         m_phrase_running_id = 0;
         m_phrase_sample_pos = 0.0;
         m_phrase_live_line.store(-1, std::memory_order_relaxed);
@@ -1236,12 +1238,14 @@ public:
     // ---- RT-Safe Renoise Phrase Bank API (Z01..Z08) ----
     [[nodiscard]] RtPhrase& phrase(size_t idx) noexcept { return m_phrases[idx % kMaxPhrases]; }
     [[nodiscard]] const RtPhrase& phrase(size_t idx) const noexcept { return m_phrases[idx % kMaxPhrases]; }
+    void request_phrase_reset() noexcept {
+        m_phrase_reset_req.store(true, std::memory_order_release);
+    }
     void set_active_phrase_id(uint8_t pid) noexcept {
         const uint8_t clamped = (pid <= kMaxPhrases) ? pid : 0;
-        m_active_phrase_id.store(clamped, std::memory_order_relaxed);
-        if (clamped == 0) {
-            m_phrase_playing = false;
-            m_phrase_live_line.store(-1, std::memory_order_relaxed);
+        const uint8_t prev = m_active_phrase_id.exchange(clamped, std::memory_order_acq_rel);
+        if (prev != clamped || clamped == 0) {
+            m_phrase_reset_req.store(true, std::memory_order_release);
         }
     }
     [[nodiscard]] uint8_t active_phrase_id() const noexcept {
@@ -1250,11 +1254,12 @@ public:
     [[nodiscard]] int32_t phrase_live_line() const noexcept {
         return m_phrase_live_line.load(std::memory_order_relaxed);
     }
-    [[nodiscard]] bool is_phrase_playing() const noexcept { return m_phrase_playing; }
+    [[nodiscard]] bool is_phrase_playing() const noexcept {
+        return m_phrase_playing_tel.load(std::memory_order_relaxed);
+    }
     void stop_phrase() noexcept {
-        m_phrase_playing = false;
-        m_phrase_running_id = 0;
-        m_phrase_live_line.store(-1, std::memory_order_relaxed);
+        m_phrase_reset_req.store(true, std::memory_order_release);
+        trigger_note_off();
     }
 
     bool trigger_manual_raw(uint32_t slice_id, float velocity = 1.0f, float pitch_ratio = 1.0f,
@@ -1673,7 +1678,12 @@ public:
                     }
 
                     // Pattern Gate auto note-off when gate < 98.5% (1.0 = full/legato default)
-                    if (r_count == 1 && step.decay_ms <= 0.0f &&
+                    // Skip when this step triggers a Phrase (the Phrase owns its own ph.gate — otherwise pattern gate kills the phrase mid-bar!)
+                    const uint8_t step_eff_pid = (col == 0)
+                        ? ((step.phrase_id == 255u) ? 0u
+                           : ((step.phrase_id > 0 && step.phrase_id <= kMaxPhrases) ? step.phrase_id : m_active_phrase_id.load(std::memory_order_relaxed)))
+                        : 0u;
+                    if (step_eff_pid == 0u && r_count == 1 && step.decay_ms <= 0.0f &&
                         active_pattern.gate < 0.985f && num_pending < kMaxPendingTriggers) {
                         const float g = std::clamp(active_pattern.gate, 0.05f, 0.985f);
                         const int64_t gate_off_sample = trig_sample +
@@ -1703,11 +1713,13 @@ public:
                 break;
             }
         }
-        if (!loop_deck_active && (chan_phrase_id > 0 || any_step_phrase || m_phrase_playing)) {
+        const bool phrase_reset_pending = m_phrase_reset_req.exchange(false, std::memory_order_acq_rel);
+        if (!loop_deck_active && (chan_phrase_id > 0 || any_step_phrase || m_phrase_playing || phrase_reset_pending)) {
             // Stop pattern-launched phrases cleanly when transport stops
             if (!clock_playing && m_phrase_playing && m_phrase_from_pattern) {
                 m_phrase_playing = false;
                 m_phrase_running_id = 0;
+                m_phrase_sample_pos = 0.0;
                 m_phrase_live_line.store(-1, std::memory_order_relaxed);
                 PendingTrigger off{};
                 off.frame_offset = 0;
@@ -1922,8 +1934,33 @@ public:
                 }
                 if (m_phrase_playing) {
                     m_phrase_sample_pos = p1;
+                    // Keep looping sample position cleanly bounded in [0, 2*loop_dur) so LPB/length edits never jump erratically
+                    // while preserving delayed/swung tail hits across the loop seam (covered by l_min = floor(p0/step) - 1)!
+                    const double loop_dur = static_cast<double>(n_lines) * p_step_dur;
+                    if (ph.loop && loop_dur > 1.0 && m_phrase_sample_pos >= 2.0 * loop_dur) {
+                        const double excess = std::floor((m_phrase_sample_pos - loop_dur) / loop_dur);
+                        m_phrase_sample_pos -= excess * loop_dur;
+                    }
                 }
             };
+
+            // Handle clean RT-safe phrase switch / preset reload / OFF request from UI!
+            if (phrase_reset_pending && m_phrase_playing) {
+                PendingTrigger off{};
+                off.frame_offset = 0;
+                off.is_note_off = true;
+                push_exp(off);
+                if (chan_phrase_id == 0) {
+                    m_phrase_playing = false;
+                    m_phrase_running_id = 0;
+                    m_phrase_sample_pos = 0.0;
+                    m_phrase_live_line.store(-1, std::memory_order_relaxed);
+                } else {
+                    m_phrase_running_id = chan_phrase_id;
+                    m_phrase_sample_pos = 0.0;
+                    m_phrase_live_line.store(0, std::memory_order_relaxed);
+                }
+            }
 
             uint32_t seg_cursor = 0;
             for (size_t p = 0; p < num_pending; ++p) {
@@ -1936,6 +1973,7 @@ public:
                 if (ev.is_panic || ev.is_note_off) {
                     m_phrase_playing = false;
                     m_phrase_running_id = 0;
+                    m_phrase_sample_pos = 0.0;
                     m_phrase_live_line.store(-1, std::memory_order_relaxed);
                     push_exp(ev);
                 } else {
@@ -1943,6 +1981,13 @@ public:
                         ? 0u
                         : ((ev.phrase_id > 0 && ev.phrase_id <= kMaxPhrases) ? ev.phrase_id : chan_phrase_id);
                     if (eff_pid > 0 && eff_pid <= kMaxPhrases) {
+                        if (m_phrase_playing) {
+                            // Cleanly release sustained voices from the previous phrase before starting fresh on line 0
+                            PendingTrigger off{};
+                            off.frame_offset = ev_off;
+                            off.is_note_off = true;
+                            push_exp(off);
+                        }
                         m_phrase_playing = true;
                         m_phrase_running_id = eff_pid;
                         m_phrase_sample_pos = 0.0;
@@ -1958,6 +2003,7 @@ public:
                         // Direct note / Z00 bypass stops any running phrase cleanly and plays raw voice
                         m_phrase_playing = false;
                         m_phrase_running_id = 0;
+                        m_phrase_sample_pos = 0.0;
                         m_phrase_live_line.store(-1, std::memory_order_relaxed);
                         push_exp(ev);
                     }
@@ -1967,8 +2013,11 @@ public:
                 advance_phrase_segment(seg_cursor, frames);
             }
 
+            m_phrase_playing_tel.store(m_phrase_playing, std::memory_order_relaxed);
             num_pending = num_expanded;
             for (size_t k = 0; k < num_expanded; ++k) pending[k] = expanded[k];
+        } else {
+            m_phrase_playing_tel.store(m_phrase_playing, std::memory_order_relaxed);
         }
 
         // 3b. Sample-accurate block-split render path for Pluggable Native / WASM3 Synth Engine!
@@ -3254,6 +3303,8 @@ private:
     // RT-Safe Renoise Phrase Bank & Sub-Sequencer Runtime State
     std::array<RtPhrase, kMaxPhrases> m_phrases{};
     std::atomic<uint8_t> m_active_phrase_id{0};
+    std::atomic<bool> m_phrase_reset_req{false};
+    std::atomic<bool> m_phrase_playing_tel{false};
     bool m_phrase_playing{false};
     bool m_phrase_from_pattern{false};
     uint8_t m_phrase_running_id{0};

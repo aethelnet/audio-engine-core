@@ -112,6 +112,7 @@ constexpr int8_t LC  = d_off(48); // Low Conga
 constexpr int8_t CR  = d_off(49); // Crash
 constexpr int8_t HC  = d_off(50); // High Conga
 constexpr int8_t RD  = d_off(51); // Ride
+constexpr int8_t BEL = d_off(53); // Ride Bell
 constexpr int8_t TB  = d_off(54); // Tambourine
 constexpr int8_t SH  = d_off(55); // Shaker
 constexpr int8_t CB  = d_off(56); // Cowbell
@@ -197,7 +198,7 @@ inline const std::vector<PhrasePreset>& get_phrase_library() {
     static const std::vector<PhrasePreset> kLib = []() {
         using namespace phrase_lib_detail;
         std::vector<PhrasePreset> v;
-        v.reserve(80);
+        v.reserve(112);
 
         // ====================================================================
         // 1. DRUMS — CLUB & TECHNO (12)
@@ -927,6 +928,292 @@ inline const std::vector<PhrasePreset>& get_phrase_library() {
                 ph.set_note(28, 0,  0, 0.92f);
             }});
 
+        // ====================================================================
+        // 8. DEEP UNDERGROUND, WORLD & EXPERIMENTAL BANGERS (+28 -> 104 CLIPS!)
+        // ====================================================================
+
+        // --- DEEP CLUB & UNDERGROUND (6) ---
+        v.push_back({"Bristol UK Bass / Timedance", PhraseCat::DrumClub, "bristol uk bass timedance batu sparse dubstep club", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Bristol UK Bass", 16, 4, 0.24f);
+                lane(ph, 0, K,  "X.....x...X....g");
+                lane(ph, 1, RM, "......o.....X..?");
+                lane(ph, 2, CH, "..g.x...g.o...2.");
+                lane(ph, 3, LT, "...o.......g..x.");
+            }});
+
+        v.push_back({"Chicago Footwork / Juke (160)", PhraseCat::DrumClub, "footwork juke chicago 160 rashad 3-3-2 rapid", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Footwork Juke", 16, 4, 0.0f);
+                lane(ph, 0, K,  "X..X..X...X..X..");
+                lane(ph, 1, CP, "....x.......x..2");
+                lane(ph, 2, CH, "x.x.2.x.x.x.3.x.");
+                lane(ph, 3, RM, "..o.....o.....o.");
+            }});
+
+        v.push_back({"Durban Gqom Broken Tom", PhraseCat::DrumClub, "gqom durban south africa dark broken tom hypnotic", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Durban Gqom", 16, 4, 0.14f);
+                lane(ph, 0, K,  "X...x..X....x...");
+                lane(ph, 1, LT, "..X...o...X..o.g");
+                lane(ph, 2, RM, "....X.....o...x.");
+                lane(ph, 3, SH, "g.o.g.o.g.o.g.o.");
+            }});
+
+        v.push_back({"West London Broken Beat (2-Bar)", PhraseCat::DrumClub, "broken beat bruk west london ig culture jazz club 2bar", "32·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Bruk 2-Bar", 32, 4, 0.30f);
+                lane(ph, 0, K,  "X.....X...x.....X.....X..g..x...");
+                lane(ph, 1, S,  "....g..X....X.......g..X.....X.g");
+                lane(ph, 2, CH, "x.o.x.g.x.o.x.g.x.o.x.g.x.o.x.2.");
+                lane(ph, 3, CP, "............o...............o...");
+            }});
+
+        v.push_back({"Amapiano Log-Drum Pocket (2-Bar)", PhraseCat::DrumClub, "amapiano south africa shaker log drum deep 2bar", "32·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Amapiano Pocket", 32, 4, 0.18f);
+                lane(ph, 0, K,  "X...X...X...X...X...X...X...X...");
+                lane(ph, 1, SH, "o.x.o.x.o.x.o.x.o.x.o.x.o.x.o.x.");
+                lane(ph, 2, RM, "......o.......o.......o....o..o.");
+                lane(ph, 3, LT, "................X..x..X...x.X.x.");
+            }});
+
+        v.push_back({"Hardgroove / Tribal Techno Loop", PhraseCat::DrumClub, "hardgroove tribal techno rolling conga 909 club", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Hardgroove 909", 16, 4, 0.08f);
+                lane(ph, 0, K,  "X...X...X...X...");
+                lane(ph, 1, LC, ".o.X..o..o.X..o.");
+                lane(ph, 2, HC, "..g..x.g..g..x.2");
+                lane(ph, 3, OH, "..X...X...X...X.");
+            }});
+
+        // --- DEEP WORLD & GROOVE (4) ---
+        v.push_back({"Baile Funk / Tamborzão", PhraseCat::DrumGroove, "baile funk brazil rio tamborzao club bounce", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Baile Tamborzao", 16, 4, 0.06f);
+                lane(ph, 0, K,  "X..x..X...x..X..");
+                lane(ph, 1, LT, "...X.....X....x.");
+                lane(ph, 2, S,  "....x.......x..g");
+                lane(ph, 3, CP, "......o.......o.");
+            }});
+
+        v.push_back({"Dancehall / Dem Bow (90s)", PhraseCat::DrumGroove, "dancehall dembow kingston jamaica riddim reggaeton", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Dem Bow 90s", 16, 4, 0.08f);
+                lane(ph, 0, K,  "X...X...X...X...");
+                lane(ph, 1, S,  "...X..X....X..X.");
+                lane(ph, 2, RM, "...o..o....o..o.");
+                lane(ph, 3, CH, "g.x.g.x.g.x.g.2.");
+            }});
+
+        v.push_back({"West African 6/8 Bembé Bell", PhraseCat::DrumGroove, "bembe 6/8 12/8 west africa bell afrocuban world", "12·3LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Bembe 6/8 Bell", 12, 3, 0.0f);
+                lane(ph, 0, CB, "X.X.XX.X.X.X");
+                lane(ph, 1, K,  "X.....x..o..");
+                lane(ph, 2, LC, "..o..X...o.x");
+                lane(ph, 3, HC, "....x..o..g.");
+            }});
+
+        v.push_back({"Cumbia Rebajada (Hypnotic)", PhraseCat::DrumGroove, "cumbia rebajada monterrey slow latin hypnotic dub", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Cumbia Rebajada", 16, 4, 0.22f);
+                lane(ph, 0, K,  "X.....x.X.....x.");
+                lane(ph, 1, SH, "X.o.g.X.X.o.g.X.");
+                lane(ph, 2, LC, "..o.x.....o.x...");
+                lane(ph, 3, HC, "......o.......x.");
+            }});
+
+        // --- DEEP BREAKS & SLICES (4) ---
+        v.push_back({"Hot Pants Break (Bobby Byrd, GM)", PhraseCat::Breaks, "hot pants break bobby byrd funk jungle tambourine gm", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Hot Pants (GM)", 16, 4, 0.14f);
+                lane(ph, 0, K,  "X.........X.x...");
+                lane(ph, 1, S,  "....X..g.g..X..g");
+                lane(ph, 2, TB, "x.x.x.x.x.x.x.x.");
+                lane(ph, 3, OH, "..o.......o.....");
+            }});
+
+        v.push_back({"Cold Sweat / Stubblefield (GM)", PhraseCat::Breaks, "cold sweat clyde stubblefield james brown funk break gm", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Cold Sweat (GM)", 16, 4, 0.16f);
+                lane(ph, 0, K,  "X.....x...X.....");
+                lane(ph, 1, S,  "....X..g.g...X.g");
+                lane(ph, 2, CH, "x.o.x.o.x.o.x.o.");
+                lane(ph, 3, OH, "..............x.");
+            }});
+
+        v.push_back({"Footwork / Jungle Slice Flip", PhraseCat::Breaks, "footwork jungle slices chop 3-3-2 jump cut 0s", "16·Slices", false, true, false,
+            [](RtPhrase& ph, uint16_t n_sl) {
+                init_mel(ph, "Footwork Slices", 16, 4, 0.0f, 0.98f, 1, PhraseMode::Slices);
+                const uint16_t ns = std::max<uint16_t>(1, n_sl);
+                const uint16_t ord[16] = {0, 0, 4, 0, 4, 4, 10, 4, 0, 12, 4, 12, 14, 4, 15, 4};
+                for (uint16_t i = 0; i < 16; ++i) {
+                    const uint8_t rat = (i == 11 || i == 15) ? 2 : 1;
+                    ph.set_slice(i, 0, ord[i] % ns, (i % 3 == 0) ? 0.98f : 0.82f, 100, rat, (i == 14));
+                }
+            }});
+
+        v.push_back({"IDM Reverse & Ratchet Micro-Chop", PhraseCat::Breaks, "idm aphex autechre slices reverse ratchet micro chop 0s", "16·Slices", false, true, false,
+            [](RtPhrase& ph, uint16_t n_sl) {
+                init_mel(ph, "IDM Micro-Chop", 16, 4, 0.08f, 0.95f, 1, PhraseMode::Slices);
+                const uint16_t ns = std::max<uint16_t>(1, n_sl);
+                const uint16_t ord[16] = {0, 7, 4, 2, 12, 5, 4, 15, 0, 11, 4, 13, 6, 4, 14, 1};
+                for (uint16_t i = 0; i < 16; ++i) {
+                    const uint8_t rat = (i == 6) ? 3 : ((i == 11 || i == 15) ? 2 : 1);
+                    const bool rev = (i == 1 || i == 7 || i == 14);
+                    const uint8_t prob = (i == 3 || i == 9) ? 72 : 100;
+                    ph.set_slice(i, 0, ord[i] % ns, 0.90f, prob, rat, rev);
+                }
+            }});
+
+        // --- DEEP POLYRHYTHMS & MODULAR (4) ---
+        v.push_back({"Gamelan Kotekan Interlock (16st)", PhraseCat::Polyrhythm, "gamelan bali kotekan hocket interlock polyrhythm world", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Kotekan Interlock", 16, 4, 0.0f);
+                lane(ph, 0, HT, "X.x..x.X.x..x.X.");
+                lane(ph, 1, MT, ".x.X.x..X.x..x.x");
+                lane(ph, 2, LT, "X.......o.......");
+                lane(ph, 3, BEL, "....o.......o...");
+            }});
+
+        v.push_back({"13/16 Prime-Step Polymeter", PhraseCat::Polyrhythm, "13/16 prime odd meter polymeter modular autechre", "13·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "13/16 Polymeter", 13, 4, 0.0f);
+                lane(ph, 0, K,  "X....x..X....");
+                lane(ph, 1, RM, "..x....o...x.");
+                lane(ph, 2, CH, "x.o.x.o.x.o.2");
+                lane(ph, 3, MT, "...o......o..");
+            }});
+
+        v.push_back({"5:4 Polyrhythm Grid (20st)", PhraseCat::Polyrhythm, "polyrhythm 5:4 20 steps tension modular prog", "20·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "5:4 Grid (20st)", 20, 4, 0.0f);
+                lane(ph, 0, K,  "X...x...X...x...X...");
+                lane(ph, 1, RM, "X....o....X....o....");
+                lane(ph, 2, CH, "..g...g...g...g...2.");
+            }});
+
+        v.push_back({"Euclidean Triple E(5)+E(7)+E(9)", PhraseCat::Polyrhythm, "euclidean triple bjorklund polyrhythm modular techno", "16·4LPB", true, false, false,
+            [](RtPhrase& ph, uint16_t) {
+                init_drum(ph, "Euclid 5+7+9", 16, 4, 0.0f);
+                fill_euclidean(ph, 0, K,  5, 16, 0, 0.96f);
+                fill_euclidean(ph, 1, RM, 7, 16, 2, 0.80f);
+                fill_euclidean(ph, 2, CH, 9, 16, 1, 0.64f);
+            }});
+
+        // --- DEEP BASSLINES (4) ---
+        v.push_back({"Bristol Sub-Weight / Halfstep", PhraseCat::Bass, "bristol dubstep timedance sub bass weight halfstep dark", "16·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Bristol Sub", 16, 4, 0.14f, 0.95f, 1);
+                ph.set_note(0,  0,  0, 0.98f, 100, 1, false, 0.0f, 380.0f);
+                ph.set_note(6,  0,  3, 0.88f, 100, 1, false, 0.0f, 520.0f);
+                ph.set_note(9,  0, -2, 0.94f, 100, 1, false, 0.0f, 320.0f);
+                ph.set_note(14, 0,  7, 0.78f,  75, 1, false, 0.0f, 640.0f);
+            }});
+
+        v.push_back({"SH-101 Minimal Acid Bounce", PhraseCat::Bass, "sh101 roland acid bounce electro techno funky bass", "16·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "SH-101 Bounce", 16, 4, 0.12f, 0.62f, 1);
+                ph.set_note(0,  0,  0, 0.96f, 100, 1, false, 0.0f, 2400.0f);
+                ph.set_note(2,  0, 12, 0.82f, 100, 1, false, 0.0f, 4200.0f);
+                ph.set_note(5,  0,  7, 0.84f, 100, 1, false, 0.0f, 1900.0f);
+                ph.set_note(6,  0,  0, 0.90f, 100, 1, false, 0.0f, 1600.0f);
+                ph.set_note(10, 0, 10, 0.88f, 100, 1, false, 0.0f, 3600.0f);
+                ph.set_note(12, 0,  0, 0.94f, 100, 1, false, 0.0f, 2100.0f);
+                ph.set_note(14, 0,  3, 0.86f, 100, 1, false, 0.0f, 2900.0f);
+                ph.set_note(15, 0,  5, 0.78f,  80, 1, false, 0.0f, 3200.0f);
+            }});
+
+        v.push_back({"Amapiano Log-Drum Bass (2-Bar)", PhraseCat::Bass, "amapiano log drum sub bass percussive bounce 2bar", "32·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Log-Drum Bass", 32, 4, 0.16f, 0.55f, 1);
+                ph.set_note(0,  0,  0, 0.96f);
+                ph.set_note(14, 0,  0, 0.84f);
+                ph.set_note(16, 0,  0, 0.98f);
+                ph.set_note(19, 0, -5, 0.90f);
+                ph.set_note(22, 0,  0, 0.94f);
+                ph.set_note(26, 0,  3, 0.86f);
+                ph.set_note(28, 0,  0, 0.96f);
+                ph.set_note(30, 0, -2, 0.90f);
+            }});
+
+        v.push_back({"Acid 5/16 Polymetric Hypnotic", PhraseCat::Bass, "acid 303 5/16 polymeter modular techno hypnotic bass", "5·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Acid 5/16", 5, 4, 0.0f, 0.58f, 1);
+                ph.set_note(0, 0,  0, 0.98f, 100, 1, false, 0.0f, 4600.0f);
+                ph.set_note(1, 0,  0, 0.72f, 100, 1, false, 0.0f, 1400.0f);
+                ph.set_note(2, 0, 12, 0.92f, 100, 1, false, 0.0f, 5800.0f);
+                ph.set_note(3, 0,  3, 0.80f,  85, 1, false, 0.0f, 2200.0f);
+                ph.set_note(4, 0, 10, 0.88f, 100, 1, false, 0.0f, 3400.0f);
+            }});
+
+        // --- DEEP CHORDS & STABS (3) ---
+        v.push_back({"Rave 92 Piano / Hardcore Stabs", PhraseCat::Chords, "rave 92 hardcore jungle piano chord stab classic poly", "16·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Rave 92 Stabs", 16, 4, 0.0f, 0.48f, 4);
+                chord(ph, 0,  {0, 3, 7, 12}, 0.96f);
+                chord(ph, 3,  {0, 3, 7, 12}, 0.88f);
+                chord(ph, 6,  {5, 8, 12, 15}, 0.92f);
+                chord(ph, 10, {3, 7, 10, 15}, 0.90f);
+                chord(ph, 14, {2, 5, 10, 14}, 0.86f);
+            }});
+
+        v.push_back({"Ambient Tape Loop (5-Bar 20st)", PhraseCat::Chords, "ambient tape loop eno basinski 5bar polymeter pad poly", "20·2LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Ambient 5-Bar", 20, 2, 0.0f, 0.98f, 4);
+                chord(ph, 0,  {0, 7, 11, 14}, 0.72f, 1800.0f);
+                chord(ph, 7,  {5, 9, 12, 16}, 0.68f, 1500.0f);
+                chord(ph, 13, {3, 7, 10, 14}, 0.70f, 2100.0f);
+            }});
+
+        v.push_back({"Broken Beat Rhodes Voicings (2-Bar)", PhraseCat::Chords, "broken beat bruk rhodes jazz min9 13th syncopated poly", "32·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Bruk Rhodes", 32, 4, 0.28f, 0.72f, 4);
+                chord(ph, 0,  {0, 3, 7, 14}, 0.88f, 3400.0f);
+                chord(ph, 6,  {0, 3, 10, 14}, 0.78f, 2800.0f);
+                chord(ph, 14, {5, 8, 12, 15}, 0.86f, 3600.0f);
+                chord(ph, 22, {3, 7, 10, 14}, 0.84f, 3200.0f);
+                chord(ph, 28, {-2, 2, 5, 10}, 0.80f, 2600.0f);
+            }});
+
+        // --- DEEP MELODIES & ARPS (3) ---
+        v.push_back({"Steve Reich / Phase Pulse (12st)", PhraseCat::Melody, "steve reich minimal phase clapping pulse 12/8 mallet", "12·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Reich Phase 12", 12, 4, 0.0f, 0.45f, 2);
+                const char* pat = "XXX.XX.X.XX.";
+                for (uint32_t i = 0; i < 12; ++i) {
+                    if (pat[i] == 'X') {
+                        ph.set_note(i, 0, (i == 0 || i == 4 || i == 9) ? 7 : 0, (i == 0) ? 0.94f : 0.78f);
+                        if (i == 2 || i == 7) ph.set_note(i, 1, 12, 0.68f);
+                    }
+                }
+            }});
+
+        v.push_back({"Aphex / Braindance Bell Arp (32st)", PhraseCat::Melody, "aphex braindance idm bell fm melancholic melody 32st", "32·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Braindance Bell", 32, 4, 0.06f, 0.86f, 2);
+                ph.set_note(0,  0, 12, 0.86f); ph.set_note(0,  1,  0, 0.62f);
+                ph.set_note(3,  0, 15, 0.78f);
+                ph.set_note(6,  0, 14, 0.82f);
+                ph.set_note(10, 0, 10, 0.76f);
+                ph.set_note(14, 0,  7, 0.84f);
+                ph.set_note(16, 0, 12, 0.88f); ph.set_note(16, 1,  3, 0.60f);
+                ph.set_note(19, 0, 19, 0.82f);
+                ph.set_note(22, 0, 17, 0.78f);
+                ph.set_note(26, 0, 15, 0.80f, 85, 2);
+                ph.set_note(29, 0, 14, 0.74f);
+            }});
+
+        v.push_back({"Koto / Hirajoshi Pluck (7/8)", PhraseCat::Melody, "koto japan hirajoshi pentatonic 7/8 pluck modular", "7·4LPB", false, false, true,
+            [](RtPhrase& ph, uint16_t) {
+                init_mel(ph, "Hirajoshi 7/8", 7, 4, 0.0f, 0.68f, 1);
+                const int8_t ns[7] = {0, 2, 3, 7, 8, 12, 7};
+                for (uint32_t i = 0; i < 7; ++i) {
+                    ph.set_note(i, 0, ns[i], (i == 0 || i == 5) ? 0.92f : 0.76f, (i == 6) ? 75 : 100);
+                }
+            }});
+
         return v;
     }();
     return kLib;
@@ -1145,14 +1432,22 @@ inline bool import_xrnp_file_to_phrase(const std::string& path,
     const std::string cols_s = extract_tag(xml, "VisibleNoteColumns");
     const std::string base_s = extract_tag(xml, "BaseNote");
     const std::string kt_s = extract_tag(xml, "KeyTracking");
+    const std::string amode_s = extract_tag(xml, "AethelMode");
+    const std::string aswg_s = extract_tag(xml, "AethelSwing");
+    const std::string agate_s = extract_tag(xml, "AethelGate");
     const int base_note = base_s.empty() ? 48 : std::clamp(std::atoi(base_s.c_str()), 0, 127);
     const bool is_direct = (kt_s == "None");
     out.num_lines = std::clamp<uint32_t>(nl_s.empty() ? 16u : static_cast<uint32_t>(std::atoi(nl_s.c_str())), 1u, audio_core::sequencer::RtPhrase::kMaxLines);
     out.lpb = std::clamp<uint8_t>(lpb_s.empty() ? 4u : static_cast<uint8_t>(std::atoi(lpb_s.c_str())), 1u, 16u);
     out.loop = (loop_s != "false" && loop_s != "0");
     out.num_cols = std::clamp<uint8_t>(cols_s.empty() ? 1u : static_cast<uint8_t>(std::atoi(cols_s.c_str())), 1u, 4u);
-    out.mode = is_direct ? audio_core::sequencer::PhraseMode::Direct : audio_core::sequencer::PhraseMode::Transposed;
-    out.gate = 0.90f;
+    if (!amode_s.empty()) {
+        out.mode = static_cast<audio_core::sequencer::PhraseMode>(std::clamp(std::atoi(amode_s.c_str()), 0, 6));
+    } else {
+        out.mode = is_direct ? audio_core::sequencer::PhraseMode::Direct : audio_core::sequencer::PhraseMode::Transposed;
+    }
+    out.swing = aswg_s.empty() ? 0.0f : std::clamp(static_cast<float>(std::atof(aswg_s.c_str())), 0.0f, 1.0f);
+    out.gate = agate_s.empty() ? 0.90f : std::clamp(static_cast<float>(std::atof(agate_s.c_str())), 0.05f, 1.0f);
 
     size_t pos = 0;
     uint8_t max_col = out.num_cols;
@@ -1180,10 +1475,15 @@ inline bool import_xrnp_file_to_phrase(const std::string& path,
             cpos = nc_b + 13;
 
             const std::string n_tok = extract_tag(cbody, "Note");
+            const std::string sl_tok = extract_tag(cbody, "AethelSlice");
+            const std::string pr_tok = extract_tag(cbody, "AethelProb");
+            const std::string rt_tok = extract_tag(cbody, "AethelRatchet");
+            const std::string rv_tok = extract_tag(cbody, "AethelReverse");
+            const std::string ct_tok = extract_tag(cbody, "AethelCutoff");
             const int parsed = parse_renoise_note(n_tok);
             if (parsed == -2) {
                 out.set_off(line_idx, col);
-            } else if (parsed >= 0) {
+            } else if (!sl_tok.empty() || parsed >= 0) {
                 float vel = 0.90f;
                 const std::string v_tok = extract_tag(cbody, "Volume");
                 if (!v_tok.empty() && v_tok != ".." && v_tok != "--") {
@@ -1196,9 +1496,18 @@ inline bool import_xrnp_file_to_phrase(const std::string& path,
                     const int hd = static_cast<int>(std::strtol(d_tok.c_str(), nullptr, 16));
                     dly = std::clamp(static_cast<float>(hd) / 256.0f, 0.0f, 0.88f);
                 }
-                const int ref_note = is_direct ? 48 : base_note;
-                const int8_t off = static_cast<int8_t>(std::clamp(parsed - ref_note, -36, 36));
-                out.set_note(line_idx, col, off, vel, 100, 1, false, dly);
+                const uint8_t prob = pr_tok.empty() ? 100u : static_cast<uint8_t>(std::clamp(std::atoi(pr_tok.c_str()), 0, 100));
+                const uint8_t rat = rt_tok.empty() ? 1u : static_cast<uint8_t>(std::clamp(std::atoi(rt_tok.c_str()), 1, 8));
+                const bool rev = (rv_tok == "1" || rv_tok == "true");
+                const float cut = ct_tok.empty() ? 20000.0f : std::clamp(static_cast<float>(std::atof(ct_tok.c_str())), 20.0f, 20000.0f);
+                if (!sl_tok.empty()) {
+                    const uint16_t sid = static_cast<uint16_t>(std::clamp(std::atoi(sl_tok.c_str()), 0, 63));
+                    out.set_slice(line_idx, col, sid, vel, prob, rat, rev, dly, cut);
+                } else {
+                    const int ref_note = is_direct ? 48 : base_note;
+                    const int8_t off = static_cast<int8_t>(std::clamp(parsed - ref_note, -36, 36));
+                    out.set_note(line_idx, col, off, vel, prob, rat, rev, dly, cut);
+                }
                 max_col = std::max<uint8_t>(max_col, static_cast<uint8_t>(col + 1u));
             }
             ++col;
@@ -1206,6 +1515,103 @@ inline bool import_xrnp_file_to_phrase(const std::string& path,
     }
     out.num_cols = max_col;
     return out.has_any_active();
+}
+
+// ============================================================================
+// Native Renoise-Compatible Phrase (.xrnp XML) Exporter
+// Lossless in Aethel Groove (preserves Mode, Swing, Gate, Slices, Ratchets,
+// Probability, Reverse & Cutoff) AND directly importable into Renoise!
+// ============================================================================
+inline bool export_phrase_to_xrnp(const audio_core::sequencer::RtPhrase& ph,
+                                  const std::string& path) {
+    std::error_code ec;
+    const std::filesystem::path p(path);
+    if (p.has_parent_path()) {
+        std::filesystem::create_directories(p.parent_path(), ec);
+    }
+    std::ofstream out(p, std::ios::trunc);
+    if (!out.is_open()) return false;
+
+    auto xml_esc = [](const char* s) -> std::string {
+        std::string r;
+        if (!s) return r;
+        for (const char* q = s; *q; ++q) {
+            if (*q == '&') r += "&amp;";
+            else if (*q == '<') r += "&lt;";
+            else if (*q == '>') r += "&gt;";
+            else if (*q == '"') r += "&quot;";
+            else r.push_back(*q);
+        }
+        return r;
+    };
+
+    auto fmt_renoise_note = [](int midi_note) -> std::string {
+        static constexpr const char* kN[12] = {"C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"};
+        const int m = std::clamp(midi_note, 0, 119);
+        return std::string(kN[m % 12]) + std::to_string(m / 12);
+    };
+
+    const bool is_direct = (ph.mode == audio_core::sequencer::PhraseMode::Direct);
+    const uint32_t nl = std::clamp<uint32_t>(ph.num_lines, 1u, audio_core::sequencer::RtPhrase::kMaxLines);
+    const uint8_t nc = std::clamp<uint8_t>(ph.num_cols, 1u, 4u);
+
+    out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+    out << "<InstrumentPhrase doc_version=\"1\">\n";
+    out << "  <Name>" << xml_esc(ph.name[0] ? ph.name : "Phrase") << "</Name>\n";
+    out << "  <NumberOfLines>" << nl << "</NumberOfLines>\n";
+    out << "  <LPB>" << static_cast<int>(std::clamp<uint8_t>(ph.lpb, 1u, 16u)) << "</LPB>\n";
+    out << "  <Looping>" << (ph.loop ? "true" : "false") << "</Looping>\n";
+    out << "  <VisibleNoteColumns>" << static_cast<int>(nc) << "</VisibleNoteColumns>\n";
+    out << "  <BaseNote>48</BaseNote>\n";
+    out << "  <KeyTracking>" << (is_direct ? "None" : "Transpose") << "</KeyTracking>\n";
+    out << "  <AethelMode>" << static_cast<int>(ph.mode) << "</AethelMode>\n";
+    out << "  <AethelSwing>" << ph.swing << "</AethelSwing>\n";
+    out << "  <AethelGate>" << ph.gate << "</AethelGate>\n";
+    out << "  <Lines>\n";
+
+    for (uint32_t li = 0; li < nl; ++li) {
+        const auto& line = ph.lines[li];
+        bool any = false;
+        for (size_t c = 0; c < nc; ++c) {
+            if (line.cols[c].active || line.cols[c].note_off) { any = true; break; }
+        }
+        if (!any) continue;
+        out << "    <Line index=\"" << li << "\">\n";
+        out << "      <NoteColumns>\n";
+        for (size_t c = 0; c < nc; ++c) {
+            const auto& n = line.cols[c];
+            out << "        <NoteColumn>";
+            if (n.note_off) {
+                out << "<Note>OFF</Note>";
+            } else if (n.active) {
+                const int midi = std::clamp(48 + static_cast<int>(n.note_offset), 0, 119);
+                out << "<Note>" << fmt_renoise_note(midi) << "</Note>";
+                char vhex[8];
+                std::snprintf(vhex, sizeof(vhex), "%02X", std::clamp(static_cast<int>(std::lround(n.velocity * 128.0f)), 1, 128));
+                out << "<Volume>" << vhex << "</Volume>";
+                if (n.delay > 0.004f) {
+                    char dhex[8];
+                    std::snprintf(dhex, sizeof(dhex), "%02X", std::clamp(static_cast<int>(std::lround(n.delay * 256.0f)), 0, 255));
+                    out << "<Delay>" << dhex << "</Delay>";
+                }
+                if (n.is_slice) out << "<AethelSlice>" << n.slice_id << "</AethelSlice>";
+                if (n.probability < 100) out << "<AethelProb>" << static_cast<int>(n.probability) << "</AethelProb>";
+                if (n.ratchet > 1) out << "<AethelRatchet>" << static_cast<int>(n.ratchet) << "</AethelRatchet>";
+                if (n.reverse) out << "<AethelReverse>1</AethelReverse>";
+                if (n.cutoff < 19950.0f) out << "<AethelCutoff>" << n.cutoff << "</AethelCutoff>";
+            } else {
+                out << "<Note>---</Note>";
+            }
+            out << "</NoteColumn>\n";
+        }
+        out << "      </NoteColumns>\n";
+        out << "    </Line>\n";
+    }
+
+    out << "  </Lines>\n";
+    out << "</InstrumentPhrase>\n";
+    out.flush();
+    return out.good();
 }
 
 } // namespace aethel_groove
