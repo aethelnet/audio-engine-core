@@ -119,6 +119,9 @@ struct SfzRegion {
     bool off_mode_normal{false}; // false = fast (~4ms fade), true = normal (ampeg_release)
     int note_polyphony{0};       // 0 = unlimited
 
+    // Internal In-Instrument FX Chain Routing (SFZ v2 output=0..4: 0=Main/Dry, 1..4=FX Chain 1..4)
+    int output{0};
+
     // Friendly display name (computed during load)
     std::string label;
 };
@@ -488,6 +491,8 @@ public:
                 r.off_mode_normal = (sfz_detail::to_lower_ascii(v) == "normal");
             } else if (k == "note_polyphony") {
                 r.note_polyphony = std::max(0, std::atoi(v.c_str()));
+            } else if (k == "output") {
+                r.output = std::clamp(std::atoi(v.c_str()), 0, 4);
             }
         };
 
@@ -923,6 +928,7 @@ public:
             if (r.group > 0) out << " group=" << r.group;
             if (r.off_by > 0) out << " off_by=" << r.off_by << " off_mode=" << (r.off_mode_normal ? "normal" : "fast");
             if (r.note_polyphony > 0) out << " note_polyphony=" << r.note_polyphony;
+            if (r.output > 0) out << " output=" << std::clamp(r.output, 0, 4);
 
             // Compute relative path from out_dir to r.sample_abs_path
             std::string rel_str = r.sample_rel_path;
@@ -950,9 +956,12 @@ public:
 class SfzPlayer {
 public:
     static constexpr size_t kMaxVoices = 32;
+    static constexpr int kNumOutputBuses = 5; // 0 = Main (Dry), 1..4 = Internal FX Chains 1..4
 
     SfzPlayer() {
         for (auto& c : m_cc) c.store(0.0f, std::memory_order_relaxed);
+        for (auto& t : m_bus_trig_counter) t.store(0, std::memory_order_relaxed);
+        for (auto& pk : m_bus_peak) pk.store(0.0f, std::memory_order_relaxed);
     }
 
     void init(uint32_t sample_rate) noexcept {
@@ -1011,6 +1020,12 @@ public:
     [[nodiscard]] int active_voice_count() const noexcept { return m_active_voices.load(std::memory_order_relaxed); }
     [[nodiscard]] float amp_env_level() const noexcept { return m_amp_env_tel.load(std::memory_order_relaxed); }
     [[nodiscard]] bool is_active() const noexcept { return m_active_voices.load(std::memory_order_relaxed) > 0; }
+    [[nodiscard]] uint64_t bus_trigger_counter(int bus) const noexcept {
+        return (bus >= 0 && bus < kNumOutputBuses) ? m_bus_trig_counter[static_cast<size_t>(bus)].load(std::memory_order_relaxed) : 0u;
+    }
+    [[nodiscard]] float bus_peak(int bus) const noexcept {
+        return (bus >= 0 && bus < kNumOutputBuses) ? m_bus_peak[static_cast<size_t>(bus)].load(std::memory_order_relaxed) : 0.0f;
+    }
 
     // Lock-free UI-thread request to audition an exact region index on the audio thread!
     void request_audition_region(int region_idx, float velocity = 0.9f) noexcept {
@@ -1126,16 +1141,26 @@ public:
     }
 
     void render_stereo(Sample* out_l, Sample* out_r, uint32_t frames) noexcept {
-        if (!out_l || !out_r || frames == 0) return;
+        Sample* bl[kNumOutputBuses] = {out_l, nullptr, nullptr, nullptr, nullptr};
+        Sample* br[kNumOutputBuses] = {out_r, nullptr, nullptr, nullptr, nullptr};
+        render_stereo_multibus(bl, br, frames);
+    }
+
+    // Zero-allocation Multi-Bus Render: routes each voice directly to Main (0) or Internal FX Chain 1..4!
+    void render_stereo_multibus(Sample* bus_l[kNumOutputBuses], Sample* bus_r[kNumOutputBuses], uint32_t frames) noexcept {
+        if (!bus_l || !bus_r || !bus_l[0] || !bus_r[0] || frames == 0) return;
         platform::ScopedNoDenormals no_denormals;
-        std::memset(out_l, 0, frames * sizeof(float));
-        std::memset(out_r, 0, frames * sizeof(float));
+        for (int b = 0; b < kNumOutputBuses; ++b) {
+            if (bus_l[b]) std::memset(bus_l[b], 0, frames * sizeof(float));
+            if (bus_r[b]) std::memset(bus_r[b], 0, frames * sizeof(float));
+        }
 
         if (!m_inst) {
             m_pending_direct_region.store(-1, std::memory_order_relaxed);
             m_active_voices.store(0, std::memory_order_relaxed);
             m_amp_env_tel.store(0.0f, std::memory_order_relaxed);
             m_last_playhead_norm.store(-1.0f, std::memory_order_relaxed);
+            for (auto& pk : m_bus_peak) pk.store(0.0f, std::memory_order_relaxed);
             return;
         }
 
@@ -1397,8 +1422,9 @@ public:
                 }
 
                 const float amp = v.amp_gain * v.env_level * choke_g;
-                out_l[i] += sl * amp * v.pan_l;
-                out_r[i] += sr_s * amp * v.pan_r;
+                const int obus = (v.output >= 0 && v.output < kNumOutputBuses && bus_l[v.output] && bus_r[v.output]) ? v.output : 0;
+                bus_l[obus][i] += sl * amp * v.pan_l;
+                bus_r[obus][i] += sr_s * amp * v.pan_r;
             }
 
             if (v.active) {
@@ -1409,6 +1435,17 @@ public:
                     watch_playhead = std::clamp(static_cast<float>(v.pos / static_cast<double>(nf)), 0.0f, 1.0f);
                 }
             }
+        }
+
+        for (int b = 0; b < kNumOutputBuses; ++b) {
+            float pk = 0.0f;
+            if (bus_l[b] && bus_r[b]) {
+                for (uint32_t i = 0; i < frames; ++i) {
+                    pk = std::max(pk, std::max(std::abs(bus_l[b][i]), std::abs(bus_r[b][i])));
+                }
+            }
+            const float prev_pk = m_bus_peak[static_cast<size_t>(b)].load(std::memory_order_relaxed);
+            m_bus_peak[static_cast<size_t>(b)].store(std::max(pk, prev_pk * 0.86f), std::memory_order_relaxed);
         }
 
         m_active_voices.store(active_cnt, std::memory_order_relaxed);
@@ -1435,6 +1472,7 @@ private:
         int midi_note{60};
         int group{0};
         int off_by{0};
+        int output{0};
         bool off_mode_normal{false};
         float velocity{1.0f};
 
@@ -1626,8 +1664,10 @@ private:
         target->midi_note = midi_note;
         target->group = r.group;
         target->off_by = r.off_by;
+        target->output = std::clamp(r.output, 0, kNumOutputBuses - 1);
         target->off_mode_normal = r.off_mode_normal;
         target->velocity = vel_0_1;
+        m_bus_trig_counter[static_cast<size_t>(target->output)].fetch_add(1, std::memory_order_relaxed);
 
         target->clip = r.clip.get();
         target->start_frame = r_start;
@@ -1697,6 +1737,8 @@ private:
     std::atomic<float> m_last_playhead_norm{-1.0f};
     std::atomic<int> m_active_voices{0};
     std::atomic<float> m_amp_env_tel{0.0f};
+    std::array<std::atomic<uint64_t>, kNumOutputBuses> m_bus_trig_counter{};
+    std::array<std::atomic<float>, kNumOutputBuses> m_bus_peak{};
 };
 
 } // namespace audio_core::sampling

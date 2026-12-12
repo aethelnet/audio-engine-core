@@ -1547,6 +1547,32 @@ inline void render_modulation_tab(GrooveApp& app) {
                       ch.synth->synth_mod_param_label(sp).c_str(),
                       ch.synth->eff_param(sp) * 100.0f,
                       ch.synth->synth_mod_param_base(sp) * 100.0f);
+    } else if (insp_dst >= kSfzFxModBase && insp_dst < kSfzFxModBase + kNumSfzFxChains * kSfzFxModStride && ch.synth) {
+        const int rel = insp_dst - kSfzFxModBase;
+        const int ci = rel / kSfzFxModStride;
+        const int ps = rel % kSfzFxModStride;
+        const auto& chn = ch.synth->sfz_chain(ci);
+        if (ps == 0) {
+            std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  %s: %.0f Hz (base %.0f Hz)",
+                          insp_lbl.c_str(), chn.tel_eff_cutoff.load(std::memory_order_relaxed),
+                          chn.cutoff_hz.load(std::memory_order_relaxed));
+        } else if (ps == 1) {
+            std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  %s: %.0f%% (base %.0f%%)",
+                          insp_lbl.c_str(), chn.tel_eff_drive.load(std::memory_order_relaxed) * 100.0f,
+                          chn.drive.load(std::memory_order_relaxed) * 100.0f);
+        } else if (ps == 2) {
+            std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  %s: %.0f%% (base %.0f%%)",
+                          insp_lbl.c_str(), chn.tel_eff_gain.load(std::memory_order_relaxed) * 100.0f,
+                          chn.gain.load(std::memory_order_relaxed) * 100.0f);
+        } else if (chn.wasm_fx && (ps - 3) < chn.wasm_fx->num_params()) {
+            const int wp = ps - 3;
+            const float bv = chn.wasm_fx->get_parameter(static_cast<uint32_t>(wp));
+            const float ev = std::clamp(bv + dsp.sfz_fx_mod_offset(ci, ps), 0.0f, 1.0f);
+            std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  |  %s: %.0f%% (base %.0f%%)",
+                          insp_lbl.c_str(), ev * 100.0f, bv * 100.0f);
+        } else {
+            std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  ->  %s", insp_lbl.c_str());
+        }
     } else std::snprintf(res_hud, sizeof(res_hud), "OVERLAP SUM (Ink)  ->  %s", insp_lbl.c_str());
     draw_cad_overlapping_mod_scope("##CombinedResScope", dsp, insp_dst, sel_src, res_hud, 84.0f);
 
@@ -1600,6 +1626,30 @@ inline void render_modulation_tab(GrooveApp& app) {
         if (ImGui::Checkbox("Loop / Cycle", &loop)) mseg.loop.store(loop, std::memory_order_relaxed);
         ImGui::SameLine();
         if (ImGui::Checkbox("Bipolar", &bip)) mseg.bipolar.store(bip, std::memory_order_relaxed);
+        if (app.is_sfz_channel(app.selected_ch) && ch.synth) {
+            ImGui::SameLine(0.0f, app.sc(10.0f));
+            int tbus = is_a ? dsp.env_a_trig_bus() : dsp.env_b_trig_bus();
+            int combo_idx = std::clamp(tbus + 1, 0, 5); // 0=Any, 1=Main, 2..5=FX 1..4
+            std::string items[6] = {
+                "Any Hit", "Main (Dry)",
+                std::string(ch.synth->sfz_chain(0).name),
+                std::string(ch.synth->sfz_chain(1).name),
+                std::string(ch.synth->sfz_chain(2).name),
+                std::string(ch.synth->sfz_chain(3).name)
+            };
+            const char* c_items[6] = {
+                items[0].c_str(), items[1].c_str(), items[2].c_str(),
+                items[3].c_str(), items[4].c_str(), items[5].c_str()
+            };
+            ImGui::SetNextItemWidth(app.sc(108.0f));
+            if (ImGui::Combo(is_a ? "Trig##ea_trig" : "Trig##eb_trig", &combo_idx, c_items, 6)) {
+                if (is_a) dsp.set_env_a_trig_bus(combo_idx - 1);
+                else      dsp.set_env_b_trig_bus(combo_idx - 1);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("SFZ Envelope Trigger Source:\n• Any Hit: fires on any note/drum on this track\n• FX 1..4: fires ONLY when a sample routed to that chain hits (e.g. Kick won't retrigger Snare's ENV!)");
+            }
+        }
 
         if (sync) {
             int div = std::clamp(mseg.sync_div_idx.load(std::memory_order_relaxed), 0, kNumSyncDivs - 1);
@@ -1734,6 +1784,9 @@ inline void render_modulation_tab(GrooveApp& app) {
         if (d >= 16 && d <= 19 && ch.synth) {
             return "Synth: " + ch.synth->synth_mod_param_label(d - 16);
         }
+        if (d >= kSfzFxModBase && d < kSfzFxModBase + kNumSfzFxChains * kSfzFxModStride && ch.synth) {
+            return ch.synth->sfz_fx_mod_param_label(d);
+        }
         return mod_dst_name(d);
     };
 
@@ -1767,6 +1820,28 @@ inline void render_modulation_tab(GrooveApp& app) {
             }
         }
         ImGui::Separator();
+        if (app.is_sfz_channel(app.selected_ch) && ch.synth) {
+            if (ImGui::BeginMenu("SFZ FX Chains (1..4)")) {
+                for (int ci = 0; ci < kNumSfzFxChains; ++ci) {
+                    const auto& chn = ch.synth->sfz_chain(ci);
+                    char mhdr[48];
+                    std::snprintf(mhdr, sizeof(mhdr), "FX %d (%s)##sfzfxm%d", ci + 1, chn.name, ci);
+                    if (ImGui::BeginMenu(mhdr)) {
+                        for (int ps = 0; ps < kSfzFxModStride; ++ps) {
+                            const int d = sfz_fx_mod_dst(ci, ps);
+                            const std::string lbl = dst_display_name(d);
+                            if (ImGui::MenuItem(lbl.c_str())) {
+                                dsp.bind_quick_route(sel_src, d, 0.45f);
+                                app.inspected_mod_dst = d;
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+        }
         ImGui::TextDisabled("Cross-Mod (Env / LFO / Chaos):");
         for (int d = 5; d < 12; ++d) {
             if (ImGui::MenuItem(mod_dst_name(d))) {

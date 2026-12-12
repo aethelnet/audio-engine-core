@@ -1242,6 +1242,8 @@ struct GrooveApp {
     bool sfz_auto_follow{true};
     int sfz_last_followed_region{-1};
     int sfz_drag_handle{0}; // 0=none, 1=offset, 2=end, 3=loop_start, 4=loop_end
+    int sfz_workbench_submode{0};      // 0 = Regions & Waveform, 1 = Internal FX Chains (1..4)
+    bool sfz_route_all_key_layers{true}; // Route all velocity/RR layers on the same key together!
     float sample_detect_sens{0.40f};
     float sample_min_gap_ms{95.0f};
     int sample_max_slices{16};       // Top-N transient cap (8 / 16 / 32 / 64) -> zero visual overload!
@@ -3356,6 +3358,9 @@ struct GrooveApp {
             if (dst >= 16 && dst <= 19 && ch.synth) {
                 return "Synth: " + ch.synth->synth_mod_param_label(dst - 16);
             }
+            if (dst >= kSfzFxModBase && dst < kSfzFxModBase + kNumSfzFxChains * kSfzFxModStride && ch.synth) {
+                return ch.synth->sfz_fx_mod_param_label(dst);
+            }
         }
         return mod_dst_name(dst);
     }
@@ -4555,6 +4560,79 @@ struct GrooveApp {
                       inst->missing_samples > 0 ? ", partial" : "");
         status_banner = msg;
         return true;
+    }
+
+    bool load_sfz_chain_wasm(int ch_idx, int chain_idx, const std::string& path) {
+        if (ch_idx < 0 || ch_idx >= num_channels || !channels[ch_idx].synth) return false;
+        if (chain_idx < 0 || chain_idx >= kNumSfzFxChains) return false;
+        auto& ch = channels[ch_idx];
+        bool ok = false;
+        with_audio_paused([&]() {
+            ok = ch.synth->load_sfz_chain_wasm(chain_idx, path);
+        });
+        if (ok) {
+            auto& chn = ch.synth->sfz_chain(chain_idx);
+            status_banner = "CH" + std::to_string(ch_idx + 1) + " SFZ " + std::string(chn.name) +
+                            " WASM FX -> " + (chn.wasm_fx ? chn.wasm_fx->plugin_name() : "loaded");
+        } else {
+            status_banner = "Failed to load SFZ FX WASM: " + std::filesystem::path(path).filename().string();
+        }
+        return ok;
+    }
+
+    void unload_sfz_chain_wasm(int ch_idx, int chain_idx) {
+        if (ch_idx < 0 || ch_idx >= num_channels || !channels[ch_idx].synth) return;
+        if (chain_idx < 0 || chain_idx >= kNumSfzFxChains) return;
+        auto& ch = channels[ch_idx];
+        with_audio_paused([&]() {
+            ch.synth->unload_sfz_chain_wasm(chain_idx);
+        });
+        status_banner = "Cleared WASM FX on CH" + std::to_string(ch_idx + 1) + " SFZ FX " + std::to_string(chain_idx + 1);
+    }
+
+    int set_sfz_region_output(int ch_idx, int region_idx, int out_bus, bool all_on_key) {
+        if (!is_sfz_channel(ch_idx)) return 0;
+        auto inst = channels[ch_idx].synth->sfz().instrument();
+        if (!inst || region_idx < 0 || static_cast<size_t>(region_idx) >= inst->regions.size()) return 0;
+        const int bus = std::clamp(out_bus, 0, 4);
+        const int lo = inst->regions[static_cast<size_t>(region_idx)].lokey;
+        const int hi = inst->regions[static_cast<size_t>(region_idx)].hikey;
+        int count = 0;
+        if (all_on_key) {
+            for (auto& r : inst->regions) {
+                if (r.lokey == lo && r.hikey == hi) {
+                    r.output = bus;
+                    ++count;
+                }
+            }
+        } else {
+            inst->regions[static_cast<size_t>(region_idx)].output = bus;
+            count = 1;
+        }
+        const std::string bus_lbl = (bus == 0) ? "Main (Dry)"
+            : std::string(channels[ch_idx].synth->sfz_chain(bus - 1).name);
+        status_banner = "Routed " + std::to_string(count) + (count == 1 ? " region" : " layers") +
+                        " -> " + bus_lbl + " (CH" + std::to_string(ch_idx + 1) + ")";
+        return count;
+    }
+
+    int set_sfz_key_output(int ch_idx, int midi_key, int out_bus) {
+        if (!is_sfz_channel(ch_idx)) return 0;
+        auto inst = channels[ch_idx].synth->sfz().instrument();
+        if (!inst) return 0;
+        const int bus = std::clamp(out_bus, 0, 4);
+        int count = 0;
+        for (auto& r : inst->regions) {
+            if (midi_key >= r.lokey && midi_key <= r.hikey) {
+                r.output = bus;
+                ++count;
+            }
+        }
+        const std::string bus_lbl = (bus == 0) ? "Main (Dry)"
+            : std::string(channels[ch_idx].synth->sfz_chain(bus - 1).name);
+        status_banner = "Routed key " + midi_to_note_name(midi_key) + " (" + std::to_string(count) +
+                        " layers) -> " + bus_lbl;
+        return count;
     }
 
     // Extract a single SFZ region (exact [offset..end] trimmed & reversed if set) into a brand-new Sample Slot track!
@@ -6017,6 +6095,38 @@ struct GrooveApp {
                         out << " " << ccn << " " << sy.sfz_cc_base(ccn);
                     }
                     out << " " << sy.sfz_path() << "\n";
+                    if (inst) {
+                        for (size_t ri = 0; ri < inst->regions.size(); ++ri) {
+                            if (inst->regions[ri].output > 0) {
+                                out << "SFZ_OUT " << c << " " << ri << " " << inst->regions[ri].output << "\n";
+                            }
+                        }
+                    }
+                    for (int ci = 0; ci < kNumSfzFxChains; ++ci) {
+                        const auto& chn = sy.sfz_chain(ci);
+                        std::string cn = sanitize_single_line(chn.name[0] ? std::string(chn.name) : ("FX " + std::to_string(ci + 1)), 22);
+                        for (char& x : cn) if (x == ' ') x = '_';
+                        out << "SFZ_FX " << c << " " << ci << " "
+                            << (chn.bypass.load(std::memory_order_relaxed) ? 1 : 0) << " "
+                            << (chn.muted.load(std::memory_order_relaxed) ? 1 : 0) << " "
+                            << chn.filter_mode.load(std::memory_order_relaxed) << " "
+                            << chn.cutoff_hz.load(std::memory_order_relaxed) << " "
+                            << chn.res.load(std::memory_order_relaxed) << " "
+                            << chn.drive.load(std::memory_order_relaxed) << " "
+                            << chn.gain.load(std::memory_order_relaxed) << " "
+                            << chn.pan.load(std::memory_order_relaxed) << " "
+                            << cn << "\n";
+                        if (chn.wasm_fx && !chn.wasm_path.empty()) {
+                            const int np = chn.wasm_fx->num_params();
+                            out << "SFZ_FX_WASM " << c << " " << ci << " "
+                                << (chn.wasm_fx->is_bypassed() ? 1 : 0) << " " << np;
+                            for (int p = 0; p < np; ++p) out << " " << chn.wasm_fx->get_parameter(static_cast<uint32_t>(p));
+                            out << " " << chn.wasm_path << "\n";
+                        }
+                    }
+                }
+                if (ch.ode_lpg && (ch.ode_lpg->env_a_trig_bus() >= 0 || ch.ode_lpg->env_b_trig_bus() >= 0)) {
+                    out << "ENV_TRIG " << c << " " << ch.ode_lpg->env_a_trig_bus() << " " << ch.ode_lpg->env_b_trig_bus() << "\n";
                 }
             }
             if (!ch.wav_path.empty()) {
@@ -6616,6 +6726,61 @@ struct GrooveApp {
                             channels[c].synth->set_engine_mode(SynthEngineMode::NativeMultiOsc);
                         }
                     }
+                }
+            } else if (tag == "SFZ_OUT") {
+                int c = 0, ri = 0, ob = 0;
+                if (iss >> c >> ri >> ob && c >= 0 && c < kMaxChannels && channels[c].synth) {
+                    if (auto inst = channels[c].synth->sfz().instrument(); inst && ri >= 0 && static_cast<size_t>(ri) < inst->regions.size()) {
+                        inst->regions[static_cast<size_t>(ri)].output = std::clamp(ob, 0, 4);
+                    }
+                }
+            } else if (tag == "SFZ_FX") {
+                int c = 0, ci = 0, byp = 0, mut = 0, fm = 0;
+                float cut = 4500.0f, r = 0.75f, drv = 0.0f, gn = 1.0f, pn = 0.0f;
+                std::string cn;
+                if (iss >> c >> ci >> byp >> mut >> fm >> cut >> r >> drv >> gn >> pn &&
+                    c >= 0 && c < kMaxChannels && channels[c].synth && ci >= 0 && ci < kNumSfzFxChains) {
+                    std::getline(iss >> std::ws, cn);
+                    auto& chn = channels[c].synth->sfz_chain(ci);
+                    chn.bypass.store(byp != 0, std::memory_order_relaxed);
+                    chn.muted.store(mut != 0, std::memory_order_relaxed);
+                    chn.filter_mode.store(std::clamp(fm, 0, 3), std::memory_order_relaxed);
+                    chn.cutoff_hz.store(std::clamp(cut, 40.0f, 18000.0f), std::memory_order_relaxed);
+                    chn.res.store(std::clamp(r, 0.5f, 6.0f), std::memory_order_relaxed);
+                    chn.drive.store(std::clamp(drv, 0.0f, 1.0f), std::memory_order_relaxed);
+                    chn.gain.store(std::clamp(gn, 0.0f, 1.5f), std::memory_order_relaxed);
+                    chn.pan.store(std::clamp(pn, -1.0f, 1.0f), std::memory_order_relaxed);
+                    if (!cn.empty()) {
+                        for (char& x : cn) if (x == '_') x = ' ';
+                        chn.set_name(cn.c_str());
+                    }
+                }
+            } else if (tag == "SFZ_FX_WASM") {
+                int c = 0, ci = 0, byp = 0, np = 0;
+                if (iss >> c >> ci >> byp >> np && c >= 0 && c < kMaxChannels && channels[c].synth &&
+                    ci >= 0 && ci < kNumSfzFxChains) {
+                    std::vector<float> pvals;
+                    for (int p = 0; p < std::clamp(np, 0, WasmFxBridge::kMaxParams); ++p) {
+                        float pv = 0.0f;
+                        if (iss >> pv) pvals.push_back(pv);
+                    }
+                    std::string wp;
+                    std::getline(iss >> std::ws, wp);
+                    if (!wp.empty() && std::filesystem::exists(wp) && load_sfz_chain_wasm(c, ci, wp)) {
+                        auto& chn = channels[c].synth->sfz_chain(ci);
+                        if (chn.wasm_fx) {
+                            chn.wasm_fx->set_bypassed(byp != 0);
+                            for (size_t p = 0; p < pvals.size(); ++p) {
+                                chn.wasm_fx->set_parameter(static_cast<uint32_t>(p), pvals[p]);
+                            }
+                        }
+                    }
+                }
+            } else if (tag == "ENV_TRIG") {
+                int c = 0, ba = -1, bb = -1;
+                if (iss >> c >> ba >> bb && c >= 0 && c < kMaxChannels && channels[c].ode_lpg) {
+                    channels[c].ode_lpg->set_env_a_trig_bus(ba);
+                    channels[c].ode_lpg->set_env_b_trig_bus(bb);
                 }
             } else if (tag == "WASMSYNTH") {
                 int c = 0, active_wasm = 1, np = 0;

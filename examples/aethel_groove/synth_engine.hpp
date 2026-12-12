@@ -61,6 +61,87 @@ inline const char* synth_preset_name(int p) noexcept {
 }
 
 // ============================================================================
+// Internal In-Instrument SFZ FX Chain (FX 1..4)
+// Sums cleanly back into the channel's single track output (zero cross-track labyrinth!).
+// Filter Cutoff, PurestDrive, Gain & WASM3 Params 1..2 are first-class ModDst targets
+// modulated at 1500 Hz (32-sample sub-blocks) with 0ms trigger latency!
+// ============================================================================
+struct SfzFxChain {
+    char name[24]{"FX"};
+    std::atomic<bool>  bypass{false};
+    std::atomic<bool>  muted{false};
+    std::atomic<int>   filter_mode{0};      // 0=Off, 1=LP, 2=HP, 3=BP
+    std::atomic<float> cutoff_hz{4500.0f};  // 40..18000 Hz  -> ModDst +0
+    std::atomic<float> res{0.75f};          // 0.5..6.0 Q
+    std::atomic<float> drive{0.0f};         // 0..1 PurestDrive -> ModDst +1
+    std::atomic<float> gain{1.0f};          // 0..1.5 Output Gain -> ModDst +2
+    std::atomic<float> pan{0.0f};           // -1..+1 Stereo Balance
+
+    // Live modulated telemetry (for CAD dual-needle sliders & Mod Scope HUD)
+    std::atomic<float> tel_eff_cutoff{4500.0f};
+    std::atomic<float> tel_eff_drive{0.0f};
+    std::atomic<float> tel_eff_gain{1.0f};
+    std::atomic<float> tel_peak{0.0f};
+
+    // Optional Sandboxed WASM3 / Airwindows FX Slot (Params 1..2 -> ModDst +3, +4)
+    std::unique_ptr<WasmFxBridge> wasm_fx;
+    std::string wasm_path;
+
+    // Audio-thread DSP state (zero alloc!)
+    float sm_cutoff{4500.0f};
+    float sm_drive{0.0f};
+    float sm_gain{1.0f};
+    float svf_ic1_l{0.0f}, svf_ic2_l{0.0f};
+    float svf_ic1_r{0.0f}, svf_ic2_r{0.0f};
+    audio_core::dsp::PurestDrive purest_drive{};
+    uint32_t tail_hold_frames{0};
+
+    void set_name(const char* s) noexcept {
+        if (!s) return;
+        size_t i = 0;
+        for (; i < sizeof(name) - 1 && s[i] != '\0'; ++i) name[i] = s[i];
+        name[i] = '\0';
+    }
+
+    void init(uint32_t sr) noexcept {
+        purest_drive.init(sr);
+        svf_ic1_l = svf_ic2_l = svf_ic1_r = svf_ic2_r = 0.0f;
+        tail_hold_frames = 0;
+        if (wasm_fx) wasm_fx->init(sr);
+    }
+
+    void reset_dsp() noexcept {
+        svf_ic1_l = svf_ic2_l = svf_ic1_r = svf_ic2_r = 0.0f;
+        tail_hold_frames = 0;
+        if (wasm_fx) wasm_fx->reset();
+    }
+
+    void reset_defaults(int idx_1_based) noexcept {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "FX %d", idx_1_based);
+        set_name(buf);
+        bypass.store(false, std::memory_order_relaxed);
+        muted.store(false, std::memory_order_relaxed);
+        filter_mode.store(0, std::memory_order_relaxed);
+        cutoff_hz.store(4500.0f, std::memory_order_relaxed);
+        res.store(0.75f, std::memory_order_relaxed);
+        drive.store(0.0f, std::memory_order_relaxed);
+        gain.store(1.0f, std::memory_order_relaxed);
+        pan.store(0.0f, std::memory_order_relaxed);
+        tel_eff_cutoff.store(4500.0f, std::memory_order_relaxed);
+        tel_eff_drive.store(0.0f, std::memory_order_relaxed);
+        tel_eff_gain.store(1.0f, std::memory_order_relaxed);
+        tel_peak.store(0.0f, std::memory_order_relaxed);
+        sm_cutoff = 4500.0f;
+        sm_drive = 0.0f;
+        sm_gain = 1.0f;
+        wasm_fx.reset();
+        wasm_path.clear();
+        reset_dsp();
+    }
+};
+
+// ============================================================================
 // ChannelSynthEngine: Dual-Mode RT Synthesizer Source (ISynthEngine)
 //   Mode 0: Native 8-Voice Poly / Mono / Legato Multi-Osc Synthesizer
 //           - OSC 1 (Sin/Saw/Sqr/Tri/SuperSaw, Oct, Shape/PWM/Fold)
@@ -77,9 +158,16 @@ public:
     static constexpr int kMaxUnison = 3;
     static constexpr int kMaxWasmParams = 8;
     static constexpr size_t kScopeSize = 512;
+    static constexpr uint32_t kMaxSfzBusFrames = 2048;
+
+    ChannelSynthEngine() {
+        for (int c = 0; c < kNumSfzFxChains; ++c) {
+            m_sfz_chains[static_cast<size_t>(c)].reset_defaults(c + 1);
+        }
+    }
 
     void bind_sources(const audio_core::sequencer::StepSequencer* seq,
-                      const LiquidOdeLpgInsert* mod_src) noexcept {
+                      LiquidOdeLpgInsert* mod_src) noexcept {
         m_seq = seq;
         m_mod_source = mod_src;
     }
@@ -92,6 +180,60 @@ public:
             m_wasm->init(m_sr);
         }
         m_sfz.init(m_sr);
+        for (auto& chn : m_sfz_chains) chn.init(m_sr);
+    }
+
+    [[nodiscard]] SfzFxChain& sfz_chain(int idx) noexcept {
+        return m_sfz_chains[static_cast<size_t>(std::clamp(idx, 0, kNumSfzFxChains - 1))];
+    }
+    [[nodiscard]] const SfzFxChain& sfz_chain(int idx) const noexcept {
+        return m_sfz_chains[static_cast<size_t>(std::clamp(idx, 0, kNumSfzFxChains - 1))];
+    }
+
+    // Call with audio paused!
+    bool load_sfz_chain_wasm(int chain_idx, const std::string& filepath) {
+        if (chain_idx < 0 || chain_idx >= kNumSfzFxChains) return false;
+        auto bridge = std::make_unique<WasmFxBridge>();
+        if (!bridge->load_plugin(filepath, m_sr)) return false;
+        auto& chn = m_sfz_chains[static_cast<size_t>(chain_idx)];
+        chn.wasm_fx = std::move(bridge);
+        chn.wasm_path = filepath;
+        chn.tail_hold_frames = 0;
+        return true;
+    }
+
+    // Call with audio paused!
+    void unload_sfz_chain_wasm(int chain_idx) {
+        if (chain_idx < 0 || chain_idx >= kNumSfzFxChains) return;
+        auto& chn = m_sfz_chains[static_cast<size_t>(chain_idx)];
+        chn.wasm_fx.reset();
+        chn.wasm_path.clear();
+        chn.tail_hold_frames = 0;
+    }
+
+    [[nodiscard]] std::string sfz_fx_mod_param_label(int dst_id) const {
+        if (dst_id < kSfzFxModBase || dst_id >= kSfzFxModBase + kNumSfzFxChains * kSfzFxModStride) return {};
+        const int rel = dst_id - kSfzFxModBase;
+        const int ci = rel / kSfzFxModStride;
+        const int ps = rel % kSfzFxModStride;
+        const auto& chn = m_sfz_chains[static_cast<size_t>(ci)];
+        const std::string cname = chn.name[0] ? std::string(chn.name) : ("FX " + std::to_string(ci + 1));
+        switch (ps) {
+            case 0: return cname + ": Cutoff";
+            case 1: return cname + ": Drive";
+            case 2: return cname + ": Gain";
+            case 3:
+                if (chn.wasm_fx && chn.wasm_fx->num_params() > 0) {
+                    return cname + " " + chn.wasm_fx->plugin_name() + ": " + chn.wasm_fx->param_label(0);
+                }
+                return cname + ": WASM P1";
+            case 4:
+                if (chn.wasm_fx && chn.wasm_fx->num_params() > 1) {
+                    return cname + " " + chn.wasm_fx->plugin_name() + ": " + chn.wasm_fx->param_label(1);
+                }
+                return cname + ": WASM P2";
+            default: return cname;
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -659,6 +801,7 @@ public:
         drone_hold.store(false, std::memory_order_relaxed);
         m_wasm_gate_rem = 0u;
         m_sfz.panic();
+        for (auto& chn : m_sfz_chains) chn.reset_dsp();
         if (m_wasm && m_wasm->is_loaded()) {
             m_wasm->all_notes_off();
         }
@@ -677,34 +820,232 @@ public:
         audio_core::platform::ScopedNoDenormals no_denormals;
 
         if (engine_mode() == SynthEngineMode::SfzInstrument && m_sfz.has_instrument()) {
-            // Apply Pattern Automation + Channel Modulators to the 4 mapped SFZ CCs!
-            for (int p = 0; p < 4; ++p) {
-                const int cc_num = m_sfz_mod_ccs[p];
-                const float base = (m_mod_source && m_mod_source->is_auto_synth_active(p))
-                    ? m_mod_source->auto_synth_val(p)
-                    : m_sfz_base_cc[cc_num].load(std::memory_order_relaxed);
-                const float mod = m_mod_source ? m_mod_source->synth_mod_offset(p) : 0.0f;
-                const float eff = std::clamp(base + mod, 0.0f, 1.0f);
-                m_eff_p[p].store(eff, std::memory_order_relaxed);
-                m_sfz.set_cc(cc_num, eff);
+            const float sr_f = static_cast<float>(std::max(1u, m_sr));
+            const float inv_sr = 1.0f / sr_f;
+            const float sm_c = m_smooth_c;
+
+            uint32_t done = 0;
+            while (done < frames) {
+                const uint32_t chunk = std::min<uint32_t>(frames - done, kMaxSfzBusFrames);
+                audio_core::Sample* dst_l = out_l + done;
+                audio_core::Sample* dst_r = out_r + done;
+
+                // 1. Pre-step channel Modulators at 0ms latency using per-bus SFZ trigger counters!
+                uint64_t bus_trigs[5];
+                for (int b = 0; b < 5; ++b) bus_trigs[b] = m_sfz.bus_trigger_counter(b);
+                size_t first_sl = 0, num_sl = 0;
+                if (m_mod_source) {
+                    m_mod_source->pre_step_mod_slice(chunk, bus_trigs, m_sfz.amp_env_level(), &first_sl, &num_sl);
+                }
+
+                // 2. Apply Pattern Automation + zero-latency Channel Modulators to the 4 mapped SFZ CCs!
+                for (int p = 0; p < 4; ++p) {
+                    const int cc_num = m_sfz_mod_ccs[p];
+                    const float base = (m_mod_source && m_mod_source->is_auto_synth_active(p))
+                        ? m_mod_source->auto_synth_val(p)
+                        : m_sfz_base_cc[cc_num].load(std::memory_order_relaxed);
+                    const float mod = m_mod_source ? m_mod_source->synth_mod_offset(p) : 0.0f;
+                    const float eff = std::clamp(base + mod, 0.0f, 1.0f);
+                    m_eff_p[p].store(eff, std::memory_order_relaxed);
+                    m_sfz.set_cc(cc_num, eff);
+                }
+
+                // 3. Zero-alloc 5-Bus SFZ Voice Render (Bus 0 = Main/Dry, Bus 1..4 = Internal FX Chains 1..4)
+                audio_core::Sample* bl[audio_core::sampling::SfzPlayer::kNumOutputBuses] = {
+                    m_sfz_bus_l[0].data(), m_sfz_bus_l[1].data(), m_sfz_bus_l[2].data(),
+                    m_sfz_bus_l[3].data(), m_sfz_bus_l[4].data()
+                };
+                audio_core::Sample* br[audio_core::sampling::SfzPlayer::kNumOutputBuses] = {
+                    m_sfz_bus_r[0].data(), m_sfz_bus_r[1].data(), m_sfz_bus_r[2].data(),
+                    m_sfz_bus_r[3].data(), m_sfz_bus_r[4].data()
+                };
+                m_sfz.render_stereo_multibus(bl, br, chunk);
+
+                // Start mix from Main (Dry) Bus 0
+                std::memcpy(dst_l, bl[0], chunk * sizeof(float));
+                std::memcpy(dst_r, br[0], chunk * sizeof(float));
+
+                // 4. Process each active Internal SFZ FX Chain (1..4) at 1500 Hz sub-block modulation rate!
+                for (int c = 0; c < kNumSfzFxChains; ++c) {
+                    auto& chn = m_sfz_chains[static_cast<size_t>(c)];
+                    audio_core::Sample* cl = bl[c + 1];
+                    audio_core::Sample* cr = br[c + 1];
+
+                    float in_pk = 0.0f;
+                    for (uint32_t i = 0; i < chunk; ++i) {
+                        in_pk = std::max(in_pk, std::max(std::abs(cl[i]), std::abs(cr[i])));
+                    }
+                    if (in_pk > 1e-6f) {
+                        chn.tail_hold_frames = (chn.wasm_fx && !chn.bypass.load(std::memory_order_relaxed)) ? (m_sr * 6u) : (m_sr / 4u);
+                    }
+
+                    const bool is_muted = chn.muted.load(std::memory_order_relaxed);
+                    const bool is_byp   = chn.bypass.load(std::memory_order_relaxed);
+                    const bool has_wasm = (chn.wasm_fx != nullptr && !chn.wasm_fx->is_bypassed());
+                    const bool active_audio = (in_pk > 1e-6f) || (chn.tail_hold_frames > 0u);
+
+                    const float base_fc  = chn.cutoff_hz.load(std::memory_order_relaxed);
+                    const float base_res = std::clamp(chn.res.load(std::memory_order_relaxed), 0.5f, 6.0f);
+                    const float base_drv = chn.drive.load(std::memory_order_relaxed);
+                    const float base_gn  = chn.gain.load(std::memory_order_relaxed);
+                    const float pan_v    = std::clamp(chn.pan.load(std::memory_order_relaxed), -1.0f, 1.0f);
+                    const float pan_l    = (pan_v <= 0.0f) ? 1.0f : std::cos(pan_v * (std::numbers::pi_v<float> * 0.5f));
+                    const float pan_r    = (pan_v >= 0.0f) ? 1.0f : std::cos((-pan_v) * (std::numbers::pi_v<float> * 0.5f));
+                    const int fmode      = chn.filter_mode.load(std::memory_order_relaxed);
+
+                    if (!active_audio) {
+                        // Still refresh live modulated telemetry so UI needles dance smoothly even between drum hits!
+                        const float m_cut = m_mod_source ? m_mod_source->sfz_fx_mod_offset(c, 0) : 0.0f;
+                        const float m_drv = m_mod_source ? m_mod_source->sfz_fx_mod_offset(c, 1) : 0.0f;
+                        const float m_gn  = m_mod_source ? m_mod_source->sfz_fx_mod_offset(c, 2) : 0.0f;
+                        chn.tel_eff_cutoff.store(std::clamp(base_fc * std::pow(2.0f, m_cut * 4.0f), 40.0f, sr_f * 0.44f), std::memory_order_relaxed);
+                        chn.tel_eff_drive.store(std::clamp(base_drv + m_drv, 0.0f, 1.0f), std::memory_order_relaxed);
+                        chn.tel_eff_gain.store(std::clamp(base_gn + m_gn, 0.0f, 1.5f), std::memory_order_relaxed);
+                        const float prev_pk = chn.tel_peak.load(std::memory_order_relaxed);
+                        chn.tel_peak.store(prev_pk * 0.80f, std::memory_order_relaxed);
+                        continue;
+                    }
+
+                    uint32_t sub_off = 0;
+                    size_t sl_cursor = 0;
+                    float out_pk = 0.0f;
+                    while (sub_off < chunk) {
+                        uint32_t sub_n = std::min<uint32_t>(LiquidOdeLpgInsert::kModSubBlock, chunk - sub_off);
+                        float m_cut = 0.0f, m_drv = 0.0f, m_gn = 0.0f;
+                        float m_wp[2] = {0.0f, 0.0f};
+                        if (m_mod_source && sl_cursor < num_sl) {
+                            const auto& slc = m_mod_source->prestep_slice(first_sl + sl_cursor++);
+                            sub_n = std::min<uint32_t>(slc.n_samples > 0 ? slc.n_samples : sub_n, chunk - sub_off);
+                            m_cut   = slc.dst[sfz_fx_mod_dst(c, 0)];
+                            m_drv   = slc.dst[sfz_fx_mod_dst(c, 1)];
+                            m_gn    = slc.dst[sfz_fx_mod_dst(c, 2)];
+                            m_wp[0] = slc.dst[sfz_fx_mod_dst(c, 3)];
+                            m_wp[1] = slc.dst[sfz_fx_mod_dst(c, 4)];
+                        }
+
+                        const float target_fc  = std::clamp(base_fc * std::pow(2.0f, m_cut * 4.0f), 40.0f, sr_f * 0.44f);
+                        const float target_drv = std::clamp(base_drv + m_drv, 0.0f, 1.0f);
+                        const float target_gn  = std::clamp(base_gn + m_gn, 0.0f, 1.5f);
+                        chn.tel_eff_cutoff.store(target_fc, std::memory_order_relaxed);
+                        chn.tel_eff_drive.store(target_drv, std::memory_order_relaxed);
+                        chn.tel_eff_gain.store(target_gn, std::memory_order_relaxed);
+
+                        audio_core::Sample* sl = cl + sub_off;
+                        audio_core::Sample* sr_p = cr + sub_off;
+
+                        if (!is_byp) {
+                            // Stage 1: Per-sample smoothed Cytomic ZDF SVF (Off / LP / HP / BP)
+                            if (fmode >= 1 && fmode <= 3) {
+                                const float k_q = 1.0f / std::max(0.5f, base_res);
+                                for (uint32_t i = 0; i < sub_n; ++i) {
+                                    chn.sm_cutoff += sm_c * (target_fc - chn.sm_cutoff);
+                                    const float fc = std::clamp(chn.sm_cutoff, 40.0f, sr_f * 0.44f);
+                                    const float g = std::tan(std::numbers::pi_v<float> * fc * inv_sr);
+                                    const float a1 = 1.0f / (1.0f + g * (g + k_q));
+                                    const float a2 = g * a1;
+                                    const float a3 = g * a2;
+
+                                    const float v3l = sl[i] - chn.svf_ic2_l;
+                                    const float v1l = a1 * chn.svf_ic1_l + a2 * v3l;
+                                    const float v2l = chn.svf_ic2_l + a2 * chn.svf_ic1_l + a3 * v3l;
+                                    chn.svf_ic1_l = 2.0f * v1l - chn.svf_ic1_l;
+                                    chn.svf_ic2_l = 2.0f * v2l - chn.svf_ic2_l;
+
+                                    const float v3r = sr_p[i] - chn.svf_ic2_r;
+                                    const float v1r = a1 * chn.svf_ic1_r + a2 * v3r;
+                                    const float v2r = chn.svf_ic2_r + a2 * chn.svf_ic1_r + a3 * v3r;
+                                    chn.svf_ic1_r = 2.0f * v1r - chn.svf_ic1_r;
+                                    chn.svf_ic2_r = 2.0f * v2r - chn.svf_ic2_r;
+
+                                    if (fmode == 2) {
+                                        sl[i] = sl[i] - k_q * v1l - v2l;
+                                        sr_p[i] = sr_p[i] - k_q * v1r - v2r;
+                                    } else if (fmode == 3) {
+                                        sl[i] = v1l;
+                                        sr_p[i] = v1r;
+                                    } else {
+                                        sl[i] = v2l;
+                                        sr_p[i] = v2r;
+                                    }
+                                }
+                            } else {
+                                chn.sm_cutoff = target_fc;
+                            }
+
+                            // Stage 2: PurestDrive Saturation
+                            if (target_drv > 0.002f || chn.sm_drive > 0.002f) {
+                                for (uint32_t i = 0; i < sub_n; ++i) {
+                                    chn.sm_drive += sm_c * (target_drv - chn.sm_drive);
+                                    const float pd = std::clamp(chn.sm_drive, 0.0f, 1.0f);
+                                    const float in_g = 1.0f + 2.2f * pd;
+                                    const float comp_g = 1.0f / (1.0f + 0.9f * pd);
+                                    float xl = sl[i] * in_g;
+                                    float xr = sr_p[i] * in_g;
+                                    chn.purest_drive.set_parameter(0, pd);
+                                    chn.purest_drive.process_stereo(&xl, &xr, 1);
+                                    sl[i] = xl * comp_g;
+                                    sr_p[i] = xr * comp_g;
+                                }
+                            } else {
+                                chn.sm_drive = target_drv;
+                            }
+
+                            // Stage 3: Sandboxed WASM3 / Airwindows FX Slot (with 0ms modulated P1 & P2!)
+                            if (has_wasm) {
+                                chn.wasm_fx->process_stereo_with_mods(sl, sr_p, sub_n, m_wp, 2);
+                            }
+                        }
+
+                        // Stage 4: Modulated Gain + Pan + Sum back into single Track output!
+                        for (uint32_t i = 0; i < sub_n; ++i) {
+                            chn.sm_gain += sm_c * (target_gn - chn.sm_gain);
+                            const float gl = sl[i] * chn.sm_gain * pan_l;
+                            const float gr = sr_p[i] * chn.sm_gain * pan_r;
+                            const float fl = std::isfinite(gl) ? gl : 0.0f;
+                            const float fr = std::isfinite(gr) ? gr : 0.0f;
+                            out_pk = std::max(out_pk, std::max(std::abs(fl), std::abs(fr)));
+                            if (!is_muted) {
+                                dst_l[sub_off + i] += fl;
+                                dst_r[sub_off + i] += fr;
+                            }
+                        }
+                        sub_off += sub_n;
+                    }
+
+                    if (out_pk > 1e-5f) {
+                        chn.tail_hold_frames = std::max<uint32_t>(chn.tail_hold_frames, has_wasm ? (m_sr * 2u) : (m_sr / 4u));
+                    } else if (chn.tail_hold_frames > chunk) {
+                        chn.tail_hold_frames -= chunk;
+                    } else {
+                        chn.tail_hold_frames = 0u;
+                    }
+                    const float prev_pk = chn.tel_peak.load(std::memory_order_relaxed);
+                    chn.tel_peak.store(is_muted ? 0.0f : std::max(out_pk, prev_pk * 0.84f), std::memory_order_relaxed);
+                }
+
+                // Update live oscilloscope ring buffer
+                uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
+                for (uint32_t i = 0; i < chunk; ++i) {
+                    float l = dst_l[i], r = dst_r[i];
+                    if (!std::isfinite(l)) l = 0.0f;
+                    if (!std::isfinite(r)) r = 0.0f;
+                    dst_l[i] = l;
+                    dst_r[i] = r;
+                    m_scope[wr & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
+                    ++wr;
+                }
+                m_scope_wr.store(wr, std::memory_order_relaxed);
+                done += chunk;
             }
 
-            m_sfz.render_stereo(out_l, out_r, frames);
-
-            uint32_t wr = m_scope_wr.load(std::memory_order_relaxed);
-            for (uint32_t i = 0; i < frames; ++i) {
-                float l = out_l[i], r = out_r[i];
-                if (!std::isfinite(l)) l = 0.0f;
-                if (!std::isfinite(r)) r = 0.0f;
-                out_l[i] = l;
-                out_r[i] = r;
-                m_scope[wr & (kScopeSize - 1)].store(0.5f * (l + r), std::memory_order_relaxed);
-                ++wr;
-            }
-            m_scope_wr.store(wr, std::memory_order_relaxed);
             m_amp_env_tel.store(m_sfz.amp_env_level(), std::memory_order_relaxed);
             m_active_voice_cnt.store(m_sfz.active_voice_count(), std::memory_order_relaxed);
             return;
+        }
+
+        // Pre-step modulators at 0ms latency for Native & WASM Synths too!
+        if (m_mod_source) {
+            m_mod_source->pre_step_mod_slice(frames, nullptr, m_amp_env_tel.load(std::memory_order_relaxed));
         }
 
         if (engine_mode() == SynthEngineMode::WasmSynth && m_wasm && m_wasm->is_loaded()) {
@@ -1098,7 +1439,7 @@ private:
     }
 
     const audio_core::sequencer::StepSequencer* m_seq{nullptr};
-    const LiquidOdeLpgInsert* m_mod_source{nullptr};
+    LiquidOdeLpgInsert* m_mod_source{nullptr};
 
     uint32_t m_sr{48000};
     float m_smooth_c{0.004f};
@@ -1127,7 +1468,7 @@ private:
     std::atomic<bool> m_wasm_has_fault{false};
     std::atomic<uint64_t> m_wasm_traps{0};
 
-    // Native SFZ Polyphonic Multisample Host
+    // Native SFZ Polyphonic Multisample Host + 4 Internal Modulated FX Chains
     audio_core::sampling::SfzPlayer m_sfz;
     std::string m_sfz_name;
     std::string m_sfz_path;
@@ -1135,6 +1476,9 @@ private:
     std::array<std::string, 4> m_sfz_mod_labels{"Filter Open", "Warmth LPF", "Resonance", "Amp Release"};
     std::array<std::atomic<float>, 128> m_sfz_base_cc{};
     std::array<int, 4> m_sfz_col_midi{-1, -1, -1, -1};
+    std::array<SfzFxChain, kNumSfzFxChains> m_sfz_chains{};
+    std::array<std::array<audio_core::Sample, kMaxSfzBusFrames>, audio_core::sampling::SfzPlayer::kNumOutputBuses> m_sfz_bus_l{};
+    std::array<std::array<audio_core::Sample, kMaxSfzBusFrames>, audio_core::sampling::SfzPlayer::kNumOutputBuses> m_sfz_bus_r{};
 
     // Lock-free Scope & Telemetry
     std::atomic<float> m_amp_env_tel{0.0f};

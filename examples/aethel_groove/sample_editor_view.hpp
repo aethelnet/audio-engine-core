@@ -74,9 +74,78 @@ inline void render_sfz_sample_workbench(GrooveApp& app) {
         }
     }
 
+    // Outer-scope popup state (guaranteed reliable ImGui ID stack for right-click & browser popups!)
+    static int s_pad_ctx_key = -1;
+    static std::string s_pad_ctx_name;
+    static int s_sfz_wasm_chain = 0;
+    static char s_sfz_wasm_search[64] = "";
+    static int s_sfz_wasm_cat = 0;
+    static bool s_sfz_wasm_curated = false;
+    bool open_pad_ctx = false;
+    bool open_sfz_wasm_browser = false;
+
+    static constexpr ImU32 kChainAccentU32[5] = {
+        IM_COL32(110, 122, 142, 220), // 0 Main
+        IM_COL32(31, 97, 217, 240),   // 1 FX 1: Cobalt
+        IM_COL32(18, 138, 126, 240),  // 2 FX 2: Teal
+        IM_COL32(214, 118, 22, 240),  // 3 FX 3: Amber
+        IM_COL32(132, 62, 198, 240)   // 4 FX 4: Violet
+    };
+    static constexpr ImVec4 kChainAccentV4[5] = {
+        ImVec4(0.42f, 0.48f, 0.56f, 0.92f),
+        ImVec4(0.12f, 0.38f, 0.85f, 0.94f),
+        ImVec4(0.07f, 0.54f, 0.49f, 0.94f),
+        ImVec4(0.84f, 0.46f, 0.09f, 0.94f),
+        ImVec4(0.52f, 0.24f, 0.78f, 0.94f)
+    };
+
+    // Count how many internal FX chains currently have routed regions or active WASM FX
+    int routed_chains_cnt = 0;
+    std::array<int, kNumSfzFxChains> chain_reg_counts{};
+    for (const auto& rr : inst->regions) {
+        if (rr.output >= 1 && rr.output <= kNumSfzFxChains) {
+            ++chain_reg_counts[static_cast<size_t>(rr.output - 1)];
+        }
+    }
+    for (int ci = 0; ci < kNumSfzFxChains; ++ci) {
+        if (chain_reg_counts[static_cast<size_t>(ci)] > 0 || sy.sfz_chain(ci).wasm_fx != nullptr) {
+            ++routed_chains_cnt;
+        }
+    }
+
     // ------------------------------------------------------------------------
-    // ROW 1: SFZ REGION SELECTOR + AUTO-FOLLOW + PLAY + EXTRACT + SAVE .SFZ
+    // ROW 1: MODE SWITCH [ Regions | FX Chains ] + CONTEXT TOOLS
     // ------------------------------------------------------------------------
+    {
+        const bool is_reg_mode = (app.sfz_workbench_submode == 0);
+        if (is_reg_mode) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.22f, 0.32f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::Button("Regions##sfz_m0", ImVec2(0.0f, sh))) app.sfz_workbench_submode = 0;
+        if (is_reg_mode) ImGui::PopStyleColor(2);
+
+        ImGui::SameLine(0.0f, app.sc(3.0f));
+        const bool is_fx_mode = (app.sfz_workbench_submode == 1);
+        if (is_fx_mode) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        } else if (routed_chains_cnt > 0) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.16f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.10f, 0.32f, 0.72f, 1.0f));
+        }
+        char fx_tab_lbl[36];
+        if (routed_chains_cnt > 0) std::snprintf(fx_tab_lbl, sizeof(fx_tab_lbl), "FX Chains (%d)##sfz_m1", routed_chains_cnt);
+        else std::snprintf(fx_tab_lbl, sizeof(fx_tab_lbl), "FX Chains (1..4)##sfz_m1");
+        if (ImGui::Button(fx_tab_lbl, ImVec2(0.0f, sh))) app.sfz_workbench_submode = 1;
+        if (is_fx_mode || routed_chains_cnt > 0) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("4 internal in-instrument FX Chains (Filter, Drive, Airwindows/WASM FX, Gain/Pan)\nSums cleanly back into CH%d — right-click any knob to modulate with ENV A/B/LFO/Chaos!", app.selected_ch + 1);
+        }
+        ImGui::SameLine(0.0f, app.sc(8.0f));
+    }
+
+    if (app.sfz_workbench_submode == 0) {
     if (app.sfz_auto_follow) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
@@ -468,6 +537,35 @@ inline void render_sfz_sample_workbench(GrooveApp& app) {
     ImGui::SliderFloat("##sfz_cut", &reg.cutoff_hz, 80.0f, 20000.0f, "Cut: %.0fHz", ImGuiSliderFlags_Logarithmic);
     ImGui::SameLine(0.0f, 4.0f);
     ImGui::Checkbox("Reverse", &reg.reverse);
+
+    // Per-Region / Per-Key Internal FX Chain Routing (output=0..4)
+    {
+        int out_b = std::clamp(reg.output, 0, kNumSfzFxChains);
+        std::string out_lbls[5] = {
+            "Main (Dry)",
+            std::string("FX 1: ") + sy.sfz_chain(0).name,
+            std::string("FX 2: ") + sy.sfz_chain(1).name,
+            std::string("FX 3: ") + sy.sfz_chain(2).name,
+            std::string("FX 4: ") + sy.sfz_chain(3).name
+        };
+        const char* out_c[5] = {
+            out_lbls[0].c_str(), out_lbls[1].c_str(), out_lbls[2].c_str(),
+            out_lbls[3].c_str(), out_lbls[4].c_str()
+        };
+        const float out_w = std::max(app.sc(92.0f), ImGui::GetContentRegionAvail().x - app.sc(98.0f));
+        ImGui::SetNextItemWidth(out_w);
+        if (ImGui::Combo("##sfz_fxout", &out_b, out_c, 5)) {
+            app.set_sfz_region_output(app.selected_ch, app.sfz_sel_region, out_b, app.sfz_route_all_key_layers);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Route this sample (or all velocity/RR layers on this key) to an internal FX Chain 1..4.\nAll chains sum cleanly back into CH%d!", app.selected_ch + 1);
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::Checkbox("Key##sfz_rk", &app.sfz_route_all_key_layers);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply FX Out to ALL velocity & round-robin layers sharing this drum key!");
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::SmallButton("FX>")) app.sfz_workbench_submode = 1;
+    }
     ImGui::EndChild();
 
     ImGui::SameLine(0.0f, app.sc(6.0f));
@@ -497,28 +595,307 @@ inline void render_sfz_sample_workbench(GrooveApp& app) {
     }
     ImGui::EndChild();
     ImGui::EndChild(); // ##SfzColsScroll
+    } else {
+        // ====================================================================
+        // INTERNAL IN-INSTRUMENT SFZ FX CHAINS STUDIO (FX 1..4 -> SUM TO CH#)
+        // ====================================================================
+        ImGui::TextDisabled("Internal FX Chains -> sum cleanly back into CH%d  ·  Right-click any knob to wire ENV A/B/LFO/Chaos!", app.selected_ch + 1);
+        ImGui::SameLine(0.0f, app.sc(8.0f));
+        if (ImGui::Button("MOD / ENV ->", ImVec2(0.0f, sh))) {
+            app.view = Perspective::Modulation;
+            app.mod_tab_submode = 0;
+        }
+        ImGui::SameLine(0.0f, app.sc(4.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        if (ImGui::Button("Save .sfz##fx_save", ImVec2(0.0f, sh))) {
+            app.sfz_save_edited(app.selected_ch);
+        }
+        ImGui::PopStyleColor(2);
+
+        ImGui::Spacing();
+        const float bottom_h = app.sc(54.0f);
+        const float deck_h = std::max(app.sc(240.0f), ImGui::GetContentRegionAvail().y - bottom_h - app.sc(6.0f));
+        ImGui::BeginChild("##SfzFxDeckScroll", ImVec2(0.0f, deck_h), false, ImGuiWindowFlags_HorizontalScrollbar);
+
+        auto& dsp = *ch.ode_lpg;
+        const float gap = app.sc(6.0f);
+        const float card_w = std::max(app.sc(210.0f), (ImGui::GetContentRegionAvail().x - gap * 3.0f) / 4.0f);
+        const float card_h = std::max(app.sc(228.0f), ImGui::GetContentRegionAvail().y - 2.0f);
+
+        for (int ci = 0; ci < kNumSfzFxChains; ++ci) {
+            if (ci > 0) ImGui::SameLine(0.0f, gap);
+            auto& chn = sy.sfz_chain(ci);
+            ImGui::PushID(700 + ci);
+
+            ImGui::BeginChild("##SfzFxCard", ImVec2(card_w, card_h), true);
+            const ImVec2 cp0 = ImGui::GetWindowPos();
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                cp0, ImVec2(cp0.x + card_w, cp0.y + 3.0f), kChainAccentU32[ci + 1], 1.0f);
+
+            // Header: Chain Name + BYP + MUTE
+            const float hdr_btn_w = app.sc(34.0f);
+            ImGui::SetNextItemWidth(std::max(app.sc(64.0f), ImGui::GetContentRegionAvail().x - hdr_btn_w * 2.0f - app.sc(10.0f)));
+            ImGui::InputText("##chn_nm", chn.name, sizeof(chn.name));
+
+            ImGui::SameLine(0.0f, app.sc(3.0f));
+            bool byp = chn.bypass.load(std::memory_order_relaxed);
+            if (byp) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.84f, 0.46f, 0.09f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button("BYP", ImVec2(hdr_btn_w, sh))) chn.bypass.store(!byp, std::memory_order_relaxed);
+            if (byp) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bypass FX processing on FX %d (signal still passes dry!)", ci + 1);
+
+            ImGui::SameLine(0.0f, app.sc(3.0f));
+            bool mut = chn.muted.load(std::memory_order_relaxed);
+            if (mut) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.82f, 0.22f, 0.20f, 0.92f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button("M", ImVec2(hdr_btn_w * 0.85f, sh))) chn.muted.store(!mut, std::memory_order_relaxed);
+            if (mut) ImGui::PopStyleColor(2);
+
+            // Live Mini Peak Meter + Assigned Keys Summary
+            {
+                const float pk = std::clamp(chn.tel_peak.load(std::memory_order_relaxed), 0.0f, 1.0f);
+                const ImVec2 mp0 = ImGui::GetCursorScreenPos();
+                const float mw = ImGui::GetContentRegionAvail().x;
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(mp0, ImVec2(mp0.x + mw, mp0.y + 4.0f), IM_COL32(28, 34, 44, 24), 1.0f);
+                if (pk > 0.004f) {
+                    dl->AddRectFilled(mp0, ImVec2(mp0.x + mw * std::min(1.0f, pk), mp0.y + 4.0f), kChainAccentU32[ci + 1], 1.0f);
+                }
+                ImGui::Dummy(ImVec2(mw, 5.0f));
+            }
+
+            // Build concise fed-keys summary (e.g. "Snare, Rim (12)" or "Empty")
+            std::string fed;
+            int fed_regs = 0;
+            std::vector<int> seen_keys;
+            for (const auto& rr : inst->regions) {
+                if (rr.output != ci + 1) continue;
+                ++fed_regs;
+                if (std::find(seen_keys.begin(), seen_keys.end(), rr.lokey) == seen_keys.end()) {
+                    seen_keys.push_back(rr.lokey);
+                    if (seen_keys.size() <= 3) {
+                        if (!fed.empty()) fed += ", ";
+                        const char* gm = audio_core::sampling::sfz_detail::gm_drum_name(rr.lokey);
+                        fed += (inst->is_drum_kit && gm) ? std::string(gm) : midi_to_note_name(rr.lokey);
+                    }
+                }
+            }
+            if (fed_regs > 0) {
+                if (seen_keys.size() > 3) fed += " +" + std::to_string(seen_keys.size() - 3);
+                ImGui::TextColored(kChainAccentV4[ci + 1], "In: %s (%d)", fed.c_str(), fed_regs);
+            } else {
+                ImGui::TextDisabled("In: Empty (R-Click pad below -> FX %d)", ci + 1);
+            }
+            ImGui::Separator();
+
+            // 1. FILTER (Off / LP / HP / BP) + Modulated Cutoff + Res
+            int fm = std::clamp(chn.filter_mode.load(std::memory_order_relaxed), 0, 3);
+            static constexpr const char* kFmLbl[4] = {"Off", "LP", "HP", "BP"};
+            const float fbw = (ImGui::GetContentRegionAvail().x - 9.0f) / 4.0f;
+            for (int fi = 0; fi < 4; ++fi) {
+                if (fi > 0) ImGui::SameLine(0.0f, 3.0f);
+                const bool act = (fm == fi);
+                if (act) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, kChainAccentV4[ci + 1]);
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::Button(kFmLbl[fi], ImVec2(fbw, sh * 0.88f))) {
+                    chn.filter_mode.store(fi, std::memory_order_relaxed);
+                }
+                if (act) ImGui::PopStyleColor(2);
+            }
+
+            float fc = chn.cutoff_hz.load(std::memory_order_relaxed);
+            const float hw = (ImGui::GetContentRegionAvail().x - 4.0f) * 0.58f;
+            ImGui::SetNextItemWidth(hw);
+            if (ImGui::SliderFloat("##fc", &fc, 40.0f, 18000.0f, "Cut %.0fHz", ImGuiSliderFlags_Logarithmic)) {
+                chn.cutoff_hz.store(fc, std::memory_order_relaxed);
+                if (fm == 0) chn.filter_mode.store(1, std::memory_order_relaxed);
+            }
+            {
+                const float bn = std::clamp(std::log(std::max(40.0f, fc) / 40.0f) / std::log(18000.0f / 40.0f), 0.0f, 1.0f);
+                const float eff_fc = chn.tel_eff_cutoff.load(std::memory_order_relaxed);
+                const float en = std::clamp(std::log(std::max(40.0f, eff_fc) / 40.0f) / std::log(18000.0f / 40.0f), 0.0f, 1.0f);
+                char mid[24];
+                std::snprintf(mid, sizeof(mid), "##cm_sfxfc_%d", ci);
+                attach_cross_mod_overlay(app, dsp, sfz_fx_mod_dst(ci, 0), bn, en, mid);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            float qv = chn.res.load(std::memory_order_relaxed);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##q", &qv, 0.5f, 6.0f, "Q %.2f")) {
+                chn.res.store(qv, std::memory_order_relaxed);
+            }
+
+            // 2. PURESTDRIVE SATURATION (Modulated!)
+            float drv = chn.drive.load(std::memory_order_relaxed);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##drv", &drv, 0.0f, 1.0f, "Drive %.0f%%")) {
+                chn.drive.store(drv, std::memory_order_relaxed);
+            }
+            {
+                char mid[24];
+                std::snprintf(mid, sizeof(mid), "##cm_sfxdr_%d", ci);
+                attach_cross_mod_overlay(app, dsp, sfz_fx_mod_dst(ci, 1), drv,
+                                         chn.tel_eff_drive.load(std::memory_order_relaxed), mid);
+            }
+
+            // 3. WASM3 / AIRWINDOWS FX SLOT (519 Plugins, P1 & P2 Modulated!)
+            ImGui::Spacing();
+            const std::string wlbl = chn.wasm_fx
+                ? chn.wasm_fx->plugin_name()
+                : ("+ WASM FX (" + std::to_string(app.wasm_fx_entries.size()) + ")");
+            const float wpick_w = chn.wasm_fx
+                ? std::max(app.sc(72.0f), ImGui::GetContentRegionAvail().x - app.sc(54.0f))
+                : -1.0f;
+            if (ImGui::Button((wlbl + "##wpick").c_str(), ImVec2(wpick_w, sh))) {
+                s_sfz_wasm_chain = ci;
+                open_sfz_wasm_browser = true;
+            }
+            if (chn.wasm_fx) {
+                ImGui::SameLine(0.0f, 3.0f);
+                bool wb = chn.wasm_fx->is_bypassed();
+                if (wb) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.84f, 0.46f, 0.09f, 0.85f));
+                if (ImGui::Button("B##wb", ImVec2(app.sc(24.0f), sh))) chn.wasm_fx->set_bypassed(!wb);
+                if (wb) ImGui::PopStyleColor();
+                ImGui::SameLine(0.0f, 3.0f);
+                if (ImGui::Button("X##wx", ImVec2(app.sc(24.0f), sh))) {
+                    app.unload_sfz_chain_wasm(app.selected_ch, ci);
+                }
+            }
+
+            if (chn.wasm_fx && chn.wasm_fx->num_params() > 0) {
+                const int np = chn.wasm_fx->num_params();
+                const float params_h = std::max(app.sc(42.0f), ImGui::GetContentRegionAvail().y - app.sc(68.0f));
+                ImGui::BeginChild("##WParams", ImVec2(0.0f, params_h), false);
+                for (int p = 0; p < np; ++p) {
+                    float pv = chn.wasm_fx->get_parameter(static_cast<uint32_t>(p));
+                    char pfmt[64];
+                    std::snprintf(pfmt, sizeof(pfmt), "%s: %%.0f%%%%", chn.wasm_fx->param_label(p).substr(0, 14).c_str());
+                    float pct = pv * 100.0f;
+                    char pid[24];
+                    std::snprintf(pid, sizeof(pid), "##wp%d", p);
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::SliderFloat(pid, &pct, 0.0f, 100.0f, pfmt)) {
+                        chn.wasm_fx->set_parameter(static_cast<uint32_t>(p), pct * 0.01f);
+                    }
+                    if (p < 2) {
+                        const float mod_off = dsp.sfz_fx_mod_offset(ci, 3 + p);
+                        const float en = std::clamp(pv + mod_off, 0.0f, 1.0f);
+                        char mid[28];
+                        std::snprintf(mid, sizeof(mid), "##cm_sfxw_%d_%d", ci, p);
+                        attach_cross_mod_overlay(app, dsp, sfz_fx_mod_dst(ci, 3 + p), pv, en, mid);
+                    }
+                }
+                ImGui::EndChild();
+            }
+
+            // 4. OUTPUT GAIN (Modulated!) + PAN + 1-CLICK ENV A/B TRIGGER ISOLATION
+            ImGui::Separator();
+            float gn = chn.gain.load(std::memory_order_relaxed);
+            float gn_pct = gn * 100.0f;
+            const float ghw = (ImGui::GetContentRegionAvail().x - 4.0f) * 0.55f;
+            ImGui::SetNextItemWidth(ghw);
+            if (ImGui::SliderFloat("##gn", &gn_pct, 0.0f, 150.0f, "Gain %.0f%%")) {
+                chn.gain.store(gn_pct * 0.01f, std::memory_order_relaxed);
+            }
+            {
+                char mid[24];
+                std::snprintf(mid, sizeof(mid), "##cm_sfxgn_%d", ci);
+                attach_cross_mod_overlay(app, dsp, sfz_fx_mod_dst(ci, 2),
+                                         std::clamp(gn / 1.5f, 0.0f, 1.0f),
+                                         std::clamp(chn.tel_eff_gain.load(std::memory_order_relaxed) / 1.5f, 0.0f, 1.0f), mid);
+            }
+            ImGui::SameLine(0.0f, 4.0f);
+            float pv = chn.pan.load(std::memory_order_relaxed) * 100.0f;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::SliderFloat("##pn", &pv, -100.0f, 100.0f, "Pan %+.0f")) {
+                chn.pan.store(pv * 0.01f, std::memory_order_relaxed);
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) chn.pan.store(0.0f, std::memory_order_relaxed);
+
+            // 1-Click ENV A / ENV B Trigger Isolation toggles (so Kick doesn't steal Snare's ENV!)
+            const bool ea_here = (dsp.env_a_trig_bus() == ci + 1);
+            const bool eb_here = (dsp.env_b_trig_bus() == ci + 1);
+            const float tbw = (ImGui::GetContentRegionAvail().x - 4.0f) * 0.5f;
+            if (ea_here) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button(ea_here ? "ENV A: Here" : "Trig ENV A", ImVec2(tbw, sh * 0.86f))) {
+                dsp.set_env_a_trig_bus(ea_here ? -1 : (ci + 1));
+            }
+            if (ea_here) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lock ENV A so it ONLY triggers on hits routed to FX %d (click again for Any Hit)", ci + 1);
+
+            ImGui::SameLine(0.0f, 4.0f);
+            if (eb_here) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.31f, 0.43f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::Button(eb_here ? "ENV B: Here" : "Trig ENV B", ImVec2(tbw, sh * 0.86f))) {
+                dsp.set_env_b_trig_bus(eb_here ? -1 : (ci + 1));
+            }
+            if (eb_here) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lock ENV B so it ONLY triggers on hits routed to FX %d (click again for Any Hit)", ci + 1);
+
+            ImGui::EndChild(); // ##SfzFxCard
+            ImGui::PopID();
+        }
+        ImGui::EndChild(); // ##SfzFxDeckScroll
+    }
 
     // ------------------------------------------------------------------------
-    // ROW 5: BOTTOM QUICK-PLAY STRIP (GM DRUM PADS OR VELOCITY-TEST CHROMATIC KEYS)
+    // ROW 5: BOTTOM QUICK-PLAY STRIP (GM DRUM PADS — RIGHT-CLICK TO ROUTE -> FX 1..4!)
     // ------------------------------------------------------------------------
     ImGui::BeginChild("##SfzQuickStrip", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
     if (inst->is_drum_kit && !inst->drum_keys.empty()) {
-        ImGui::TextDisabled("GM KIT (BeatStep RED / Z..U):");
+        ImGui::TextDisabled("GM KIT (R-Click -> FX 1..4):");
         for (size_t di = 0; di < inst->drum_keys.size(); ++di) {
             ImGui::SameLine(0.0f, app.sc(4.0f));
             const int dk = inst->drum_keys[di];
             const bool is_cur_k = (dk >= reg.lokey && dk <= reg.hikey);
+            int key_out = 0;
+            for (const auto& rr : inst->regions) {
+                if (dk >= rr.lokey && dk <= rr.hikey && rr.output > 0) { key_out = rr.output; break; }
+            }
+            const ImVec2 pbp0 = ImGui::GetCursorScreenPos();
             if (is_cur_k) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.56f, 0.50f, 0.94f));
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            } else if (key_out > 0) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(kChainAccentV4[key_out].x, kChainAccentV4[key_out].y, kChainAccentV4[key_out].z, 0.16f));
+                ImGui::PushStyleColor(ImGuiCol_Text, kChainAccentV4[key_out]);
             }
-            char dlbl[48];
+            char dlbl[64];
             const std::string& dn = (di < inst->drum_key_names.size()) ? inst->drum_key_names[di] : midi_to_note_name(dk);
-            std::snprintf(dlbl, sizeof(dlbl), "%d %s##sfzdk%zu", dk, dn.substr(0, 10).c_str(), di);
+            if (key_out > 0) std::snprintf(dlbl, sizeof(dlbl), "%d %s [FX%d]##sfzdk%zu", dk, dn.substr(0, 9).c_str(), key_out, di);
+            else std::snprintf(dlbl, sizeof(dlbl), "%d %s##sfzdk%zu", dk, dn.substr(0, 10).c_str(), di);
             if (ImGui::Button(dlbl, ImVec2(0.0f, app.sc(30.0f)))) {
                 app.audition_channel(app.selected_ch, dk, 0.92f, false);
             }
-            if (is_cur_k) ImGui::PopStyleColor(2);
+            if (is_cur_k || key_out > 0) ImGui::PopStyleColor(2);
+            if (key_out > 0) {
+                const ImVec2 bsz = ImGui::GetItemRectSize();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    ImVec2(pbp0.x + 2.0f, pbp0.y + bsz.y - 3.0f),
+                    ImVec2(pbp0.x + bsz.x - 2.0f, pbp0.y + bsz.y),
+                    kChainAccentU32[key_out], 1.0f);
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                s_pad_ctx_key = dk;
+                s_pad_ctx_name = dn;
+                open_pad_ctx = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Left-Click: Audition %s (MIDI %d)\nRight-Click: Route all layers of this drum -> Main or FX 1..4", dn.c_str(), dk);
+            }
         }
     } else {
         static float s_test_vel = 0.85f;
@@ -551,9 +928,118 @@ inline void render_sfz_sample_workbench(GrooveApp& app) {
                 app.audition_channel(app.selected_ch, m, s_test_vel, false);
             }
             if (is_cur) ImGui::PopStyleColor(2);
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                s_pad_ctx_key = m;
+                s_pad_ctx_name = midi_to_note_name(m);
+                open_pad_ctx = true;
+            }
         }
     }
     ImGui::EndChild();
+
+    // ========================================================================
+    // OUTER-SCOPE POPUPS (Guaranteed reliable opening from any child/ID!)
+    // ========================================================================
+    if (open_pad_ctx) ImGui::OpenPopup("##SfzPadRouteCtx");
+    if (ImGui::BeginPopup("##SfzPadRouteCtx")) {
+        ImGui::TextDisabled("Route '%s' (MIDI %d) ->", s_pad_ctx_name.c_str(), s_pad_ctx_key);
+        ImGui::Separator();
+        int cur_bus = 0;
+        for (const auto& rr : inst->regions) {
+            if (s_pad_ctx_key >= rr.lokey && s_pad_ctx_key <= rr.hikey) { cur_bus = rr.output; break; }
+        }
+        if (ImGui::MenuItem("Main (Dry / Track Direct)", nullptr, cur_bus == 0)) {
+            app.set_sfz_key_output(app.selected_ch, s_pad_ctx_key, 0);
+        }
+        for (int ci = 0; ci < kNumSfzFxChains; ++ci) {
+            char mlbl[64];
+            std::snprintf(mlbl, sizeof(mlbl), "FX %d  (%s)", ci + 1, sy.sfz_chain(ci).name);
+            if (ImGui::MenuItem(mlbl, nullptr, cur_bus == ci + 1)) {
+                app.set_sfz_key_output(app.selected_ch, s_pad_ctx_key, ci + 1);
+            }
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Open FX Chains Studio")) {
+            app.sfz_workbench_submode = 1;
+        }
+        ImGui::EndPopup();
+    }
+
+    if (open_sfz_wasm_browser) ImGui::OpenPopup("##SfzFxWasmBrowserPopup");
+    ImGui::SetNextWindowSize(ImVec2(app.sc(420.0f), app.sc(430.0f)), ImGuiCond_Appearing);
+    if (ImGui::BeginPopup("##SfzFxWasmBrowserPopup")) {
+        const int target_ci = std::clamp(s_sfz_wasm_chain, 0, kNumSfzFxChains - 1);
+        auto& target_chn = sy.sfz_chain(target_ci);
+        ImGui::Text("SFZ FX %d (%s) // WASM3 & AIRWINDOWS FX", target_ci + 1, target_chn.name);
+        ImGui::Separator();
+
+        ImGui::SetNextItemWidth(app.sc(210.0f));
+        ImGui::InputTextWithHint("##sfz_wsearch", "Search Reverb, Tape, Drive, EQ...", s_sfz_wasm_search, sizeof(s_sfz_wasm_search));
+        ImGui::SameLine(0.0f, 4.0f);
+        if (s_sfz_wasm_curated) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        }
+        if (ImGui::SmallButton("Curated")) s_sfz_wasm_curated = !s_sfz_wasm_curated;
+        if (s_sfz_wasm_curated) ImGui::PopStyleColor(2);
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::SmallButton("Clear")) {
+            app.unload_sfz_chain_wasm(app.selected_ch, target_ci);
+            ImGui::CloseCurrentPopup();
+        }
+
+        static constexpr const char* kCats[] = {
+            "All", "Sovereign", "Reverb", "Delay", "Saturation", "Tape", "Dynamics", "EQ/Filter", "Lo-Fi", "Modulation", "Console", "Stereo"
+        };
+        static constexpr int kNumCats = static_cast<int>(sizeof(kCats) / sizeof(kCats[0]));
+        for (int ci = 0; ci < kNumCats; ++ci) {
+            if (ci > 0 && ci != 6) ImGui::SameLine(0.0f, 3.0f);
+            const bool sel = (s_sfz_wasm_cat == ci);
+            if (sel) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.22f, 0.32f, 0.94f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+            if (ImGui::SmallButton(kCats[ci])) s_sfz_wasm_cat = ci;
+            if (sel) ImGui::PopStyleColor(2);
+        }
+
+        std::string q(s_sfz_wasm_search);
+        std::transform(q.begin(), q.end(), q.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
+        const char* want_cat = kCats[std::clamp(s_sfz_wasm_cat, 0, kNumCats - 1)];
+        std::vector<size_t> filtered;
+        filtered.reserve(app.wasm_fx_entries.size());
+        for (size_t i = 0; i < app.wasm_fx_entries.size(); ++i) {
+            const auto& e = app.wasm_fx_entries[i];
+            if (s_sfz_wasm_curated && !e.recommended) continue;
+            if (s_sfz_wasm_cat > 0 && e.category != want_cat) continue;
+            if (!q.empty()) {
+                std::string nl = e.name;
+                std::transform(nl.begin(), nl.end(), nl.begin(), [](unsigned char x) { return static_cast<char>(std::tolower(x)); });
+                if (nl.find(q) == std::string::npos) continue;
+            }
+            filtered.push_back(i);
+        }
+
+        ImGui::TextDisabled("%zu plugins", filtered.size());
+        if (ImGui::BeginChild("##SfzWasmList", ImVec2(0.0f, -1.0f), false)) {
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(filtered.size()));
+            while (clip.Step()) {
+                for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
+                    const auto& e = app.wasm_fx_entries[filtered[static_cast<size_t>(row)]];
+                    const bool is_cur = (target_chn.wasm_fx && target_chn.wasm_path == e.path.string());
+                    char rlbl[128];
+                    std::snprintf(rlbl, sizeof(rlbl), "%s  [%s]##sfzw%d", e.name.c_str(), e.category.c_str(), row);
+                    if (ImGui::Selectable(rlbl, is_cur)) {
+                        app.load_sfz_chain_wasm(app.selected_ch, target_ci, e.path.string());
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
 }
 
 inline void render_sample_editor_view(GrooveApp& app) {

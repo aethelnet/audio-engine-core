@@ -913,6 +913,115 @@ int main(int argc, char** argv) {
                 if (!check(!seq.is_phrase_playing() && seq.phrase_live_line() == -1,
                            "Switching Phrase to OFF cleanly stopped playback")) return 1;
             }
+
+            // 6. Internal SFZ FX Chains (output=0..4) + Zero-Latency ENV Modulation & Per-Bus Trigger Isolation!
+            {
+                auto clip_kick = std::make_shared<audio_core::sampling::AudioClip>("kick", 48000u, 1u, 4800u);
+                auto clip_snare = std::make_shared<audio_core::sampling::AudioClip>("snare", 48000u, 1u, 4800u);
+                for (uint32_t i = 0; i < 4800; ++i) {
+                    const float env = std::exp(-static_cast<float>(i) / 900.0f);
+                    clip_kick->channel(0)[i]  = 0.75f * env * std::sin(2.0f * 3.1415926f * 80.0f * static_cast<float>(i) / 48000.0f);
+                    clip_snare->channel(0)[i] = 0.75f * env * ((i & 1u) ? 0.8f : -0.8f);
+                }
+
+                auto inst = std::make_shared<audio_core::sampling::SfzInstrument>();
+                inst->name = "VerifyKit";
+                inst->is_drum_kit = true;
+                audio_core::sampling::SfzRegion r_kick{};
+                r_kick.lokey = r_kick.hikey = r_kick.pitch_keycenter = 36;
+                r_kick.loop_mode = audio_core::sampling::SfzLoopMode::OneShot;
+                r_kick.output = 0; // Main (Dry)
+                r_kick.sample_rel_path = "kick.wav";
+                r_kick.clip = clip_kick;
+                audio_core::sampling::SfzRegion r_snare{};
+                r_snare.lokey = r_snare.hikey = r_snare.pitch_keycenter = 38;
+                r_snare.loop_mode = audio_core::sampling::SfzLoopMode::OneShot;
+                r_snare.output = 1; // Internal FX Chain 1
+                r_snare.sample_rel_path = "snare.wav";
+                r_snare.clip = clip_snare;
+                inst->regions.push_back(r_kick);
+                inst->regions.push_back(r_snare);
+
+                // Verify SFZ v2 output=0..4 save -> load roundtrip
+                const std::string tmp_sfz = "/tmp/aethel_sfz_fx_verify.sfz";
+                const bool sfz_saved = inst->save_to_file(tmp_sfz);
+                audio_core::sampling::SfzInstrument reloaded{};
+                const bool sfz_loaded = sfz_saved && reloaded.load_from_file(tmp_sfz, false);
+                std::filesystem::remove(tmp_sfz, ec);
+                if (!check(sfz_loaded && reloaded.regions.size() == 2 &&
+                           reloaded.regions[0].output == 0 && reloaded.regions[1].output == 1,
+                           "SFZ v2 output=0..4 opcode roundtrip")) return 1;
+
+                // Mount on CH4, wire ENV A (Pluck, Trig = FX 1 ONLY!) -> FX 1 Cutoff!
+                auto& ch4 = app2.channels[4];
+                ch4.synth->install_sfz_instrument(inst, 48000);
+                auto& dsp4 = *ch4.ode_lpg;
+                dsp4.env_a().load_preset(0); // Pluck: peaks at 1.0 on trigger, decays to 0.0
+                dsp4.env_a().sync.store(false, std::memory_order_relaxed);
+                dsp4.env_a().loop.store(false, std::memory_order_relaxed);
+                dsp4.env_a().length_ms.store(90.0f, std::memory_order_relaxed);
+                dsp4.set_env_a_trig_bus(1); // ONLY retrigger on FX 1 (Snare)!
+                for (size_t ri = 0; ri < aethel_groove::kMaxModRoutes; ++ri) dsp4.route(ri).active.store(false, std::memory_order_relaxed);
+                dsp4.set_route(0, true, static_cast<int>(aethel_groove::ModSrc::EnvA),
+                               aethel_groove::sfz_fx_mod_dst(0, 0), 1.0f, 0);
+
+                auto& fx1 = ch4.synth->sfz_chain(0);
+                fx1.reset_defaults(1);
+                fx1.filter_mode.store(1, std::memory_order_relaxed); // LP
+                fx1.cutoff_hz.store(250.0f, std::memory_order_relaxed);
+                fx1.drive.store(0.25f, std::memory_order_relaxed);
+
+                std::array<audio_core::Sample, 512> bl{}, br{};
+                // Let ENV A settle completely to 0.0 first (~200 ms)
+                for (int k = 0; k < 20; ++k) {
+                    ch4.synth->render_stereo(bl.data(), br.data(), 512);
+                    dsp4.process_stereo(bl.data(), br.data(), 512);
+                }
+
+                // Trigger KICK (MIDI 36 -> Bus 0 Main): must produce audio WITHOUT triggering ENV A (locked to FX 1)!
+                const float kick_hz = 440.0f * std::pow(2.0f, (36.0f - 69.0f) / 12.0f);
+                ch4.synth->note_on_col(kick_hz, 0.95f, 0.0f, 20000.0f, 0.707f, audio_core::dsp::FilterType::Lowpass, 0.0f, 0.0f, 48000, 0);
+                ch4.synth->render_stereo(bl.data(), br.data(), 512);
+                dsp4.process_stereo(bl.data(), br.data(), 512);
+                float kick_pk = 0.0f;
+                for (float s : bl) kick_pk = std::max(kick_pk, std::abs(s));
+                if (!check(kick_pk > 0.05f, "SFZ Main bus rendered Kick cleanly")) return 1;
+                if (!check(fx1.tel_eff_cutoff.load(std::memory_order_relaxed) < 500.0f,
+                           "Kick on Main did NOT trigger ENV A locked to FX 1")) return 1;
+
+                // Trigger SNARE (MIDI 38 -> Bus 1 FX 1): must trigger ENV A at 0ms latency inside the SAME block!
+                // At 128 samples (2.67 ms = phase 0.03 of 90ms Pluck), ENV A hits its cusp peak (~1.0 -> ~4000 Hz)!
+                const float snare_hz = 440.0f * std::pow(2.0f, (38.0f - 69.0f) / 12.0f);
+                ch4.synth->note_on_col(snare_hz, 0.95f, 0.0f, 20000.0f, 0.707f, audio_core::dsp::FilterType::Lowpass, 0.0f, 0.0f, 48000, 0);
+                ch4.synth->render_stereo(bl.data(), br.data(), 128);
+                dsp4.process_stereo(bl.data(), br.data(), 128);
+                const float peak_fc = fx1.tel_eff_cutoff.load(std::memory_order_relaxed);
+                if (!check(peak_fc > 2500.0f,
+                           "Snare on FX 1 fired ENV A at 0ms latency (peaked > 2500 Hz within 2.7ms!)")) {
+                    std::cerr << "  actual peak_fc=" << peak_fc << " Hz\n";
+                    return 1;
+                }
+                ch4.synth->render_stereo(bl.data(), br.data(), 384);
+                dsp4.process_stereo(bl.data(), br.data(), 384);
+                if (!check(fx1.tel_peak.load(std::memory_order_relaxed) > 0.01f,
+                           "SFZ FX 1 rendered Snare with live peak telemetry")) return 1;
+
+                // Optional WASM FX inside SFZ FX Chain 1 + LFO Modulation
+                if (std::filesystem::exists("plugins/wasm/airwindows/Galactic.wasm", ec)) {
+                    if (!check(ch4.synth->load_sfz_chain_wasm(0, "plugins/wasm/airwindows/Galactic.wasm"),
+                               "Loaded Airwindows Galactic.wasm into SFZ FX 1")) return 1;
+                    dsp4.set_route(1, true, static_cast<int>(aethel_groove::ModSrc::ClockLfo),
+                                   aethel_groove::sfz_fx_mod_dst(0, 3), 0.35f, 0);
+                    ch4.synth->render_stereo(bl.data(), br.data(), 512);
+                    dsp4.process_stereo(bl.data(), br.data(), 512);
+                    bool all_fin = true;
+                    for (uint32_t i = 0; i < 512; ++i) {
+                        if (!std::isfinite(bl[i]) || !std::isfinite(br[i])) { all_fin = false; break; }
+                    }
+                    if (!check(all_fin && !fx1.wasm_fx->has_fault(),
+                               "SFZ FX 1 WASM3 + LFO modulation rendered finite & fault-free")) return 1;
+                }
+            }
         }
 
         // 5. Airwindows MIT WASM3 Suite Integration (Fast Catalog Scan + 37-Param ConsoleXChannel Load!)
