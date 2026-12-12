@@ -172,14 +172,8 @@ inline void render_tracker_view(GrooveApp& app) {
 
     const float sh = app.sm_btn_h();
     render_sequencer_mode_and_meter_bar(app, "##TrkMeterPopup");
-    ImGui::SameLine(0.0f, app.sc(10.0f));
-    ImGui::Text("Oct:%d", app.tracker_octave);
-    ImGui::SameLine(0.0f, app.sc(4.0f));
-    if (ImGui::Button("-##oct", ImVec2(app.sc(26.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 5);
-    ImGui::SameLine(0.0f, app.sc(3.0f));
-    if (ImGui::Button("+##oct", ImVec2(app.sc(26.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 5);
 
-    ImGui::SameLine(0.0f, app.sc(12.0f));
+    ImGui::SameLine(0.0f, app.sc(10.0f));
     ImGui::Text("Step:%d", app.tracker_edit_step);
     ImGui::SameLine(0.0f, app.sc(4.0f));
     if (ImGui::Button("-##es", ImVec2(app.sc(26.0f), sh))) app.tracker_edit_step = std::clamp(app.tracker_edit_step - 1, 0, 4);

@@ -695,9 +695,9 @@ inline void render_synth_editor_view(GrooveApp& app) {
     {
         ImGui::BeginGroup();
         ImGui::TextDisabled("OCT %d", app.tracker_octave);
-        if (ImGui::Button("-##soct", ImVec2(app.sc(28.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 5);
+        if (ImGui::Button("-##soct", ImVec2(app.sc(28.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 6);
         ImGui::SameLine(0.0f, app.sc(3.0f));
-        if (ImGui::Button("+##soct", ImVec2(app.sc(28.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 5);
+        if (ImGui::Button("+##soct", ImVec2(app.sc(28.0f), sh))) app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 6);
         ImGui::EndGroup();
 
         ImGui::SameLine(0.0f, 10.0f);

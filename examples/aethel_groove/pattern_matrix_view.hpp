@@ -349,6 +349,7 @@ inline void render_pattern_matrix(GrooveApp& app) {
     static ImVec2 s_mx_start_pos(0.0f, 0.0f);
 
     // Scrollable Pattern Matrix Rows (1 .. 32 dynamic patterns) so Song Sequence stays pinned below!
+    bool open_tile_ctx = false;
     const float matrix_scroll_h = std::clamp(ImGui::GetContentRegionAvail().y * 0.56f, 150.0f, 410.0f);
     ImGui::BeginChild("##PatMatrixScroll", ImVec2(0.0f, matrix_scroll_h), false);
     ImDrawList* mdl = ImGui::GetWindowDrawList();
@@ -652,7 +653,7 @@ inline void render_pattern_matrix(GrooveApp& app) {
                 }
                 s_ctx_pat = p;
                 s_ctx_ch = c;
-                ImGui::OpenPopup("##MatrixTileCtx");
+                open_tile_ctx = true;
             }
             if (thov && s_mx_drag == MxDragKind::None) {
                 const std::string pn = app.pattern_display_name(p, false);
@@ -701,6 +702,10 @@ inline void render_pattern_matrix(GrooveApp& app) {
         s_mx_drag = MxDragKind::None;
     }
     ImGui::EndChild();
+
+    if (open_tile_ctx) {
+        ImGui::OpenPopup("##MatrixTileCtx");
+    }
 
     bool defer_open_pat_custom = false;
     if (ImGui::BeginPopup("##MatrixTileCtx")) {

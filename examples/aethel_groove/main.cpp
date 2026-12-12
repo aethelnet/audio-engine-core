@@ -81,10 +81,10 @@ void handle_global_piano_keyboard(aethel_groove::GrooveApp& app) {
     if (io.WantTextInput || io.KeyCtrl || io.KeyShift) return;
 
     if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket) || ImGui::IsKeyPressed(ImGuiKey_KeypadDivide)) {
-        app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 5);
+        app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 6);
     }
     if (ImGui::IsKeyPressed(ImGuiKey_RightBracket) || ImGui::IsKeyPressed(ImGuiKey_KeypadMultiply)) {
-        app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 5);
+        app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 6);
     }
 
     struct KeyNote { ImGuiKey key; int semitone_offset; };
@@ -1319,25 +1319,60 @@ int main(int argc, char** argv) {
             });
         }
 
-        // Scale Lock (Tonleiter) Selector Pill -> CAD Popup
+        // Unified Musical Key, Base Note Octave & Scale Lock Pill -> CAD Popup
         ImGui::SameLine(0.0f, app.sc(6.0f));
         const bool scale_on = (app.scale_type > 0);
         if (scale_on) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.90f));
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
-        char scl_lbl[36];
+        char scl_lbl[44];
         if (scale_on) {
-            std::snprintf(scl_lbl, sizeof(scl_lbl), "Scale: %s %s",
+            std::snprintf(scl_lbl, sizeof(scl_lbl), "%s%d · %s",
                           aethel_groove::kRootNames[app.scale_root],
+                          app.tracker_octave,
                           aethel_groove::kScaleNames[app.scale_type]);
         } else {
-            std::snprintf(scl_lbl, sizeof(scl_lbl), "Scale: Off");
+            std::snprintf(scl_lbl, sizeof(scl_lbl), "Oct %d · Chrom", app.tracker_octave);
         }
         if (ImGui::Button(scl_lbl, ImVec2(0.0f, hh))) ImGui::OpenPopup("##ScalePopup");
         if (scale_on) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) {
+            const float wheel = ImGui::GetIO().MouseWheel;
+            if (wheel > 0.1f) {
+                app.tracker_octave = std::clamp(app.tracker_octave + 1, 1, 6);
+            } else if (wheel < -0.1f) {
+                app.tracker_octave = std::clamp(app.tracker_octave - 1, 1, 6);
+            }
+            app.set_hover_dial("Base Octave", [](aethel_groove::GrooveApp& a, int d) -> std::string {
+                a.tracker_octave = std::clamp(a.tracker_octave + d, 1, 6);
+                char b[36];
+                std::snprintf(b, sizeof(b), "Base Octave %d (%s%d)",
+                              a.tracker_octave, aethel_groove::kRootNames[a.scale_root], a.tracker_octave);
+                return b;
+            });
+            ImGui::SetTooltip("Global Base Octave (%s%d) & Scale Lock\nClick: Octave (1..6), Root & Scale\nScroll / [ ] / BeatStep Dial: Octave -1 / +1",
+                              aethel_groove::kRootNames[app.scale_root], app.tracker_octave);
+        }
         if (ImGui::BeginPopup("##ScalePopup")) {
-            ImGui::TextDisabled("TONLEITER / SCALE LOCK");
+            ImGui::TextDisabled("BASE OCTAVE & SCALE LOCK");
+            ImGui::Separator();
+            ImGui::TextDisabled("Base Octave (Keys & Pads · Base %s%d):",
+                                aethel_groove::kRootNames[scale_on ? app.scale_root : 0], app.tracker_octave);
+            for (int oc = 1; oc <= 6; ++oc) {
+                if (oc > 1) ImGui::SameLine(0.0f, app.sc(4.0f));
+                const bool is_oc = (app.tracker_octave == oc);
+                if (is_oc) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.38f, 0.85f, 0.92f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                char olbl[16];
+                std::snprintf(olbl, sizeof(olbl), "C%d##boct_%d", oc, oc);
+                if (ImGui::Button(olbl, ImVec2(app.sc(38.0f), app.btn_h()))) {
+                    app.tracker_octave = oc;
+                }
+                if (is_oc) ImGui::PopStyleColor(2);
+            }
             ImGui::Separator();
             ImGui::TextDisabled("Root Note:");
             for (int r = 0; r < 12; ++r) {
@@ -1717,8 +1752,8 @@ int main(int argc, char** argv) {
                 ImGui::EndPopup();
             }
             ImGui::SameLine(0.0f, app.sc(8.0f));
-            ImGui::TextDisabled("Oct %d ([/])  |  %s  |  %s",
-                                app.tracker_octave, app.autosave_badge.c_str(), app.status_banner.c_str());
+            ImGui::TextDisabled("%s  |  %s",
+                                app.autosave_badge.c_str(), app.status_banner.c_str());
         }
 
         ImGui::End();
