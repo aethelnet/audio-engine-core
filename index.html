@@ -3,13 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AUDIO CORE // C++20 Real-Time DSP WebAssembly Studio</title>
+  <title>AETHEL AUDIO // Berlin Precision DSP Plugins (AUv2 · VST3 · CLAP · LV2)</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <meta name="description" content="Echtzeitfähige C++20 Digital Signal Processing Engine im Browser via WebAssembly. PolyBLEP Oszillator, Liquid ODE / Buchla 292 LPG &amp; Airwindows DSPs mit Zero Heap Allocations." />
+  <meta name="description" content="Zero-DRM Berlin C++20 audio plugins (AUv2 / VST3 / CLAP / LV2 for macOS Universal, Windows &amp; Linux). 7 Free Studio Essentials (PREP, TRANSIENT, GLASS FM, KARPLUS, METER, ODE, RESONANZ) + 3 Paid Flagships (S03 KÖRPER Synth, P06 ODE COMP, P03 ZERFALL) + live C++20 WebAssembly DSP sandbox." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://audio.aethelburg.network/" />
-  <meta property="og:title" content="AUDIO CORE // C++20 Real-Time DSP WebAssembly Studio" />
-  <meta property="og:description" content="Real-time C++20 audio DSP compiled to WebAssembly. PolyBLEP oscillator, Liquid ODE multimode filter, Buchla 292 LPG, and Airwindows emulations with zero heap allocations." />
+  <meta property="og:title" content="AETHEL AUDIO (Berlin) — 10 Zero-DRM C++20 Plugins (7 Free + 3 Flagships)" />
+  <meta property="og:description" content="Anti-skeuomorphic 2x HiDPI CAD audio plugins (~250 KB, zero OpenGL/WebView, zero iLok). 7 Free plugins incl. PREP, TRANSIENT LR4, GLASS FM &amp; KARPLUS + S03 KÖRPER Hybrid Synth &amp; P06 ODE COMP." />
+  <meta property="og:image" content="https://audio.aethelburg.network/covers/aethel_complete_bundle_cover_v13.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="AETHEL AUDIO (Berlin) — 10 Zero-DRM C++20 Plugins" />
+  <meta name="twitter:description" content="7 Free Zero-DRM Plugins + S03 KÖRPER Hybrid Synth, P06 ODE COMP &amp; P03 ZERFALL (AUv2/VST3/CLAP/LV2 for Mac, Win &amp; Linux)." />
+  <meta name="twitter:image" content="https://audio.aethelburg.network/covers/aethel_complete_bundle_cover_v13.png" />
   <link rel="canonical" href="https://audio.aethelburg.network/" />
 
   <script src="https://cdn.tailwindcss.com"></script>
@@ -65,60 +70,339 @@
 <body class="min-h-screen flex flex-col justify-between selection:bg-rose-500 selection:text-white">
 
   <!-- 01 // Header -->
-  <header class="w-full px-6 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-card)]/80 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
+  <header class="w-full px-6 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-card)]/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
     <div class="flex items-center gap-3.5">
-      <div class="w-8 h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-secondary)] flex items-center justify-center p-1.5 shadow-sm text-rose-500">
+      <a href="#top" class="w-8 h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-secondary)] flex items-center justify-center p-1.5 shadow-sm text-rose-500">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-full h-full" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2 12h20" stroke-width="0.75" stroke-dasharray="2 2" stroke-opacity="0.5"/>
           <path d="M2 12c2.5-8 4-8 6.5 0s4 8 6.5 0c2-5 3.5-5 5 0" stroke-width="1.75"/>
           <circle cx="8.5" cy="12" r="1.25" fill="currentColor"/>
           <circle cx="15" cy="12" r="1.25" fill="currentColor"/>
         </svg>
-      </div>
+      </a>
       <div>
         <div class="flex items-baseline gap-2">
-          <span class="font-bold tracking-tight text-sm text-[var(--text-primary)] uppercase">AETHELBURG // AUDIO CORE</span>
-          <span class="text-[10px] font-mono-tech text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20">C++20 WASM</span>
+          <span class="font-bold tracking-tight text-sm text-[var(--text-primary)] uppercase">AETHEL AUDIO // BERLIN</span>
+          <span class="text-[10px] font-mono-tech text-rose-500 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/25">v1.3.1 · ZERO DRM</span>
         </div>
         <div class="text-[10px] font-mono-tech text-[var(--text-secondary)] mt-0.5">
-          Zero Heap Allocations in Render Loop // Real-Time Audio DSP
+          10 Native C++20 Plugins · AUv2 / VST3 / CLAP / LV2 · macOS · Win · Linux
         </div>
       </div>
     </div>
 
     <!-- Live Status HUD -->
-    <div class="flex items-center gap-3 font-mono-tech text-xs text-[var(--text-secondary)]">
+    <div class="hidden xl:flex items-center gap-3 font-mono-tech text-xs text-[var(--text-secondary)]">
       <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" id="engine-status-dot"></span>
       <span id="engine-status-text">WASM READY // AUDIO STANDBY</span>
-      <span class="text-[var(--text-muted)] hidden sm:inline">|</span>
-      <span class="text-[var(--text-secondary)] text-[11px] hidden sm:inline" id="sr-readout">SR: 48000 Hz</span>
+      <span class="text-[var(--text-muted)]">|</span>
+      <span class="text-[var(--text-secondary)] text-[11px]" id="sr-readout">SR: 48000 Hz</span>
     </div>
 
     <!-- Navigation Links -->
-    <div class="flex items-center gap-3 font-mono-tech text-xs">
+    <nav class="flex flex-wrap items-center gap-2 font-mono-tech text-xs">
+      <a href="#flagships" class="px-2.5 py-1.5 rounded border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">FLAGSHIPS</a>
+      <a href="#free-suite" class="px-2.5 py-1.5 rounded border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">FREE ×7</a>
+      <a href="#wasm-lab" class="px-2.5 py-1.5 rounded border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">WASM LAB</a>
       <button id="theme-toggle-btn" class="px-3 py-1.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono-tech text-xs transition-all flex items-center gap-1.5 cursor-pointer">
         <span id="theme-mode-label">THEME: LIGHT</span>
       </button>
-      <a href="https://github.com/aethelnet/audio-engine-core" target="_blank" rel="noreferrer" class="px-3 py-1.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">
-        GITHUB REPO ↗
+      <a href="https://github.com/aethelnet/aethel-instrument-shell" target="_blank" rel="noreferrer" class="px-3 py-1.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">
+        GITHUB ↗
       </a>
-      <a href="https://aethelburg.info" class="px-3 py-1.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">
-        PORTFOLIO ↗
+      <a href="https://aethelnet.gumroad.com/" target="_blank" rel="noreferrer" class="px-3 py-1.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">
+        STORE ↗
       </a>
-    </div>
+    </nav>
   </header>
 
   <!-- 02 // Main Workspace -->
-  <main class="flex-1 w-full max-w-6xl mx-auto p-4 sm:p-8 space-y-6">
-    
+  <main id="top" class="flex-1 w-full max-w-6xl mx-auto p-4 sm:p-8 space-y-10">
+
+    <!-- ================================================================== -->
+    <!-- MANUFACTURER HERO // AETHEL AUDIO BERLIN 10-PLUGIN CATALOG v1.3.1  -->
+    <!-- ================================================================== -->
+    <section class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] p-6 sm:p-8 shadow-xl space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-6 space-y-4">
+          <div class="flex flex-wrap items-center gap-2 font-mono-tech text-[10px] uppercase tracking-wider">
+            <span class="px-2 py-0.5 rounded bg-rose-500 text-white font-bold">NEW RELEASE v1.3.1</span>
+            <span class="px-2 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)]">AUv2 · VST3 · CLAP · LV2</span>
+            <span class="px-2 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)]">ZERO DRM · ZERO iLOK</span>
+          </div>
+
+          <h1 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] leading-[1.12]">
+            Anti-Skeuomorphic Berlin Audio Plugins.
+          </h1>
+
+          <p class="text-sm text-[var(--text-secondary)] leading-relaxed">
+            <strong>10 native C++20 instruments &amp; mastering processors</strong> built in Berlin with a custom 2&times; SSAA vector CAD interface (~250 KB binaries, zero OpenGL/WebView, Dark Lab &amp; Braun Atelier Light themes, 12 automated DSP test suites). <strong>7 studio essentials are 100% free with zero login</strong> — funded by 3 flagship Berlin consoles.
+          </p>
+
+          <div class="flex flex-wrap gap-2.5 pt-1 font-mono-tech text-xs">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="px-4 py-3 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold uppercase tracking-wider transition-all shadow-lg shadow-rose-500/20">
+              DOWNLOAD 7 FREE PLUGINS ↗
+            </a>
+            <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="px-4 py-3 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold uppercase tracking-wider hover:opacity-90 transition-all">
+              ALL 10 BUNDLE · 34,30 € (STUDIO30) ↗
+            </a>
+            <a href="#wasm-lab" class="px-4 py-3 rounded border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] font-bold uppercase tracking-wider transition-all">
+              PLAY LIVE WASM ↓
+            </a>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 font-mono-tech text-[10px] text-[var(--text-muted)]">
+            <span>macOS Universal (arm64 + Intel)</span>
+            <span>·</span>
+            <span>Windows x64</span>
+            <span>·</span>
+            <span>Linux x64 (native CLAP/VST3/LV2)</span>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 space-y-2">
+          <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="block rounded border border-[var(--border-hairline)] overflow-hidden bg-black shadow-lg hover:border-rose-500 transition-all">
+            <img src="covers/aethel_complete_bundle_cover_v13.png" alt="Aethel Complete Studio Bundle v1.3 — 10 Zero-DRM Berlin DSP Plugins" class="w-full h-auto block" />
+          </a>
+          <div class="flex items-center justify-between font-mono-tech text-[10px] text-[var(--text-muted)] px-1">
+            <span>COMPLETE STUDIO BUNDLE · 3 PAID FLAGSHIPS + 7 FREE + BANDZERFALL</span>
+            <span class="text-rose-500 font-bold">49 € (34,30 € w/ STUDIO30)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SECTION 1 // 3 PAID BERLIN FLAGSHIPS                               -->
+    <!-- ================================================================== -->
+    <section id="flagships" class="space-y-4">
+      <div class="flex flex-wrap items-end justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
+        <div>
+          <div class="font-mono-tech text-[10px] text-rose-500 uppercase tracking-widest">01 // PAID BERLIN FLAGSHIPS</div>
+          <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">3 Coupled Flagship Instruments &amp; Consoles</h2>
+        </div>
+        <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="font-mono-tech text-xs text-rose-500 hover:underline font-bold">
+          Save ~50% in Complete Studio Bundle (49 € → 34,30 € w/ STUDIO30) ↗
+        </a>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <!-- S03 KÖRPER -->
+        <article class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] overflow-hidden flex flex-col justify-between shadow-lg">
+          <div>
+            <a href="https://aethelnet.gumroad.com/l/aethel-koerper" target="_blank" rel="noreferrer" class="block border-b border-[var(--border-hairline)] bg-black">
+              <img src="covers/aethel_koerper_cover_v13.png" alt="S03 Aethel KÖRPER Flagship Berlin Hybrid Synthesizer" class="w-full h-auto block" loading="lazy" />
+            </a>
+            <div class="p-5 space-y-2.5">
+              <div class="flex items-center justify-between font-mono-tech text-[11px]">
+                <span class="px-2 py-0.5 rounded bg-rose-500 text-white font-bold">S03 · NEW FLAGSHIP</span>
+                <span class="font-bold text-[var(--text-primary)] text-sm">39 €</span>
+              </div>
+              <h3 class="text-lg font-bold text-[var(--text-primary)]">Aethel KÖRPER</h3>
+              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+                8-voice Berlin Hybrid Synth: 5-Osc PolyBLEP Analog Swarm &amp; Hard-Sync driving a parallel <strong>8-Mode Physical Corpus</strong> (Wood &rarr; Concrete Bunker &rarr; Chladni Steel Plate &rarr; Dark Choir Formants), per-voice 24 dB/oct Liquid-ODE Ladder, Buchla 292 Vactrol optical env &amp; live 3D Lorenz Attractor.
+              </p>
+            </div>
+          </div>
+          <div class="px-5 pb-5 pt-2 flex items-center gap-2 font-mono-tech text-xs">
+            <a href="https://aethelnet.gumroad.com/l/aethel-koerper" target="_blank" rel="noreferrer" class="flex-1 text-center px-3 py-2.5 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold transition-all">GET KÖRPER (39 €) ↗</a>
+          </div>
+        </article>
+
+        <!-- P06 ODE COMP -->
+        <article class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden flex flex-col justify-between shadow-lg">
+          <div>
+            <a href="https://aethelnet.gumroad.com/l/aethel-ode-comp" target="_blank" rel="noreferrer" class="block border-b border-[var(--border-hairline)] bg-black">
+              <img src="covers/aethel_ode_comp_cover_v12.png" alt="P06 Aethel ODE COMP 4-Band Multihead-ODE Mastering Compressor" class="w-full h-auto block" loading="lazy" />
+            </a>
+            <div class="p-5 space-y-2.5">
+              <div class="flex items-center justify-between font-mono-tech text-[11px]">
+                <span class="px-2 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-bold">P06 · MASTERING</span>
+                <span class="font-bold text-[var(--text-primary)] text-sm">24 €</span>
+              </div>
+              <h3 class="text-lg font-bold text-[var(--text-primary)]">Aethel ODE COMP</h3>
+              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+                4-Band Multihead-ODE Mastering Compressor with switchable phase-exact LR4 &amp; Zero-Smear Subtractive Butterworth-4 crossovers, Feedforward Cross-Head Flux, and 32-sample aligned M/S (<code>-169 dB</code>) &amp; Delta (<code>-180 dB</code>).
+              </p>
+            </div>
+          </div>
+          <div class="px-5 pb-5 pt-2 flex items-center gap-2 font-mono-tech text-xs">
+            <a href="https://aethelnet.gumroad.com/l/aethel-ode-comp" target="_blank" rel="noreferrer" class="flex-1 text-center px-3 py-2.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">GET ODE COMP (24 €) ↗</a>
+            <a href="https://youtu.be/fBFLCvEfRw4" target="_blank" rel="noreferrer" class="px-3 py-2.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">DEMO ↗</a>
+          </div>
+        </article>
+
+        <!-- P03 ZERFALL -->
+        <article class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden flex flex-col justify-between shadow-lg">
+          <div>
+            <a href="https://aethelnet.gumroad.com/l/aethel-zerfall" target="_blank" rel="noreferrer" class="block border-b border-[var(--border-hairline)] bg-black">
+              <img src="covers/aethel_zerfall_cover_v11.png" alt="P03 Aethel ZERFALL Berlin Degradation Console" class="w-full h-auto block" loading="lazy" />
+            </a>
+            <div class="p-5 space-y-2.5">
+              <div class="flex items-center justify-between font-mono-tech text-[11px]">
+                <span class="px-2 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-bold">P03 · TAPE / LO-FI</span>
+                <span class="font-bold text-[var(--text-primary)] text-sm">19 €</span>
+              </div>
+              <h3 class="text-lg font-bold text-[var(--text-primary)]">Aethel ZERFALL</h3>
+              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+                6-stage Berlin Degradation Console: Buchla Wavefolder, SP-1200 12-Bit Fractional DAC, Dual-LFO Berlin Cassette Transport (loudness-neutral tape sat + silence-gated oxide hiss) &amp; Cytomic ZDF SSM2044 filter.
+              </p>
+            </div>
+          </div>
+          <div class="px-5 pb-5 pt-2 flex items-center gap-2 font-mono-tech text-xs">
+            <a href="https://aethelnet.gumroad.com/l/aethel-zerfall" target="_blank" rel="noreferrer" class="flex-1 text-center px-3 py-2.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">GET ZERFALL (19 €) ↗</a>
+            <a href="https://youtu.be/XfPLnbyilK0" target="_blank" rel="noreferrer" class="px-3 py-2.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">DEMO ↗</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SECTION 2 // 7 FREE STUDIO ESSENTIALS (ZERO LOGIN / ZERO DRM)      -->
+    <!-- ================================================================== -->
+    <section id="free-suite" class="space-y-5">
+      <div class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-5 sm:p-6 shadow-lg space-y-5">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 space-y-2.5">
+            <div class="font-mono-tech text-[10px] text-emerald-500 uppercase tracking-widest font-bold">02 // AETHEL LAB FREE SUITE v1.3 · 100% FREE · ZERO LOGIN</div>
+            <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">7 Free Precision Utilities &amp; Synths</h2>
+            <p class="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              Unix philosophy for audio DSP: seven focused studio instruments you can download directly from GitHub Releases without creating an account, installing a license manager, or entering an email address.
+            </p>
+            <div class="flex flex-wrap gap-2.5 pt-1 font-mono-tech text-xs">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="px-4 py-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-all">
+                DIRECT GITHUB RELEASE (ZIP · NO LOGIN) ↗
+              </a>
+              <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="px-4 py-2.5 rounded border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] font-bold transition-all">
+                GUMROAD ($0+ PWYW) ↗
+              </a>
+            </div>
+          </div>
+          <div class="lg:col-span-5">
+            <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="block rounded border border-[var(--border-hairline)] overflow-hidden bg-black">
+              <img src="covers/aethel_free_suite_v13_cover.png" alt="Aethel Lab Free Suite v1.3 — 7 Free Berlin DSP Plugins" class="w-full h-auto block" loading="lazy" />
+            </a>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-2">
+          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
+            <div class="flex items-center justify-between font-mono-tech text-[10px]">
+              <span class="font-bold text-[var(--text-primary)]">P05 · AETHEL PREP</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · MIX PREP</span>
+            </div>
+            <p class="text-xs text-[var(--text-secondary)]">0-latency 1-slot track-prep &amp; repair console: Sub HPF + Side Bass Mono-Maker, Dynamic Mud &amp; Harshness, Analog Tilt/Air, ODE Leveler &amp; C&sup2; Safe Clip.</p>
+            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
+              <a href="https://aethelnet.gumroad.com/l/aethel-prep" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">GET FREE ↗</a>
+              <a href="https://youtu.be/KixLQSKrtsI" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s DEMO ↗</a>
+            </div>
+          </div>
+
+          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
+            <div class="flex items-center justify-between font-mono-tech text-[10px]">
+              <span class="font-bold text-[var(--text-primary)]">P07 · AETHEL TRANSIENT</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · SHAPER</span>
+            </div>
+            <p class="text-xs text-[var(--text-secondary)]">0-latency dual-slope transient shaper with a <strong>24 dB/oct LR4 phase-coherent Sub-Anchor</strong> — punch drums &amp; clamp tails without thinning 50 Hz sub.</p>
+            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
+              <a href="https://youtu.be/1PqTb9wbN-k" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s DEMO ↗</a>
+            </div>
+          </div>
+
+          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
+            <div class="flex items-center justify-between font-mono-tech text-[10px]">
+              <span class="font-bold text-[var(--text-primary)]">S02 · AETHEL GLASS FM</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · SYNTH</span>
+            </div>
+            <p class="text-xs text-[var(--text-secondary)]">8-voice Through-Zero Linear FM &amp; Casio/Buchla Phase-Distortion synth with musical harmonic ratio detents, live Bessel spectrum &amp; wavefolder (<code>&lt;0.7¢</code> lock).</p>
+            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
+            </div>
+          </div>
+
+          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
+            <div class="flex items-center justify-between font-mono-tech text-[10px]">
+              <span class="font-bold text-[var(--text-primary)]">S01 · AETHEL KARPLUS</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · SYNTH</span>
+            </div>
+            <p class="text-xs text-[var(--text-secondary)]">8-voice physical-modeling waveguide string synth (Plucked, Mallet, Metallic Dispersion, Helmholtz Bowed) with exact <code>0.00-cent</code> loop phase compensation.</p>
+            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
+              <a href="https://youtu.be/EPjb5j5Tk8U" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s DEMO ↗</a>
+            </div>
+          </div>
+
+          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
+            <div class="flex items-center justify-between font-mono-tech text-[10px]">
+              <span class="font-bold text-[var(--text-primary)]">P04 · AETHEL METER</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · METER</span>
+            </div>
+            <p class="text-xs text-[var(--text-secondary)]">Calibrated ITU-R BS.1770-4 gated LUFS, 4&times; polyphase True Peak ISP, pink-tilted 1024-pt FFT, 45&deg; M/S Vectorscope &amp; 1-click Mono Check at 0 samples latency.</p>
+            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
+            </div>
+          </div>
+
+          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
+            <div class="flex items-center justify-between font-mono-tech text-[10px]">
+              <span class="font-bold text-[var(--text-primary)]">P01 LIQUID ODE + P02 RESONANZ</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · DUO</span>
+            </div>
+            <p class="text-xs text-[var(--text-secondary)]">Continuous-time Tustin ODE filter &amp; Buchla 292 CdS Vactrol Low-Pass Gate + 4-tap polyphonic MIDI modal comb resonator &amp; reverse grain cloud.</p>
+            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
+              <a href="https://youtu.be/JTcKRNnZ8_0" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">36s DEMO ↗</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SECTION 3 // ENGINEERING ESSAY + OFFICIAL BERLIN DEV NFO           -->
+    <!-- ================================================================== -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-5 space-y-3 shadow-md">
+        <div class="font-mono-tech text-[10px] text-rose-500 uppercase tracking-widest font-bold">03 // ARCHITECTURE &amp; OPEN VERIFICATION</div>
+        <h3 class="text-base font-bold text-[var(--text-primary)]">Anti-Skeuomorphic Berlin DSP (~250 KB, Zero OpenGL)</h3>
+        <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
+          Read the full engineering field notes on building 10 cross-platform plugins without JUCE, OpenGL, or WebView — including 4 solved DSP problems (LR4 sub-anchor phase lock, -180 dB lookahead Delta, 0.00-cent Karplus phase compensation, and +6 dB/oct modal synthesis).
+        </p>
+        <div class="flex flex-wrap gap-2 pt-1 font-mono-tech text-[11px]">
+          <a href="https://feed.aethelburg.network/l/ffa9d40ea3f4" target="_blank" rel="noreferrer" class="px-3 py-2 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">READ ENGINEERING ESSAY ↗</a>
+          <a href="https://feed.aethelburg.network/l/ec0252618ced" target="_blank" rel="noreferrer" class="px-3 py-2 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">SUITE LINER NOTES ↗</a>
+          <a href="https://bsky.app/profile/aethelnet.bsky.social" target="_blank" rel="noreferrer" class="px-3 py-2 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">BLUESKY ↗</a>
+          <a href="https://mastodon.social/@aethelnet" target="_blank" rel="noreferrer" class="px-3 py-2 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">MASTODON ↗</a>
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-secondary)]/60 p-5 space-y-2.5 font-mono-tech shadow-md">
+        <div class="text-[10px] text-rose-500 uppercase tracking-widest font-bold">OFFICIAL BERLIN DEV NFO // ZERO DRM</div>
+        <p class="text-xs text-[var(--text-primary)] leading-relaxed">
+          Looking for a cracked <strong>KÖRPER</strong>, <strong>ODE COMP</strong>, or <strong>ZERFALL</strong>? Save yourself the trojan:
+        </p>
+        <ul class="text-[11px] text-[var(--text-secondary)] space-y-1 list-disc pl-4">
+          <li>7 of our 10 plugins are already <strong>100% free</strong> with zero DRM &amp; zero login above.</li>
+          <li>If money is tight, use dev code <strong class="text-rose-500">STUDIO30</strong> for 30% off the Complete Studio Bundle (<strong>34,30 €</strong> for all 10 plugins + 316-WAV pack).</li>
+          <li>Still broke? Send us a track made with the Free Suite and we'll happily send an NFR.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- SECTION 4 // LIVE INTERACTIVE C++20 WEBASSEMBLY BROWSER SANDBOX    -->
+    <!-- ================================================================== -->
+    <div id="wasm-lab" class="pt-4 border-t border-[var(--border-hairline)] space-y-6">
     <!-- Hero Box & Master Action -->
     <div class="p-6 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-xl">
       <div class="space-y-1.5 max-w-2xl">
-        <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-          Kompilierte C++20 Audio-Engine im Web-Browser
-        </h1>
+        <div class="font-mono-tech text-[10px] text-rose-500 uppercase tracking-widest font-bold">04 // INTERACTIVE BROWSER DSP LAB (C++20 → WEBASSEMBLY)</div>
+        <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+          Audition Our Live C++20 Audio Engine Right in Your Browser
+        </h2>
         <p class="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-          Alle Audiosignale auf dieser Seite werden nicht in JavaScript berechnet, sondern laufen bit-exakt durch die nativen C++20 DSP-Module (PolyBLEP Oscillator, Liquid ODE / Buchla 292 LPG, PurestDrive, Baxandall-EQ, ButterComp2, ClipOnly2), kompiliert zu WebAssembly mit 0 Heap-Allokationen im Audio-Thread.
+          Zero JavaScript audio math — every sample below runs bit-exact through our compiled native C++20 DSP modules (PolyBLEP Oscillator, Liquid ODE / Buchla 292 Vactrol LPG, PurestDrive, Baxandall EQ, ButterComp2, ClipOnly2) in WebAssembly with 0 heap allocations in the audio thread.
         </p>
       </div>
 
@@ -479,15 +763,16 @@
         </div>
       </div>
     </div>
+    </div>
   </main>
 
   <!-- 03 // Footer -->
   <footer class="w-full px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/80 text-[10px] font-mono-tech text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-4">
     <div>
-      AETHELBURG DSP LABS // C++20 GOLDEN-MASTER STANDARDS
+      AETHEL AUDIO (BERLIN) // 10 ZERO-DRM C++20 PLUGINS &amp; WEBASSEMBLY DSP LAB · <a href="https://odyssey.aethelburg.network/" class="hover:text-[var(--text-primary)] underline">ODYSSEY</a>
     </div>
     <div>
-      TEST SUITE: 7/7 CTESTS (95 SUITES) + 33/33 CLAP-VALIDATOR // BIT-EXACT C++20 DSP
+      12/12 C++20 DSP CI SUITES · AUv2 / VST3 / CLAP / LV2 · ZERO DRM · ZERO TRACKING
     </div>
   </footer>
 
