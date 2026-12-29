@@ -557,7 +557,7 @@
         modes: ['01 CORPUS EXCITE', '02 REESE / SWARM', '03 ACID / LPG', '04 CHAOS MONOLITH'],
         modeIdx: 12,
         presets: [
-          { name: 'MONOLITH',     v: [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.74,0.48,0.46, 0] },
+          { name: 'MONOLITH',     v: [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0] },
           { name: 'WOOD MARIMBA', v: [0.22,0.68,0.32,0.18,0.02,0.14,0.16,0.64,0.30,0.88,0.34,0.42, 0] },
           { name: 'STEEL BUNKER', v: [0.46,0.78,0.36,0.74,0.67,0.28,0.42,0.70,0.48,0.86,0.52,0.58, 0] },
           { name: 'DARK CHOIR',   v: [0.68,0.76,0.82,0.28,0.98,0.38,0.18,0.74,0.26,0.92,0.34,0.78, 0] },
@@ -566,7 +566,7 @@
         ],
         params: [
           { i:4,  name:'BODY MATERIAL',   min:0, max:1, step:0.01, def:0.42, fmt:fmtMat, hi:true },
-          { i:9,  name:'CORPUS MIX',      min:0, max:1, step:0.01, def:0.74, fmt:fmtPct, hi:true },
+          { i:9,  name:'CORPUS MIX',      min:0, max:1, step:0.01, def:0.60, fmt:fmtPct, hi:true },
           { i:1,  name:'CORPUS RING Q',   min:0, max:1, step:0.01, def:0.58, fmt:v => 'Q ' + (5*Math.pow(6.2,v)).toFixed(1) },
           { i:7,  name:'ODE 24DB CUTOFF', min:0, max:1, step:0.01, def:0.56, fmt:fmtCut },
           { i:10, name:'ODE DRIVE / RES', min:0, max:1, step:0.01, def:0.48, fmt:fmtPct },
@@ -621,9 +621,9 @@
       {
         id:1, code:'P05 PREP',
         sub:'P05 · Aethel PREP (FREE) — 0-Latency 6-Stage Surgical Track-Prep & Mix Repair Console',
-        modes:['01 DRUM / PERC', '02 VOCAL / LEAD', '03 BASS / SUB', '04 MASTER BUS'], modeIdx:6,
+        modes:['01 DRUM / PERC', '02 BASS / SUB', '03 SYNTH / PAD', '04 MASTER / BUS'], modeIdx:6,
         params:[
-          { i:0, name:'SUB HPF + MONO', min:20, max:200, step:1, def:32, fmt:fmtHz },
+          { i:0, name:'SUB HPF + MONO', min:20, max:200, step:1, def:32, fmt:fmtHz, log:true },
           { i:1, name:'MUD REPAIR',     min:0, max:1, step:0.01, def:0.22, fmt:fmtPct, hi:true },
           { i:2, name:'HARSH REPAIR',   min:0, max:1, step:0.01, def:0.20, fmt:fmtPct },
           { i:3, name:'ANALOG TILT',    min:-1, max:1, step:0.01, def:0.10, fmt:fmtSignedPct },
@@ -634,12 +634,12 @@
       {
         id:2, code:'P07 TRANSIENT',
         sub:'P07 · Aethel TRANSIENT (FREE) — Dual-Slope Shaper + 24 dB/oct LR4 Phase-Coherent Sub-Anchor',
-        modes:['01 DRUM BUS', '02 SNARE SNAP', '03 TIGHT ROOM', '04 FULL PUNCH'], modeIdx:6,
+        modes:['01 DRUM BUS', '02 KICK / SUB', '03 SNARE / PERC', '04 FULL MIX'], modeIdx:6,
         params:[
           { i:0, name:'ATTACK',         min:-1, max:1, step:0.01, def:0.35, fmt:fmtSignedPct, hi:true },
           { i:1, name:'SUSTAIN',        min:-1, max:1, step:0.01, def:-0.20, fmt:fmtSignedPct, hi:true },
           { i:2, name:'SNAP SPEED',     min:0, max:1, step:0.01, def:0.40, fmt:fmtPct },
-          { i:3, name:'SIDECHAIN HZ',   min:120, max:8000, step:10, def:1400, fmt:fmtHz },
+          { i:3, name:'SIDECHAIN HZ',   min:120, max:8000, step:10, def:1400, fmt:fmtHz, log:true },
           { i:4, name:'LR4 SUB ANCHOR', min:0, max:1, step:0.01, def:0.55, fmt:fmtPct },
           { i:5, name:'SAFE CLIP',      min:0, max:1, step:0.01, def:0.24, fmt:fmtPct },
         ]
@@ -647,7 +647,7 @@
       {
         id:3, code:'P06 ODE COMP',
         sub:'P06 · Aethel ODE COMP (24 €) — 4-Band Multihead-ODE Mastering Compressor + Cross-Head Flux',
-        modes:['01 LR4 MASTER', '02 ZERO-SMEAR', '03 BERLIN GLUE', '04 OTT PUNCH'], modeIdx:6,
+        modes:['01 MASTER GLUE', '02 CLUB PUNCH', '03 BUS CRUSH', '04 WIDE AIR'], modeIdx:6,
         params:[
           { i:0, name:'THRESHOLD',       min:-36, max:0, step:0.5, def:-22, fmt:fmtDb, hi:true },
           { i:1, name:'RATIO',           min:1, max:12, step:0.1, def:3.2, fmt:v => v.toFixed(1)+':1' },
@@ -660,7 +660,7 @@
       {
         id:4, code:'P03 ZERFALL',
         sub:'P03 · Aethel ZERFALL (19 €) — Buchla Wavefolder, SP-1200 12-Bit DAC, Cassette Tape & SSM2044',
-        modes:['01 TAPE WARM', '02 12-BIT SP', '03 WAVEFOLD', '04 FULL ZERFALL'], modeIdx:6,
+        modes:['01 BERLIN TAPE', '02 SP-1200 DAC', '03 BUCHLA FOLD', '04 FULL ZERFALL'], modeIdx:6,
         params:[
           { i:0, name:'DRIVE / FOLD', min:0, max:1, step:0.01, def:0.42, fmt:fmtPct, hi:true },
           { i:1, name:'12-BIT CRUSH', min:0, max:1, step:0.01, def:0.32, fmt:fmtPct, hi:true },
@@ -686,10 +686,10 @@
       {
         id:6, code:'P01 LIQUID ODE',
         sub:'P01 · Aethel Liquid ODE (FREE) — Continuous-Time Tustin ODE Filter & Buchla 292 Vactrol LPG',
-        modes:['01 LOWPASS', '02 BANDPASS', '03 HIGHPASS', '04 VACTROL LPG'], modeIdx:2,
+        modes:['01 LOWPASS', '02 HIGHPASS', '03 BANDPASS', '04 VACTROL LPG'], modeIdx:2,
         params:[
-          { i:0, name:'CUTOFF HZ',   min:40, max:14000, step:10, def:1200, fmt:fmtHz, hi:true },
-          { i:1, name:'ODE DRIVE',   min:0.1, max:10, step:0.1, def:2.6, fmt:v => v.toFixed(1)+'x', hi:true },
+          { i:0, name:'CUTOFF HZ',   min:40, max:14000, step:1, def:1200, fmt:fmtHz, hi:true, log:true },
+          { i:1, name:'ODE DRIVE',   min:0.1, max:10, step:0.01, def:2.6, fmt:v => v.toFixed(1)+'x', hi:true, log:true },
           { i:3, name:'VISCOSITY',   min:0.1, max:5, step:0.05, def:1.2, fmt:v => v.toFixed(2) },
           { i:4, name:'VACTROL MEM', min:0, max:1, step:0.01, def:0.55, fmt:fmtPct },
           { i:5, name:'WET / DRY',   min:0, max:1, step:0.01, def:1.0, fmt:fmtPct },
@@ -707,7 +707,7 @@
       playing: false,
       kbBaseMidi: 38, // D2
       srcVals: [
-        [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.74,0.48,0.46, 0],
+        [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0],
         [0.54,0.43,0.52,0.28,0.66,0.44, 0],
         [0.68,0.72,0.28,0.32,0.42,0.48, 0],
         []
@@ -716,8 +716,8 @@
         [],
         [32, 0.22, 0.20, 0.10, 0.28, 0.18, 0],
         [0.35, -0.20, 0.40, 1400, 0.55, 0.24, 0],
-        [-22, 3.2, 0.42, 0.38, 0.0, 1.0, 0],
-        [0.42, 0.32, 0.34, 0.72, 0.06, 0.85, 3],
+        [-24, 3.2, 0.42, 0.38, 0.0, 1.0, 0],
+        [0.42, 0.32, 0.34, 0.72, 0.06, 1.00, 3],
         [0.38, 0.68, 0.42, 0.48, 0.28, 0.72, 0],
         [1200, 2.6, 3, 1.2, 0.55, 1.0, 0.0]
       ]
@@ -1171,17 +1171,19 @@
         const wrap = document.createElement('div');
         wrap.className = 'space-y-1 font-mono-tech';
         const cur = vals[p.i];
+        const initSlider = p.log ? Math.log(Math.max(p.min, cur) / p.min) / Math.log(p.max / p.min) : cur;
         wrap.innerHTML = `
           <div class="flex justify-between text-[10px]">
             <span class="${p.hi ? 'text-sky-500 font-bold' : 'text-[var(--text-secondary)]'}">${p.name}</span>
             <span class="val-out font-bold text-[var(--text-primary)]">${p.fmt(cur)}</span>
           </div>
-          <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${cur}" class="w-full accent-sky-500 cursor-pointer h-1.5" />
+          <input type="range" min="${p.log ? 0 : p.min}" max="${p.log ? 1 : p.max}" step="${p.log ? 0.002 : p.step}" value="${initSlider}" class="w-full accent-sky-500 cursor-pointer h-1.5" />
         `;
         const inp = wrap.querySelector('input');
         const out = wrap.querySelector('.val-out');
         inp.addEventListener('input', () => {
-          const v = parseFloat(inp.value);
+          const raw = parseFloat(inp.value);
+          const v = p.log ? (p.min * Math.pow(p.max / p.min, raw)) : raw;
           vals[p.i] = v;
           out.textContent = p.fmt(v);
           sendEngine({ type: 'fxParam', idx: p.i, val: v });
