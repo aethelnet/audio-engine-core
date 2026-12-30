@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AETHEL FORMEL &amp; AETHEL AUDIO // Berlin C++20 DSP Plugins (VST3 · CLAP · LV2 · AUv2)</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <meta name="description" content="X01 Aethel FORMEL &amp; FORMEL FX (Free): real-time math DSP synth &amp; effect with modular FLOW routing, 4-format patch importer (Pure Data, Max gen~, SuperCollider, Csound), ADAA &amp; 8x oversampling — plus 7 more free Berlin C++20 plugins and 3 paid instruments." />
+  <meta name="description" content="X01 Aethel FORMEL &amp; FORMEL FX (Free): real-time math DSP synth &amp; effect with modular FLOW routing, 5-format patch importer (Faust .dsp, Pure Data, Max gen~, SuperCollider, Csound), ADAA &amp; 8x oversampling — plus 7 more free Berlin C++20 plugins and 3 paid instruments." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://audio.aethelburg.network/" />
   <meta property="og:title" content="X01 Aethel FORMEL (Free) &amp; Aethel Audio Berlin · 12 Zero-DRM C++20 Plugins" />
@@ -13,7 +13,7 @@
   <meta property="og:image" content="https://audio.aethelburg.network/covers/aethel_formel_flow_v3.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="X01 Aethel FORMEL (Free) &amp; Aethel Audio Berlin · 12 Zero-DRM Plugins" />
-  <meta name="twitter:description" content="Real-time math DSP synth &amp; FX + Pd/Max/SC/Csound importer + 7 more free Berlin DSP tools (VST3/CLAP/LV2/AUv2, Zero DRM)." />
+  <meta name="twitter:description" content="Real-time math DSP synth &amp; FX + Faust/Pd/Max/SC/Csound importer + 7 more free Berlin DSP tools (VST3/CLAP/LV2/AUv2, Zero DRM)." />
   <meta name="twitter:image" content="https://audio.aethelburg.network/covers/aethel_formel_flow_v3.png" />
   <link rel="canonical" href="https://audio.aethelburg.network/" />
 
@@ -1170,15 +1170,15 @@
     <!-- ================================================================== -->
     <section id="wasm-lab" class="cad-frame">
       <div class="cad-bar">
-        <span><span class="tag-accent">01 // LIVE C++20 WEBASSEMBLY BENCH</span> · ALL 12 ENGINES + LIVE FORMEL COMPILER &amp; 4-FORMAT IMPORTER</span>
-        <span>CLICK PLAY · TYPE EQUATIONS · PASTE .PD / .MAXPAT / .SCD / .CSD · MIDI</span>
+        <span><span class="tag-accent">01 // LIVE C++20 WEBASSEMBLY BENCH</span> · ALL 12 ENGINES + LIVE FORMEL COMPILER &amp; 5-FORMAT IMPORTER</span>
+        <span>CLICK PLAY · TYPE EQUATIONS · PASTE FAUST .DSP / .PD / .MAXPAT / .SCD / .CSD · MIDI</span>
       </div>
 
       <div class="lab-top">
         <div class="lab-intro">
           <h2>Play Aethel FORMEL &amp; all 12 real C++20 engines directly in your browser</h2>
           <p>
-            No JavaScript audio mockup: this runs the exact C++20 plugin headers compiled to <code>aethel_studio.wasm</code> — including the live <strong>Aethel FORMEL</strong> bytecode compiler, ADAA + 8&times; oversampling, and 4-format Pd/Max/SC/Csound patch importer.
+            No JavaScript audio mockup: this runs the exact C++20 plugin headers compiled to <code>aethel_studio.wasm</code> — including the live <strong>Aethel FORMEL</strong> bytecode compiler, ADAA + 8&times; oversampling, and 5-format Faust/Pd/Max/SC/Csound patch importer.
           </p>
         </div>
         <div class="lab-transport">
@@ -1390,7 +1390,7 @@
               <span class="free-cell-title">X01 · AETHEL FORMEL</span>
               <span class="free-pill">FREE · MATH SYNTH</span>
             </div>
-            <p style="margin-top:7px;">8-voice polyphonic real-time math DSP synth with modular <code>FLOW</code> rack, 3-state spatial parallel routing, 4-format importer (Pd / Max / SC / Csound), ADAA &amp; 8&times; OS + 106 open formulas.</p>
+            <p style="margin-top:7px;">8-voice polyphonic real-time math DSP synth with modular <code>FLOW</code> rack, 3-state spatial parallel routing, 5-format importer (Faust .dsp / Pd / Max / SC / Csound), ADAA &amp; 8&times; OS + 106 open formulas.</p>
           </div>
           <div class="free-links">
             <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
@@ -1406,7 +1406,7 @@
               <span class="free-cell-title">X01-FX · AETHEL FORMEL FX</span>
               <span class="free-pill">FREE · MATH FX</span>
             </div>
-            <p style="margin-top:7px;">Stereo real-time math DSP audio effect sharing the identical <code>FLOW</code> rack, contextual <code>SWAP</code>/<code>+ADD</code> stage splicer, 4-format patch importer, DAW beat sync, ADAA &amp; 8&times; polyphase OS.</p>
+            <p style="margin-top:7px;">Stereo real-time math DSP audio effect sharing the identical <code>FLOW</code> rack, contextual <code>SWAP</code>/<code>+ADD</code> stage splicer, 5-format patch importer (Faust .dsp / Pd / Max / SC / Csound), DAW beat sync, ADAA &amp; 8&times; polyphase OS.</p>
           </div>
           <div class="free-links">
             <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
@@ -1514,7 +1514,7 @@
         <div class="sec-kicker">04 // ARCHITECTURE &amp; OPEN VERIFICATION</div>
         <h3>C++20 DSP without JUCE, OpenGL, or WebView</h3>
         <p>
-          Field notes on building 12 cross-platform plugins with compact native binaries and 13 automated DSP test suites (ADAA + 8&times; polyphase oversampling, 4-format DSP patch importer, LR4 sub-anchor phase lock, -180 dB lookahead Delta, and 0.00-cent Karplus loop compensation).
+          Field notes on building 12 cross-platform plugins with compact native binaries and 13 automated DSP test suites (ADAA + 8&times; polyphase oversampling, 5-format Faust/Pd/Max/SC/Csound importer, LR4 sub-anchor phase lock, -180 dB lookahead Delta, and 0.00-cent Karplus loop compensation).
         </p>
         <div class="hero-actions" style="padding-top:4px;">
           <a href="https://feed.aethelburg.network/l/ffa9d40ea3f4" target="_blank" rel="noreferrer" class="btn inv sm">ENGINEERING NOTES ↗</a>
@@ -1598,6 +1598,8 @@
       'STEREO FLANGE COMB', 'RESONANT AUTO-WAH', 'LOFI CRUSH CLIP', 'HAAS STEREO TILT'
     ];
     const FORMEL_DEMO_IMPORTS = {
+      faust_synth: `import("stdfaust.lib");\ndeclare name "Faust Berlin Acid Ladder";\nfreq   = hslider("freq", 220, 40, 2000, 1);\ngate   = button("gate");\ncutoff = hslider("h:Filter/[0]cutoff[unit:Hz]", 1100, 90, 9500, 1) : si.smoo;\nres    = hslider("h:Filter/[1]res", 0.62, 0.05, 0.95, 0.01) : si.smoo;\nsub    = hslider("h:Osc/[2]sub", 0.45, 0.0, 1.0, 0.01);\ndrive  = hslider("h:Drive/[3]drive", 0.42, 0.0, 1.0, 0.01);\nenv    = en.adsr(0.006, 0.22, 0.45, 0.28, gate);\nosc    = (os.sawtooth(freq) + os.square(freq * 0.5) * sub) * 0.65;\nprocess = osc : ve.moog_vcf(res, cutoff + env * 1400) : ef.cubicnl(drive, 0) : *(env);`,
+      faust_fx: `import("stdfaust.lib");\ndeclare name "Faust Dub Tape Feedback FX";\ndelay_ms = hslider("h:Tape/[0]delay_ms[unit:ms]", 165, 12, 300, 1) : si.smoo;\nfb       = hslider("h:Tape/[1]feedback", 0.58, 0.05, 0.88, 0.01) : si.smoo;\ndamp     = hslider("h:Tape/[2]damp[unit:Hz]", 3400, 400, 10000, 10) : si.smoo;\ndrive    = hslider("h:Tape/[3]drive", 0.35, 0.0, 1.0, 0.01);\nwet      = hslider("h:Mix/[4]mix", 0.55, 0.0, 1.0, 0.01);\nd_samps  = ba.sec2samp(delay_ms * 0.001);\ntape_dly = (+ : de.fdelay(48000, d_samps) : fi.lowpass(2, damp) : ef.cubicnl(drive, 0)) ~ *(fb);\nprocess  = _ <: _, tape_dly : *(1 - wet), *(wet) :> fi.dcblocker;`,
       pd_synth: `#N canvas 0 0 600 400 10;\n#X obj 80 40 osc~ 220;\n#X obj 260 40 *~ 2.5;\n#X obj 260 80 osc~;\n#X obj 120 130 +~;\n#X obj 120 170 *~ 4.2;\n#X obj 120 210 wrap~;\n#X obj 120 250 vcf~ 1800 3.0;\n#X obj 120 290 dac~;\n#X connect 0 0 3 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 1;\n#X connect 3 0 4 0;\n#X connect 4 0 5 0;\n#X connect 5 0 6 0;\n#X connect 6 0 7 0;`,
       sc_synth: `SynthDef(\\berlinAcid303, { |freq=110, cutoff=850, res=2.4, drive=2.8, sub=0.45|\n  var sig = Saw.ar(freq) + (Pulse.ar(freq * 0.5, 0.5) * sub);\n  var flt = MoogFF.ar(sig, cutoff * (0.4 + (2.2 * EnvGen.kr(Env.perc))), res);\n  var sat = (flt * drive).tanh;\n  Out.ar(0, sat);\n}).add;`,
       max_synth: `{"patcher":{"boxes":[{"box":{"id":"b1","text":"in 1 freq"}},{"box":{"id":"b2","text":"param ratio 2 @min 0.5 @max 8"}},{"box":{"id":"b3","text":"param index 2.4 @min 0.1 @max 10"}},{"box":{"id":"b4","text":"param fold_amt 2.8 @min 0.5 @max 8"}},{"box":{"id":"b5","text":"*"}},{"box":{"id":"b6","text":"cycle"}},{"box":{"id":"b7","text":"*"}},{"box":{"id":"b8","text":"+"}},{"box":{"id":"b9","text":"cycle"}},{"box":{"id":"b10","text":"*"}},{"box":{"id":"b11","text":"fold -1 1"}},{"box":{"id":"b12","text":"out 1"}}],"lines":[{"patchline":{"source":["b1",0],"destination":["b5",0]}},{"patchline":{"source":["b2",0],"destination":["b5",1]}},{"patchline":{"source":["b5",0],"destination":["b6",0]}},{"patchline":{"source":["b6",0],"destination":["b7",0]}},{"patchline":{"source":["b3",0],"destination":["b7",1]}},{"patchline":{"source":["b7",0],"destination":["b8",0]}},{"patchline":{"source":["b1",0],"destination":["b8",1]}},{"patchline":{"source":["b8",0],"destination":["b9",0]}},{"patchline":{"source":["b9",0],"destination":["b10",0]}},{"patchline":{"source":["b4",0],"destination":["b10",1]}},{"patchline":{"source":["b10",0],"destination":["b11",0]}},{"patchline":{"source":["b11",0],"destination":["b12",0]}}]}}`,
@@ -1608,7 +1610,7 @@
     const SOURCES = [
       {
         id: 4, code: 'X01 FORMEL', badge: 'FREE', isFormel: true,
-        sub: 'X01 · Aethel FORMEL (FREE): Real-Time C++20 Math DSP Synth + Live Compiler + 4-Format Pd/Max/SC/Csound Patch Importer',
+        sub: 'X01 · Aethel FORMEL (FREE): Real-Time C++20 Math DSP Synth + Live Compiler + 5-Format Faust/Pd/Max/SC/Csound Patch Importer',
         modes: ['1X DIRECT', '2X POLY', '4X POLY', '8X ULTRA'],
         modeIdx: 9,
         presets: [],
@@ -1683,7 +1685,7 @@
       { id:0, code:'OFF', sub:'Direct Synth / Drum output -> Master P04 METER', modes:[], modeIdx:-1, params:[] },
       {
         id:7, code:'X01 FORMEL FX', isFormel: true,
-        sub:'X01-FX · Aethel FORMEL FX (FREE): Real-Time Math DSP Audio Effect + Live Compiler & 4-Format Importer',
+        sub:'X01-FX · Aethel FORMEL FX (FREE): Real-Time Math DSP Audio Effect + Live Compiler & 5-Format Faust/Pd/Max/SC/Csound Importer',
         modes:['1X DIRECT', '2X POLY', '4X POLY', '8X ULTRA'], modeIdx:9,
         params:[]
       },
@@ -1865,8 +1867,8 @@
     async function preloadAssets() {
       if (cachedAssets) return cachedAssets;
       const [jsResp, wasmResp] = await Promise.all([
-        fetch('aethel_studio.js?v=134'),
-        fetch('aethel_studio.wasm?v=134')
+        fetch('aethel_studio.js?v=135'),
+        fetch('aethel_studio.wasm?v=135')
       ]);
       if (!jsResp.ok || !wasmResp.ok) throw new Error('Failed loading aethel_studio WASM assets');
       cachedAssets = { jsText: await jsResp.text(), wasmBuf: await wasmResp.arrayBuffer() };
@@ -2312,15 +2314,17 @@
         `${idx > 0 ? '<span class="flow-arrow">→</span>' : ''}<span class="flow-pill ${isFx ? 'fx' : ''}"><span class="role">${p.role}</span><span>${p.name}</span></span>`
       ).join('');
       const demoBtns = isFx
-        ? `<button type="button" class="preset-btn f-demo" data-demo="pd_fx">TRY .PD FX</button>
+        ? `<button type="button" class="preset-btn f-demo" data-demo="faust_fx">TRY FAUST .DSP FX</button>
+           <button type="button" class="preset-btn f-demo" data-demo="pd_fx">TRY .PD FX</button>
            <button type="button" class="preset-btn f-demo" data-demo="sc_fx">TRY .SCD FX</button>`
-        : `<button type="button" class="preset-btn f-demo" data-demo="pd_synth">TRY .PD PATCH</button>
+        : `<button type="button" class="preset-btn f-demo" data-demo="faust_synth">TRY FAUST .DSP</button>
+           <button type="button" class="preset-btn f-demo" data-demo="pd_synth">TRY .PD PATCH</button>
            <button type="button" class="preset-btn f-demo" data-demo="max_synth">TRY MAX GEN~</button>
            <button type="button" class="preset-btn f-demo" data-demo="sc_synth">TRY .SCD</button>`;
       container.innerHTML = `
         <div class="formel-dock">
           <div class="formel-flow-row">${pillsHtml}</div>
-          <textarea class="formel-ed" spellcheck="false" placeholder="Type math equation OR paste raw .pd / .maxpat / .gendsp / .scd / .csd patch..."></textarea>
+          <textarea class="formel-ed" spellcheck="false" placeholder="Type math equation OR paste raw Faust .dsp / .pd / .maxpat / .gendsp / .scd / .csd patch..."></textarea>
           <div class="formel-bar">
             <div class="formel-btns">
               <button type="button" class="btn sm primary f-apply">COMPILE / IMPORT</button>
@@ -2341,7 +2345,9 @@
       ta.addEventListener('paste', () => {
         setTimeout(() => {
           const t = ta.value;
-          if (t.includes('#N canvas') || t.includes('"boxes"') || t.includes('SynthDef') || t.includes('<CsInstruments>')) {
+          if (t.includes('#N canvas') || t.includes('"boxes"') || t.includes('SynthDef') ||
+              t.includes('<CsInstruments>') || t.includes('stdfaust.lib') ||
+              t.includes('hslider(') || t.includes('vslider(') || t.includes('process =')) {
             compileFormelLive(isFx, t);
           }
         }, 30);
