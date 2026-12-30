@@ -1498,7 +1498,7 @@
         modes: ['01 CORPUS EXCITE', '02 REESE / SWARM', '03 ACID / LPG', '04 CHAOS MONOLITH'],
         modeIdx: 12,
         presets: [
-          { name: 'MONOLITH',      v: [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0] },
+          { name: 'MONOLITH',      v: [0.52,0.58,0.46,0.34,0.42,0.32,0.18,0.54,0.44,0.58,0.34,0.42, 0] },
           { name: 'WOOD MARIMBA',  v: [0.22,0.68,0.32,0.18,0.02,0.14,0.16,0.64,0.30,0.88,0.34,0.42, 0] },
           { name: 'STEEL BUNKER',  v: [0.46,0.78,0.36,0.74,0.67,0.28,0.42,0.70,0.48,0.86,0.52,0.58, 0] },
           { name: 'DARK CHOIR',    v: [0.68,0.76,0.82,0.28,0.98,0.38,0.18,0.74,0.26,0.92,0.34,0.78, 0] },
@@ -1507,17 +1507,17 @@
         ],
         params: [
           { i:4,  name:'BODY MATERIAL',   min:0, max:1, step:0.01, def:0.42, fmt:fmtMat, hi:true },
-          { i:9,  name:'CORPUS MIX',      min:0, max:1, step:0.01, def:0.60, fmt:fmtPct, hi:true },
+          { i:9,  name:'CORPUS MIX',      min:0, max:1, step:0.01, def:0.58, fmt:fmtPct, hi:true },
           { i:1,  name:'CORPUS RING Q',   min:0, max:1, step:0.01, def:0.58, fmt:v => 'Q ' + (5*Math.pow(6.2,v)).toFixed(1) },
-          { i:7,  name:'ODE 24DB CUTOFF', min:0, max:1, step:0.01, def:0.56, fmt:fmtCut },
-          { i:10, name:'ODE DRIVE / RES', min:0, max:1, step:0.01, def:0.48, fmt:fmtPct },
-          { i:2,  name:'VACTROL ENV',     min:0, max:1, step:0.01, def:0.54, fmt:fmtPct },
+          { i:7,  name:'ODE 24DB CUTOFF', min:0, max:1, step:0.01, def:0.54, fmt:fmtCut },
+          { i:10, name:'ODE DRIVE / RES', min:0, max:1, step:0.01, def:0.34, fmt:fmtPct },
+          { i:2,  name:'VACTROL ENV',     min:0, max:1, step:0.01, def:0.46, fmt:fmtPct },
           { i:0,  name:'SWARM DETUNE',    min:0, max:1, step:0.01, def:0.52, fmt:fmtPct },
           { i:3,  name:'OSC MORPH',       min:0, max:1, step:0.01, def:0.34, fmt:v => v<0.34?'SAW':(v<0.65?'PWM':'5TH') },
-          { i:6,  name:'SYNC / FOLD',     min:0, max:1, step:0.01, def:0.36, fmt:fmtPct },
+          { i:6,  name:'SYNC / FOLD',     min:0, max:1, step:0.01, def:0.18, fmt:fmtPct },
           { i:5,  name:'LORENZ CHAOS',    min:0, max:1, step:0.01, def:0.32, fmt:fmtPct },
           { i:8,  name:'CHAOS RATE',      min:0, max:1, step:0.01, def:0.44, fmt:v => (0.16*Math.pow(95,v)).toFixed(2)+' Hz' },
-          { i:11, name:'WAREHOUSE STAGE', min:0, max:1, step:0.01, def:0.46, fmt:fmtPct },
+          { i:11, name:'WAREHOUSE STAGE', min:0, max:1, step:0.01, def:0.42, fmt:fmtPct },
         ]
       },
       {
@@ -1712,8 +1712,8 @@
     async function preloadAssets() {
       if (cachedAssets) return cachedAssets;
       const [jsResp, wasmResp] = await Promise.all([
-        fetch('aethel_studio.js?v=132'),
-        fetch('aethel_studio.wasm?v=132')
+        fetch('aethel_studio.js?v=133'),
+        fetch('aethel_studio.wasm?v=133')
       ]);
       if (!jsResp.ok || !wasmResp.ok) throw new Error('Failed loading aethel_studio WASM assets');
       cachedAssets = { jsText: await jsResp.text(), wasmBuf: await wasmResp.arrayBuffer() };
@@ -1910,7 +1910,7 @@
       if (!window.AethelStudioModule) {
         await new Promise((resolve, reject) => {
           const s = document.createElement('script');
-          s.src = 'aethel_studio.js?v=132';
+          s.src = 'aethel_studio.js?v=133';
           s.onload = resolve; s.onerror = reject;
           document.head.appendChild(s);
         });
