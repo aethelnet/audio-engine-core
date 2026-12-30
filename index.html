@@ -691,9 +691,69 @@
       line-height: 1.4;
     }
 
+    .tab-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
     .tab-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
     .tab-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
     .tab-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+    @media (max-width: 720px) { .tab-grid-5 { grid-template-columns: repeat(2, 1fr); } }
+
+    .formel-dock {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      background: var(--stage-bg);
+    }
+    .formel-flow-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+    }
+    .flow-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border: 1px solid var(--border-hi);
+      background: var(--panel);
+      color: var(--text-pri);
+      font-weight: 700;
+    }
+    .flow-pill .role { color: var(--accent); }
+    .flow-pill.fx .role { color: var(--accent2); }
+    .flow-arrow { color: var(--text-dim); font-weight: 700; }
+    .formel-ed {
+      width: 100%;
+      min-height: 54px;
+      resize: vertical;
+      padding: 7px 9px;
+      border: 1px solid var(--border-hi);
+      background: var(--panel);
+      color: var(--text-pri);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .formel-ed:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+    .formel-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .formel-btns { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .formel-status {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      color: var(--ok);
+    }
+    .formel-status.err { color: var(--accent); }
 
     .cad-tab {
       padding: 7px 8px;
@@ -1061,9 +1121,9 @@
               <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="btn primary">
                 DOWNLOAD FORMEL + 9 FREE PLUGINS ↗
               </a>
-              <a href="#wasm-lab" class="btn inv">
-                PLAY WASM LAB IN BROWSER ↓
-              </a>
+              <button type="button" onclick="window.auditionPlugin(4,0)" class="btn inv">
+                PLAY FORMEL LIVE IN BROWSER ↓
+              </button>
               <a href="https://youtu.be/BTtBfFY83G8" target="_blank" rel="noreferrer" class="btn">
                 60s VIDEO DEMO ↗
               </a>
@@ -1110,15 +1170,15 @@
     <!-- ================================================================== -->
     <section id="wasm-lab" class="cad-frame">
       <div class="cad-bar">
-        <span><span class="tag-accent">01 // LIVE C++20 WEBASSEMBLY BENCH</span> · EXACT NATIVE DSP HEADERS IN 116 KB</span>
-        <span>CLICK PLAY · QWERTY (A-K) · USB WEB MIDI</span>
+        <span><span class="tag-accent">01 // LIVE C++20 WEBASSEMBLY BENCH</span> · ALL 12 ENGINES + LIVE FORMEL COMPILER &amp; 4-FORMAT IMPORTER</span>
+        <span>CLICK PLAY · TYPE EQUATIONS · PASTE .PD / .MAXPAT / .SCD / .CSD · MIDI</span>
       </div>
 
       <div class="lab-top">
         <div class="lab-intro">
-          <h2>Audition all 10 real C++20 engines directly in your browser</h2>
+          <h2>Play Aethel FORMEL &amp; all 12 real C++20 engines directly in your browser</h2>
           <p>
-            No JavaScript audio mockup: this runs the exact C++20 plugin headers compiled to <code>aethel_studio.wasm</code>. Pick any synth or the 128 BPM Berlin drum groove on the left and route it straight through any FX processor on the right.
+            No JavaScript audio mockup: this runs the exact C++20 plugin headers compiled to <code>aethel_studio.wasm</code> — including the live <strong>Aethel FORMEL</strong> bytecode compiler, ADAA + 8&times; oversampling, and 4-format Pd/Max/SC/Csound patch importer.
           </p>
         </div>
         <div class="lab-transport">
@@ -1167,11 +1227,12 @@
           <div class="rack-col-head">
             <div>
               <div class="rack-kicker" style="color:var(--accent)">STAGE 01 // SOURCE INSTRUMENT</div>
-              <div id="src-subtitle" class="rack-sub">S03 · Aethel KÖRPER</div>
+              <div id="src-subtitle" class="rack-sub">X01 · Aethel FORMEL</div>
             </div>
           </div>
-          <div id="src-tabs" class="tab-grid-4"></div>
+          <div id="src-tabs" class="tab-grid-5"></div>
           <div id="src-presets-row" class="preset-strip"></div>
+          <div id="src-formel-dock"></div>
           <div id="src-modes" class="tab-grid-4"></div>
           <div id="src-sliders" class="slider-grid-3"></div>
         </div>
@@ -1184,7 +1245,9 @@
             </div>
             <button type="button" id="btn-fx-bypass" class="btn sm subtle">BYPASS: OFF</button>
           </div>
-          <div id="fx-tabs" class="tab-grid-3"></div>
+          <div id="fx-tabs" class="tab-grid-4"></div>
+          <div id="fx-presets-row" class="preset-strip"></div>
+          <div id="fx-formel-dock"></div>
           <div id="fx-modes" class="tab-grid-2"></div>
           <div id="fx-sliders" class="slider-grid-2"></div>
         </div>
@@ -1331,9 +1394,9 @@
           </div>
           <div class="free-links">
             <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/blob/main/docs/formulas/FORMEL_DSL.md" target="_blank" rel="noreferrer" class="link-slate">DSL DOCS ↗</a>
+            <button type="button" onclick="window.auditionPlugin(4,0)" class="link-slate">PLAY LIVE ↑</button>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/blob/main/docs/formulas/FORMEL_DSL.md" target="_blank" rel="noreferrer" class="link-muted">DSL DOCS ↗</a>
             <a href="https://youtu.be/Ut_byCpF5t8" target="_blank" rel="noreferrer" class="link-muted">54s VID ↗</a>
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/blob/main/docs/formulas/AGENTS.md" target="_blank" rel="noreferrer" class="link-muted">AGENTS.MD ↗</a>
           </div>
         </div>
 
@@ -1347,7 +1410,7 @@
           </div>
           <div class="free-links">
             <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/tree/main/docs/formulas" target="_blank" rel="noreferrer" class="link-slate">106 FORMULAS ↗</a>
+            <button type="button" onclick="window.auditionPlugin(3,7)" class="link-slate">TRY LIVE ↑</button>
             <a href="https://youtu.be/7dtqrJelPDg" target="_blank" rel="noreferrer" class="link-muted">51s VID ↗</a>
           </div>
         </div>
@@ -1526,7 +1589,31 @@
     const fmtHz = v => v >= 1000 ? (v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz';
     const fmtDb = v => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB';
 
+    const FORMEL_SYNTH_FACTORY = [
+      'WEST-COAST FOLD', 'TZ-FM GLASS BELL', 'BERLIN ACID 303', 'SUPER SWARM SYNC',
+      'PHASE DISTORTION', 'KARPLUS PLUCK', 'CHAOS ATTRACTOR', 'SUB-HARM ORGAN'
+    ];
+    const FORMEL_FX_FACTORY = [
+      'ADAA TUBE SAT', 'BUCHLA WAVEFOLD', 'CHEBYSHEV EXCITER', 'DYNAMIC VCA COMP',
+      'STEREO FLANGE COMB', 'RESONANT AUTO-WAH', 'LOFI CRUSH CLIP', 'HAAS STEREO TILT'
+    ];
+    const FORMEL_DEMO_IMPORTS = {
+      pd_synth: `#N canvas 0 0 600 400 10;\n#X obj 80 40 osc~ 220;\n#X obj 260 40 *~ 2.5;\n#X obj 260 80 osc~;\n#X obj 120 130 +~;\n#X obj 120 170 *~ 4.2;\n#X obj 120 210 wrap~;\n#X obj 120 250 vcf~ 1800 3.0;\n#X obj 120 290 dac~;\n#X connect 0 0 3 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 1;\n#X connect 3 0 4 0;\n#X connect 4 0 5 0;\n#X connect 5 0 6 0;\n#X connect 6 0 7 0;`,
+      sc_synth: `SynthDef(\\berlinAcid303, { |freq=110, cutoff=850, res=2.4, drive=2.8, sub=0.45|\n  var sig = Saw.ar(freq) + (Pulse.ar(freq * 0.5, 0.5) * sub);\n  var flt = MoogFF.ar(sig, cutoff * (0.4 + (2.2 * EnvGen.kr(Env.perc))), res);\n  var sat = (flt * drive).tanh;\n  Out.ar(0, sat);\n}).add;`,
+      max_synth: `{"patcher":{"boxes":[{"box":{"id":"b1","text":"in 1 freq"}},{"box":{"id":"b2","text":"param ratio 2 @min 0.5 @max 8"}},{"box":{"id":"b3","text":"param index 2.4 @min 0.1 @max 10"}},{"box":{"id":"b4","text":"param fold_amt 2.8 @min 0.5 @max 8"}},{"box":{"id":"b5","text":"*"}},{"box":{"id":"b6","text":"cycle"}},{"box":{"id":"b7","text":"*"}},{"box":{"id":"b8","text":"+"}},{"box":{"id":"b9","text":"cycle"}},{"box":{"id":"b10","text":"*"}},{"box":{"id":"b11","text":"fold -1 1"}},{"box":{"id":"b12","text":"out 1"}}],"lines":[{"patchline":{"source":["b1",0],"destination":["b5",0]}},{"patchline":{"source":["b2",0],"destination":["b5",1]}},{"patchline":{"source":["b5",0],"destination":["b6",0]}},{"patchline":{"source":["b6",0],"destination":["b7",0]}},{"patchline":{"source":["b3",0],"destination":["b7",1]}},{"patchline":{"source":["b7",0],"destination":["b8",0]}},{"patchline":{"source":["b1",0],"destination":["b8",1]}},{"patchline":{"source":["b8",0],"destination":["b9",0]}},{"patchline":{"source":["b9",0],"destination":["b10",0]}},{"patchline":{"source":["b4",0],"destination":["b10",1]}},{"patchline":{"source":["b10",0],"destination":["b11",0]}},{"patchline":{"source":["b11",0],"destination":["b12",0]}}]}}`,
+      sc_fx: `SynthDef(\\dubSpaceResonator, { |cutoff=1400, rq=0.25, drive=2.2, delay_s=0.14|\n  var inp = In.ar(0, 2);\n  var filt = BPF.ar((inp * drive).tanh, cutoff, rq);\n  var echo = CombL.ar(filt, 0.5, delay_s, 1.8);\n  var diff = AllpassL.ar(echo, 0.08, 0.031, 0.6);\n  Out.ar(0, ((inp * 0.55) + (diff * 0.65)).softclip);\n}).add;`,
+      pd_fx: `#N canvas 0 0 500 320 10;\n#X obj 60 30 adc~;\n#X obj 60 75 *~ 3.2;\n#X obj 60 115 clip~ -1 1;\n#X obj 60 155 lop~ 4200;\n#X obj 60 195 delwrite~ d1 300;\n#X obj 200 195 delread~ d1 140;\n#X obj 120 240 +~;\n#X obj 120 280 dac~;\n#X connect 0 0 1 0;\n#X connect 1 0 2 0;\n#X connect 2 0 3 0;\n#X connect 3 0 4 0;\n#X connect 3 0 6 0;\n#X connect 5 0 6 1;\n#X connect 6 0 7 0;`
+    };
+
     const SOURCES = [
+      {
+        id: 4, code: 'X01 FORMEL', badge: 'FREE', isFormel: true,
+        sub: 'X01 · Aethel FORMEL (FREE): Real-Time C++20 Math DSP Synth + Live Compiler + 4-Format Pd/Max/SC/Csound Patch Importer',
+        modes: ['1X DIRECT', '2X POLY', '4X POLY', '8X ULTRA'],
+        modeIdx: 9,
+        presets: [],
+        params: []
+      },
       {
         id: 0, code: 'S03 KÖRPER', badge: 'PAID',
         sub: 'S03 · Aethel KÖRPER: 5-Osc Analog Swarm -> 8-Mode Physical Corpus (Wood/Concrete/Steel/Choir) + 24dB ODE Ladder + 3D Lorenz',
@@ -1594,6 +1681,12 @@
 
     const FX_LIST = [
       { id:0, code:'OFF', sub:'Direct Synth / Drum output -> Master P04 METER', modes:[], modeIdx:-1, params:[] },
+      {
+        id:7, code:'X01 FORMEL FX', isFormel: true,
+        sub:'X01-FX · Aethel FORMEL FX (FREE): Real-Time Math DSP Audio Effect + Live Compiler & 4-Format Importer',
+        modes:['1X DIRECT', '2X POLY', '4X POLY', '8X ULTRA'], modeIdx:9,
+        params:[]
+      },
       {
         id:1, code:'P05 PREP',
         sub:'P05 · Aethel PREP (FREE): 0-Latency 6-Stage Track-Prep & Mix Repair Console',
@@ -1675,28 +1768,53 @@
     ];
 
     const state = {
-      srcId: 0,
+      srcId: 4,
       fxId: 0,
       fxBypass: false,
       autoSeq: true,
       playing: false,
       kbBaseMidi: 38,
-      bufferMode: 'auto', // 'auto' -> Firefox/<=4 cores get 'playback', fast Chromium gets 'balanced'; 'safe' -> forces 'playback'
-      srcVals: [
-        [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0],
-        [0.54,0.43,0.52,0.28,0.66,0.44, 0],
-        [0.68,0.72,0.28,0.32,0.42,0.48, 0],
-        []
-      ],
-      fxVals: [
-        [],
-        [32, 0.22, 0.20, 0.10, 0.28, 0.18, 0],
-        [0.35, -0.20, 0.40, 1400, 0.55, 0.24, 0],
-        [-24, 3.2, 0.42, 0.38, 0.0, 1.0, 0],
-        [0.42, 0.32, 0.34, 0.72, 0.06, 1.00, 3],
-        [0.38, 0.68, 0.42, 0.48, 0.28, 0.72, 0],
-        [1200, 2.6, 3, 1.2, 0.55, 1.0, 0.0]
-      ]
+      bufferMode: 'auto',
+      srcVals: {
+        0: [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0],
+        1: [0.54,0.43,0.52,0.28,0.66,0.44, 0],
+        2: [0.68,0.72,0.28,0.32,0.42,0.48, 0],
+        3: [],
+        4: [0.35, 0.53, 0.75, 0.37, 0.5, 0.5, 0.08, 0.46, 0.0, 1]
+      },
+      fxVals: {
+        0: [],
+        1: [32, 0.22, 0.20, 0.10, 0.28, 0.18, 0],
+        2: [0.35, -0.20, 0.40, 1400, 0.55, 0.24, 0],
+        3: [-24, 3.2, 0.42, 0.38, 0.0, 1.0, 0],
+        4: [0.42, 0.32, 0.34, 0.72, 0.06, 1.00, 3],
+        5: [0.38, 0.68, 0.42, 0.48, 0.28, 0.72, 0],
+        6: [1200, 2.6, 3, 1.2, 0.55, 1.0, 0.0],
+        7: [0.59, 0.62, 0.87, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0, 1]
+      },
+      formel: {
+        synth: {
+          formula: 's = sine(phase) + sub[0..1=0.35]*tri(phase*0.5); out = lp(adaa_fold(s*fold[1..9=3.2]), cutoff[120..16000=4800], res[0.6..6=1.4])*env',
+          status: 'FACTORY: WEST-COAST FOLD (READY)',
+          err: false,
+          vars: [
+            { i:0, name:'SUB', min:0, max:1, def:0.35, norm:0.35, log:false },
+            { i:1, name:'FOLD', min:1, max:9, def:3.2, norm:0.53, log:true },
+            { i:2, name:'CUTOFF', min:120, max:16000, def:4800, norm:0.75, log:true },
+            { i:3, name:'RES', min:0.6, max:6, def:1.4, norm:0.37, log:true }
+          ]
+        },
+        fx: {
+          formula: 'a = x*drive[0.5..18=4.2] + asym[-0.6..0.6=0.14]*x*x; out = lp(adaa_tanh(a)/tanh(max(drive,0.5)), tone[800..18000=12000], 0.7)',
+          status: 'FACTORY: ADAA TUBE SAT (READY)',
+          err: false,
+          vars: [
+            { i:0, name:'DRIVE', min:0.5, max:18, def:4.2, norm:0.59, log:true },
+            { i:1, name:'ASYM', min:-0.6, max:0.6, def:0.14, norm:0.62, log:false },
+            { i:2, name:'TONE', min:800, max:18000, def:12000, norm:0.87, log:true }
+          ]
+        }
+      }
     };
 
     // =========================================================================
@@ -1747,16 +1865,63 @@
     async function preloadAssets() {
       if (cachedAssets) return cachedAssets;
       const [jsResp, wasmResp] = await Promise.all([
-        fetch('aethel_studio.js?v=133'),
-        fetch('aethel_studio.wasm?v=133')
+        fetch('aethel_studio.js?v=134'),
+        fetch('aethel_studio.wasm?v=134')
       ]);
       if (!jsResp.ok || !wasmResp.ok) throw new Error('Failed loading aethel_studio WASM assets');
       cachedAssets = { jsText: await jsResp.text(), wasmBuf: await wasmResp.arrayBuffer() };
       return cachedAssets;
     }
 
+    function wasmWriteAscii(m, str) {
+      const ptr = m._studio_get_str_in_buf();
+      const cap = m._studio_get_str_in_cap();
+      const h = m.HEAPU8;
+      let j = 0;
+      for (let i = 0; i < str.length && j < cap; i++) {
+        const c = str.charCodeAt(i);
+        h[ptr + j++] = c < 128 ? c : 32;
+      }
+      h[ptr + j] = 0;
+      return j;
+    }
+    function wasmReadAscii(m) {
+      const ptr = m._studio_get_str_out_buf();
+      const h = m.HEAPU8;
+      let out = '';
+      for (let i = 0; i < 131072; i++) {
+        const c = h[ptr + i];
+        if (!c) break;
+        out += String.fromCharCode(c);
+      }
+      return out;
+    }
+
     function buildWorkletUrl(jsText) {
       const code = jsText + `
+        function wWriteStr(m, str) {
+          const ptr = m._studio_get_str_in_buf();
+          const cap = m._studio_get_str_in_cap();
+          const h = m.HEAPU8;
+          let j = 0;
+          for (let i = 0; i < str.length && j < cap; i++) {
+            const c = str.charCodeAt(i);
+            h[ptr + j++] = c < 128 ? c : 32;
+          }
+          h[ptr + j] = 0;
+          return j;
+        }
+        function wReadStr(m) {
+          const ptr = m._studio_get_str_out_buf();
+          const h = m.HEAPU8;
+          let out = '';
+          for (let i = 0; i < 131072; i++) {
+            const c = h[ptr + i];
+            if (!c) break;
+            out += String.fromCharCode(c);
+          }
+          return out;
+        }
         class AethelStudioWorklet extends AudioWorkletProcessor {
           constructor(options) {
             super();
@@ -1789,6 +1954,12 @@
           }
           applyFullState(st) {
             this.playing = !!st.playing;
+            if (st.formel && st.formel.synth && st.formel.synth.formula) {
+              this.m._studio_formel_compile(0, wWriteStr(this.m, st.formel.synth.formula));
+            }
+            if (st.formel && st.formel.fx && st.formel.fx.formula) {
+              this.m._studio_formel_compile(1, wWriteStr(this.m, st.formel.fx.formula));
+            }
             this.m._studio_set_source(st.srcId);
             this.m._studio_set_fx(st.fxId);
             this.m._studio_set_fx_bypass(st.fxBypass ? 1 : 0);
@@ -1815,6 +1986,13 @@
             else if (msg.type === 'noteOff') m._studio_note_off(msg.key);
             else if (msg.type === 'chord') m._studio_trigger_chord();
             else if (msg.type === 'panic') m._studio_panic();
+            else if (msg.type === 'formelCompile') {
+              m._studio_formel_compile(msg.isFx ? 1 : 0, wWriteStr(m, msg.text || ''));
+              try { this.port.postMessage({ type: 'formelMeta', isFx: !!msg.isFx, meta: JSON.parse(wReadStr(m)) }); } catch (_) {}
+            } else if (msg.type === 'formelFactory') {
+              m._studio_formel_load_factory(msg.isFx ? 1 : 0, msg.idx | 0);
+              try { this.port.postMessage({ type: 'formelMeta', isFx: !!msg.isFx, meta: JSON.parse(wReadStr(m)) }); } catch (_) {}
+            }
           }
           process(_inputs, outputs) {
             const out = outputs[0];
@@ -1876,6 +2054,37 @@
       else if (msg.type === 'noteOff') m._studio_note_off(msg.key);
       else if (msg.type === 'chord') m._studio_trigger_chord();
       else if (msg.type === 'panic') m._studio_panic();
+      else if (msg.type === 'formelCompile') {
+        m._studio_formel_compile(msg.isFx ? 1 : 0, wasmWriteAscii(m, msg.text || ''));
+        try { onFormelMeta(!!msg.isFx, JSON.parse(wasmReadAscii(m))); } catch (_) {}
+      } else if (msg.type === 'formelFactory') {
+        m._studio_formel_load_factory(msg.isFx ? 1 : 0, msg.idx | 0);
+        try { onFormelMeta(!!msg.isFx, JSON.parse(wasmReadAscii(m))); } catch (_) {}
+      }
+    }
+
+    function onFormelMeta(isFx, meta) {
+      if (!meta) return;
+      const slot = isFx ? state.formel.fx : state.formel.synth;
+      const bank = isFx ? state.fxVals[7] : state.srcVals[4];
+      if (meta.ok) {
+        slot.formula = meta.formula || slot.formula;
+        slot.vars = meta.vars || [];
+        slot.err = false;
+        slot.status = meta.imported
+          ? `${meta.format}: ${meta.summary}`
+          : `${meta.title || 'FORMEL'} · ${slot.vars.length} AUTO DIALS`;
+        for (let k = 0; k < 6; k++) bank[k] = 0.5;
+        slot.vars.forEach(v => { bank[v.i] = v.norm; });
+        if (typeof meta.aux1 === 'number') bank[6] = meta.aux1;
+        if (typeof meta.aux2 === 'number') bank[7] = meta.aux2;
+        if (typeof meta.out_db === 'number') bank[8] = meta.out_db;
+      } else {
+        slot.err = true;
+        slot.status = 'ERROR: ' + (meta.error || meta.summary || 'INVALID FORMULA');
+      }
+      if (isFx) renderFxPanel();
+      else renderSourcePanel();
     }
 
     function onTelemetry(d) {
@@ -1907,7 +2116,7 @@
         return true;
       }
       const statusTxt = document.getElementById('engine-status-text');
-      if (statusTxt) statusTxt.textContent = 'LOADING 116 KB WASM...';
+      if (statusTxt) statusTxt.textContent = 'LOADING C++20 WASM...';
       const assets = await preloadAssets();
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { alert('Web Audio API not supported in this browser.'); return false; }
@@ -1931,7 +2140,9 @@
             processorOptions: { wasmBinary: assets.wasmBuf.slice(0), initState: JSON.parse(JSON.stringify(state)) }
           });
           workletNode.port.onmessage = (ev) => {
-            if (ev.data && ev.data.type === 'telemetry') onTelemetry(ev.data);
+            if (!ev.data) return;
+            if (ev.data.type === 'telemetry') onTelemetry(ev.data);
+            else if (ev.data.type === 'formelMeta') onFormelMeta(ev.data.isFx, ev.data.meta);
           };
           workletNode.connect(audioCtx.destination);
           return true;
@@ -1945,7 +2156,7 @@
       if (!window.AethelStudioModule) {
         await new Promise((resolve, reject) => {
           const s = document.createElement('script');
-          s.src = 'aethel_studio.js?v=133';
+          s.src = 'aethel_studio.js?v=134';
           s.onload = resolve; s.onerror = reject;
           document.head.appendChild(s);
         });
@@ -1954,6 +2165,8 @@
       fallbackMod._studio_init(audioCtx.sampleRate);
       const pL = fallbackMod._studio_get_left_buf() >> 2;
       const pR = fallbackMod._studio_get_right_buf() >> 2;
+      if (state.formel.synth.formula) fallbackMod._studio_formel_compile(0, wasmWriteAscii(fallbackMod, state.formel.synth.formula));
+      if (state.formel.fx.formula) fallbackMod._studio_formel_compile(1, wasmWriteAscii(fallbackMod, state.formel.fx.formula));
       sendEngine({ type: 'source', id: state.srcId, vals: state.srcVals[state.srcId] });
       sendEngine({ type: 'fx', id: state.fxId, vals: state.fxVals[state.fxId] });
       sendEngine({ type: 'fxBypass', val: state.fxBypass });
@@ -2047,11 +2260,105 @@
       await setPlaying(true);
     };
 
+    function parseFlowStagePills(formula, isFx) {
+      const parts = String(formula || '').split(';').map(s => s.trim()).filter(Boolean);
+      const out = [];
+      if (isFx) out.push({ role: 'IN', name: 'AUDIO' });
+      parts.forEach((st, idx) => {
+        const eq = st.indexOf('=');
+        const lhs = eq > 0 ? st.slice(0, eq).trim().toUpperCase().slice(0, 8) : (idx === parts.length - 1 ? 'OUT' : ('S' + (idx + 1)));
+        const rhs = (eq > 0 ? st.slice(eq + 1) : st).toLowerCase();
+        let role = 'DSP';
+        if (idx === parts.length - 1 && (lhs === 'OUT' || parts.length === 1)) role = 'BUS';
+        else if (/\b(saw|sine|sin|tri|pulse|noise|ph)\b/.test(rhs)) role = 'OSC';
+        else if (/\b(ladder|lp|hp|bp|peak|shelf_lo|shelf_hi)\b/.test(rhs)) role = 'FLT';
+        else if (/\b(adaa_|tanh|fold|clip|softclip|crush|drive|asym)\b/.test(rhs)) role = 'NL';
+        else if (/\b(delay|comb|apf|z1|prev)\b/.test(rhs)) role = 'DLY';
+        out.push({ role, name: lhs });
+      });
+      return out.slice(0, 7);
+    }
+
+    function fmtFormelVar(v, norm) {
+      const mapped = v.log
+        ? (Math.max(1e-6, v.min) * Math.pow(Math.max(1e-6, v.max) / Math.max(1e-6, v.min), norm))
+        : (v.min + norm * (v.max - v.min));
+      if (v.max >= 1000 && v.min >= 20) return fmtHz(mapped);
+      if (Math.abs(mapped) >= 100) return Math.round(mapped).toString();
+      if (Math.abs(mapped) >= 10) return mapped.toFixed(1);
+      return mapped.toFixed(2);
+    }
+
+    async function compileFormelLive(isFx, rawText) {
+      const slot = isFx ? state.formel.fx : state.formel.synth;
+      slot.formula = rawText;
+      if (!audioCtx) {
+        await setPlaying(true);
+      }
+      sendEngine({ type: 'formelCompile', isFx, text: rawText });
+    }
+
+    async function loadFormelFactory(isFx, idx) {
+      if (!audioCtx) {
+        await setPlaying(true);
+      }
+      sendEngine({ type: 'formelFactory', isFx, idx });
+    }
+
+    function renderFormelDock(container, isFx) {
+      const slot = isFx ? state.formel.fx : state.formel.synth;
+      const pills = parseFlowStagePills(slot.formula, isFx);
+      const pillsHtml = pills.map((p, idx) =>
+        `${idx > 0 ? '<span class="flow-arrow">→</span>' : ''}<span class="flow-pill ${isFx ? 'fx' : ''}"><span class="role">${p.role}</span><span>${p.name}</span></span>`
+      ).join('');
+      const demoBtns = isFx
+        ? `<button type="button" class="preset-btn f-demo" data-demo="pd_fx">TRY .PD FX</button>
+           <button type="button" class="preset-btn f-demo" data-demo="sc_fx">TRY .SCD FX</button>`
+        : `<button type="button" class="preset-btn f-demo" data-demo="pd_synth">TRY .PD PATCH</button>
+           <button type="button" class="preset-btn f-demo" data-demo="max_synth">TRY MAX GEN~</button>
+           <button type="button" class="preset-btn f-demo" data-demo="sc_synth">TRY .SCD</button>`;
+      container.innerHTML = `
+        <div class="formel-dock">
+          <div class="formel-flow-row">${pillsHtml}</div>
+          <textarea class="formel-ed" spellcheck="false" placeholder="Type math equation OR paste raw .pd / .maxpat / .gendsp / .scd / .csd patch..."></textarea>
+          <div class="formel-bar">
+            <div class="formel-btns">
+              <button type="button" class="btn sm primary f-apply">COMPILE / IMPORT</button>
+              ${demoBtns}
+            </div>
+            <span class="formel-status ${slot.err ? 'err' : ''}">${slot.status}</span>
+          </div>
+        </div>`;
+      const ta = container.querySelector('.formel-ed');
+      ta.value = slot.formula;
+      container.querySelector('.f-apply').onclick = () => compileFormelLive(isFx, ta.value);
+      ta.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          compileFormelLive(isFx, ta.value);
+        }
+      });
+      ta.addEventListener('paste', () => {
+        setTimeout(() => {
+          const t = ta.value;
+          if (t.includes('#N canvas') || t.includes('"boxes"') || t.includes('SynthDef') || t.includes('<CsInstruments>')) {
+            compileFormelLive(isFx, t);
+          }
+        }, 30);
+      });
+      container.querySelectorAll('.f-demo').forEach((b) => {
+        b.onclick = () => {
+          const txt = FORMEL_DEMO_IMPORTS[b.dataset.demo];
+          if (txt) compileFormelLive(isFx, txt);
+        };
+      });
+    }
+
     // =========================================================================
     // 3. Dynamic CAD Rack Rendering
     // =========================================================================
     function renderSourcePanel() {
-      const def = SOURCES[state.srcId];
+      const def = SOURCES.find(s => s.id === state.srcId) || SOURCES[0];
       document.getElementById('src-subtitle').textContent = def.sub;
 
       const tabsEl = document.getElementById('src-tabs');
@@ -2068,7 +2375,25 @@
 
       const preEl = document.getElementById('src-presets-row');
       preEl.innerHTML = '';
-      if (def.presets.length) {
+      const dockEl = document.getElementById('src-formel-dock');
+      dockEl.innerHTML = '';
+
+      if (def.isFormel) {
+        const lbl = document.createElement('span');
+        lbl.style.color = 'var(--text-dim)';
+        lbl.style.marginRight = '4px';
+        lbl.textContent = 'FORMULAS:';
+        preEl.appendChild(lbl);
+        FORMEL_SYNTH_FACTORY.forEach((nm, idx) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'preset-btn';
+          b.textContent = nm;
+          b.onclick = () => loadFormelFactory(false, idx);
+          preEl.appendChild(b);
+        });
+        renderFormelDock(dockEl, false);
+      } else if (def.presets.length) {
         const lbl = document.createElement('span');
         lbl.style.color = 'var(--text-dim)';
         lbl.style.marginRight = '4px';
@@ -2108,11 +2433,43 @@
 
       const slEl = document.getElementById('src-sliders');
       slEl.innerHTML = '';
-      if (!def.params.length) {
-        slEl.innerHTML = '<div class="info-box">128 BPM Berlin Club Kick, Snare, 16th Hi-Hat &amp; 50 Hz Sub-Bass groove active. Pick any FX processor on the right (<strong>P05 PREP</strong>, <strong>P07 TRANSIENT</strong>, <strong>P06 ODE COMP</strong>, <strong>P03 ZERFALL</strong>, <strong>P02 RESONANZ</strong>, <strong>P01 LIQUID ODE</strong>) and toggle <strong>BYPASS</strong> to A/B.</div>';
+      const vals = state.srcVals[state.srcId];
+
+      if (def.isFormel) {
+        const fvars = state.formel.synth.vars || [];
+        const dynParams = [
+          ...fvars.map((v, k) => ({ i: v.i, name: v.name, min: 0, max: 1, step: 0.005, fmt: x => fmtFormelVar(v, x), hi: k < 2 })),
+          { i: 6, name: 'ENV ATTACK', min: 0, max: 1, step: 0.01, fmt: x => Math.round(0.5 * Math.pow(3000, x)) + ' ms' },
+          { i: 7, name: 'ENV DECAY',  min: 0, max: 1, step: 0.01, fmt: x => (0.015 * Math.pow(533, x)).toFixed(2) + ' s' }
+        ];
+        dynParams.forEach((p) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'slider-cell';
+          const cur = vals[p.i] ?? 0.5;
+          wrap.innerHTML = `
+            <div class="slider-head">
+              <span class="slider-name ${p.hi ? 'hi-src' : ''}">${p.name}</span>
+              <span class="slider-val val-out">${p.fmt(cur)}</span>
+            </div>
+            <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${cur}" class="cad-range" />
+          `;
+          const inp = wrap.querySelector('input');
+          const out = wrap.querySelector('.val-out');
+          inp.addEventListener('input', () => {
+            const v = parseFloat(inp.value);
+            vals[p.i] = v;
+            out.textContent = p.fmt(v);
+            sendEngine({ type: 'srcParam', idx: p.i, val: v });
+          });
+          slEl.appendChild(wrap);
+        });
         return;
       }
-      const vals = state.srcVals[state.srcId];
+
+      if (!def.params.length) {
+        slEl.innerHTML = '<div class="info-box">128 BPM Berlin Club Kick, Snare, 16th Hi-Hat &amp; 50 Hz Sub-Bass groove active. Pick any FX processor on the right (<strong>X01 FORMEL FX</strong>, <strong>P05 PREP</strong>, <strong>P07 TRANSIENT</strong>, <strong>P06 ODE COMP</strong>, <strong>P03 ZERFALL</strong>, <strong>P02 RESONANZ</strong>, <strong>P01 LIQUID ODE</strong>) and toggle <strong>BYPASS</strong> to A/B.</div>';
+        return;
+      }
       def.params.forEach((p) => {
         const wrap = document.createElement('div');
         wrap.className = 'slider-cell';
@@ -2137,7 +2494,7 @@
     }
 
     function renderFxPanel() {
-      const def = FX_LIST[state.fxId];
+      const def = FX_LIST.find(f => f.id === state.fxId) || FX_LIST[0];
       document.getElementById('fx-subtitle').textContent = def.sub;
 
       const tabsEl = document.getElementById('fx-tabs');
@@ -2151,6 +2508,27 @@
         b.onclick = () => selectFx(fx.id);
         tabsEl.appendChild(b);
       });
+
+      const preEl = document.getElementById('fx-presets-row');
+      preEl.innerHTML = '';
+      const dockEl = document.getElementById('fx-formel-dock');
+      dockEl.innerHTML = '';
+      if (def.isFormel) {
+        const lbl = document.createElement('span');
+        lbl.style.color = 'var(--text-dim)';
+        lbl.style.marginRight = '4px';
+        lbl.textContent = 'FX FORMULAS:';
+        preEl.appendChild(lbl);
+        FORMEL_FX_FACTORY.forEach((nm, idx) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'preset-btn';
+          b.textContent = nm;
+          b.onclick = () => loadFormelFactory(true, idx);
+          preEl.appendChild(b);
+        });
+        renderFormelDock(dockEl, true);
+      }
 
       const modesEl = document.getElementById('fx-modes');
       modesEl.innerHTML = '';
@@ -2172,11 +2550,43 @@
 
       const slEl = document.getElementById('fx-sliders');
       slEl.innerHTML = '';
-      if (!def.params.length) {
-        slEl.innerHTML = '<div class="info-box">Signal passes straight from Source -> Master <strong>P04 METER</strong>. Select any FX plugin above to insert it live.</div>';
+      const vals = state.fxVals[state.fxId];
+
+      if (def.isFormel) {
+        const fvars = state.formel.fx.vars || [];
+        const dynParams = [
+          ...fvars.map((v, k) => ({ i: v.i, name: v.name, min: 0, max: 1, step: 0.005, fmt: x => fmtFormelVar(v, x), hi: k < 2 })),
+          { i: 6, name: 'IN GAIN', min: -18, max: 18, step: 0.5, fmt: fmtDb },
+          { i: 7, name: 'WET MIX', min: 0, max: 1, step: 0.01, fmt: fmtPct }
+        ];
+        dynParams.forEach((p) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'slider-cell';
+          const cur = vals[p.i] ?? 0.5;
+          wrap.innerHTML = `
+            <div class="slider-head">
+              <span class="slider-name ${p.hi ? 'hi-fx' : ''}">${p.name}</span>
+              <span class="slider-val val-out">${p.fmt(cur)}</span>
+            </div>
+            <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${cur}" class="cad-range fx-range" />
+          `;
+          const inp = wrap.querySelector('input');
+          const out = wrap.querySelector('.val-out');
+          inp.addEventListener('input', () => {
+            const v = parseFloat(inp.value);
+            vals[p.i] = v;
+            out.textContent = p.fmt(v);
+            sendEngine({ type: 'fxParam', idx: p.i, val: v });
+          });
+          slEl.appendChild(wrap);
+        });
         return;
       }
-      const vals = state.fxVals[state.fxId];
+
+      if (!def.params.length) {
+        slEl.innerHTML = '<div class="info-box">Signal passes straight from Source -> Master <strong>P04 METER</strong>. Select <strong>X01 FORMEL FX</strong> or any FX plugin above to insert it live.</div>';
+        return;
+      }
       def.params.forEach((p) => {
         const wrap = document.createElement('div');
         wrap.className = 'slider-cell';
