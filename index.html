@@ -3,545 +3,1484 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AETHEL AUDIO // Berlin Precision DSP Plugins (AUv2 · VST3 · CLAP · LV2)</title>
+  <title>AETHEL AUDIO // Berlin C++20 DSP Plugins (AUv2 · VST3 · CLAP · LV2)</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <meta name="description" content="Zero-DRM Berlin C++20 audio plugins (AUv2 / VST3 / CLAP / LV2 for macOS Universal, Windows &amp; Linux). 7 Free Studio Essentials (PREP, TRANSIENT, GLASS FM, KARPLUS, METER, ODE, RESONANZ) + 3 Paid Flagships (S03 KÖRPER Synth, P06 ODE COMP, P03 ZERFALL) + live C++20 WebAssembly DSP sandbox." />
+  <meta name="description" content="Zero-DRM Berlin C++20 audio plugins (AUv2 / VST3 / CLAP / LV2 for macOS Universal, Windows & Linux). 7 Free Studio Tools (PREP, TRANSIENT, GLASS FM, KARPLUS, METER, ODE, RESONANZ) + 3 Paid Instruments (S03 KÖRPER, P06 ODE COMP, P03 ZERFALL) + live C++20 WebAssembly sandbox." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://audio.aethelburg.network/" />
-  <meta property="og:title" content="AETHEL AUDIO (Berlin) — 10 Zero-DRM C++20 Plugins (7 Free + 3 Flagships)" />
-  <meta property="og:description" content="Anti-skeuomorphic 2x HiDPI CAD audio plugins (~250 KB, zero OpenGL/WebView, zero iLok). 7 Free plugins incl. PREP, TRANSIENT LR4, GLASS FM &amp; KARPLUS + S03 KÖRPER Hybrid Synth &amp; P06 ODE COMP." />
+  <meta property="og:title" content="AETHEL AUDIO (Berlin) · 10 Zero-DRM C++20 Plugins (7 Free + 3 Paid)" />
+  <meta property="og:description" content="Native 2x SSAA CAD audio plugins (~250 KB, zero OpenGL/WebView, zero DRM). 7 free studio tools + S03 KÖRPER Synth, P06 ODE COMP & P03 ZERFALL, playable live in browser." />
   <meta property="og:image" content="https://audio.aethelburg.network/covers/aethel_complete_bundle_cover_v13.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="AETHEL AUDIO (Berlin) — 10 Zero-DRM C++20 Plugins" />
-  <meta name="twitter:description" content="7 Free Zero-DRM Plugins + S03 KÖRPER Hybrid Synth, P06 ODE COMP &amp; P03 ZERFALL (AUv2/VST3/CLAP/LV2 for Mac, Win &amp; Linux)." />
+  <meta name="twitter:title" content="AETHEL AUDIO (Berlin) · 10 Zero-DRM C++20 Plugins" />
+  <meta name="twitter:description" content="7 Free Zero-DRM Plugins + S03 KÖRPER Synth, P06 ODE COMP & P03 ZERFALL (AUv2/VST3/CLAP/LV2 for Mac, Win & Linux)." />
   <meta name="twitter:image" content="https://audio.aethelburg.network/covers/aethel_complete_bundle_cover_v13.png" />
   <link rel="canonical" href="https://audio.aethelburg.network/" />
 
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            mono: ['"JetBrains Mono"', 'monospace'],
-            sans: ['"Space Grotesk"', 'sans-serif'],
-          }
-        }
-      }
-    };
-  </script>
   <style>
+    /* ========================================================================
+       Aethel Precision Instrument CSS : Exact 1:1 Mirror of aethel_cad_canvas.hpp
+       Default: Braun Atelier Warm-Anodized Paper (#EBE9E3 / #F2F0EB / #D94226)
+       Dark Mode: Matte Anodized Lab Chassis (#0D0E10 / #111215 / #E04A2E)
+       Zero border-radius, zero drop-shadows, zero third-party CDNs or fonts.
+       ======================================================================== */
     :root {
-      --bg-primary: #f8f8f6;
-      --bg-secondary: #f0f0ec;
-      --bg-card: #ffffff;
-      --border-hairline: #e2e2dc;
-      --border-strong: #1a1a1a;
-      --text-primary: #121212;
-      --text-secondary: #5a5a54;
-      --text-muted: #8c8c82;
-      --code-bg: #ecece6;
-      --scope-bg: #f4f4ee;
+      --bg: #ebe9e3;
+      --panel: #f2f0eb;
+      --panel-hov: #e6e3dc;
+      --stage-bg: #e3e0d8;
+      --track-bg: #cfcbc1;
+      --border: #c2beb4;
+      --border-hi: #8a867c;
+      --border-ink: #16181c;
+      --grid-dot: rgba(22, 24, 28, 0.11);
+      --text-pri: #16181c;
+      --text-sec: #52565e;
+      --text-dim: #76746b;
+      --inv-bg: #181a1f;
+      --inv-fg: #f3f1ec;
+      --accent: #d94226;
+      --accent-hov: #bd351c;
+      --accent-soft: rgba(217, 66, 38, 0.10);
+      --accent2: #3d5e73;
+      --accent2-soft: rgba(61, 94, 115, 0.12);
+      --ok: #2c6e49;
+      --ok-soft: rgba(44, 110, 73, 0.11);
+      --font-sans: 'DIN Alternate', 'Helvetica Neue', 'Liberation Sans', system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
     }
-    .dark {
-      --bg-primary: #0a0a0c;
-      --bg-secondary: #121216;
-      --bg-card: #141418;
-      --border-hairline: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.2);
-      --text-primary: #f3f4f6;
-      --text-secondary: #9ca3af;
-      --text-muted: #6b7280;
-      --code-bg: rgba(0, 0, 0, 0.7);
-      --scope-bg: rgba(0, 0, 0, 0.6);
+
+    html.dark {
+      --bg: #0d0e10;
+      --panel: #111215;
+      --panel-hov: #16181c;
+      --stage-bg: #090a0c;
+      --track-bg: #1c1e24;
+      --border: #282b32;
+      --border-hi: #4a4f5c;
+      --border-ink: #eceef2;
+      --grid-dot: rgba(236, 238, 242, 0.08);
+      --text-pri: #eceef2;
+      --text-sec: #8a909e;
+      --text-dim: #666b78;
+      --inv-bg: #e8eaef;
+      --inv-fg: #0b0c0e;
+      --accent: #e04a2e;
+      --accent-hov: #f0593c;
+      --accent-soft: rgba(224, 74, 46, 0.14);
+      --accent2: #8fa8b8;
+      --accent2-soft: rgba(143, 168, 184, 0.14);
+      --ok: #5ea87d;
+      --ok-soft: rgba(94, 168, 125, 0.14);
     }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
-      background-color: var(--bg-primary);
-      color: var(--text-primary);
-      font-family: 'Space Grotesk', sans-serif;
-      transition: background-color 0.2s ease, color 0.2s ease;
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--bg);
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 28px 28px;
+      color: var(--text-pri);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    .font-mono-tech {
-      font-family: 'JetBrains Mono', monospace;
+
+    a { color: inherit; text-decoration: none; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      background: var(--stage-bg);
+      border: 1px solid var(--border);
+      padding: 1px 4px;
+    }
+    ::selection { background: var(--accent); color: #ffffff; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+
+    /* Top CAD Title Block Header */
+    .cad-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border-ink);
+    }
+    .cad-header-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 9px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand-block {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--border-ink);
+      background: var(--stage-bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .brand-name {
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .brand-rev {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+      letter-spacing: 0.04em;
+    }
+    .brand-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-sec);
+      margin-top: 1px;
+    }
+
+    .hud-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-sec);
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      background: var(--stage-bg);
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--ok);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .status-dot.live {
+      background: var(--accent);
+      animation: cad-pulse 1.1s steps(2, start) infinite;
+    }
+    @keyframes cad-pulse { 50% { opacity: 0.25; } }
+
+    .cad-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .nav-btn {
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text-sec);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+    }
+    .nav-btn:hover {
+      border-color: var(--border-ink);
+      color: var(--text-pri);
+      background: var(--panel-hov);
+    }
+    .nav-btn.inv {
+      background: var(--inv-bg);
+      color: var(--inv-fg);
+      border-color: var(--inv-bg);
+    }
+    .nav-btn.inv:hover { opacity: 0.88; }
+
+    /* Main Container */
+    .cad-main {
+      flex: 1;
+      width: 100%;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    /* Architectural Instrument Frame */
+    .cad-frame {
+      background: var(--panel);
+      border: 1px solid var(--border-ink);
+    }
+    .cad-frame.soft {
+      border-color: var(--border-hi);
+    }
+    .cad-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--stage-bg);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--text-sec);
+    }
+    .cad-bar strong { color: var(--text-pri); }
+    .cad-bar .tag-accent { color: var(--accent); font-weight: 700; }
+    .cad-bar .tag-slate { color: var(--accent2); font-weight: 700; }
+    .cad-bar .tag-ok { color: var(--ok); font-weight: 700; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 9px 14px;
+      border: 1px solid var(--border-ink);
+      background: var(--panel);
+      color: var(--text-pri);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+      user-select: none;
+    }
+    .btn:hover { background: var(--panel-hov); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn.primary:hover { background: var(--accent-hov); border-color: var(--accent-hov); }
+    .btn.inv {
+      background: var(--inv-bg);
+      border-color: var(--inv-bg);
+      color: var(--inv-fg);
+    }
+    .btn.inv:hover { opacity: 0.88; }
+    .btn.ok {
+      background: var(--ok);
+      border-color: var(--ok);
+      color: #ffffff;
+    }
+    .btn.ok:hover { opacity: 0.9; }
+    .btn.subtle {
+      border-color: var(--border-hi);
+      color: var(--text-sec);
+    }
+    .btn.subtle:hover {
+      border-color: var(--border-ink);
+      color: var(--text-pri);
+    }
+    .btn.accent-outline {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: transparent;
+    }
+    .btn.accent-outline:hover {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .btn.sm { padding: 6px 10px; font-size: 10px; }
+
+    /* Hero Layout */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 0;
+    }
+    .hero-copy {
+      padding: 26px 24px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+    }
+    .hero-kicker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .chip {
+      padding: 2px 7px;
+      border: 1px solid var(--border-hi);
+      background: var(--stage-bg);
+      color: var(--text-sec);
+      font-weight: 700;
+    }
+    .chip.accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .chip.ok {
+      background: var(--ok-soft);
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+    .hero-h1 {
+      margin: 0;
+      font-size: clamp(26px, 3.2vw, 38px);
+      line-height: 1.08;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+    .hero-lead {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-sec);
+      line-height: 1.6;
+      max-width: 56ch;
+    }
+    .hero-lead strong { color: var(--text-pri); }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-top: 1px solid var(--border);
+      margin: 0 -24px -26px;
+      background: var(--stage-bg);
+    }
+    .spec-cell {
+      padding: 10px 14px;
+      border-right: 1px solid var(--border);
+      font-family: var(--font-mono);
+    }
+    .spec-cell:last-child { border-right: none; }
+    .spec-k { font-size: 9px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.07em; }
+    .spec-v { font-size: 12px; font-weight: 700; color: var(--text-pri); margin-top: 2px; }
+
+    .hero-visual {
+      padding: 18px;
+      background: var(--stage-bg);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+    .cover-wrap {
+      display: block;
+      border: 1px solid var(--border-hi);
+      background: #0d0e10;
+      overflow: hidden;
+    }
+    .cover-wrap:hover { border-color: var(--accent); }
+    .cover-wrap img { display: block; width: 100%; height: auto; }
+    .cover-caption {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-sec);
+    }
+    .cover-caption strong { color: var(--accent); }
+
+    /* Section Header Strip */
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-ink);
+      margin-bottom: 14px;
+    }
+    .sec-kicker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    .sec-title {
+      margin: 2px 0 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .sec-link {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .sec-link:hover { text-decoration: underline; }
+
+    /* 3-Column Paid Grid (flush architectural matrix) */
+    .paid-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid var(--border-ink);
+      background: var(--border);
+      gap: 1px;
+    }
+    .plugin-card {
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .plugin-cover {
+      display: block;
+      border-bottom: 1px solid var(--border);
+      background: #0d0e10;
+    }
+    .plugin-cover img { display: block; width: 100%; height: auto; }
+    .plugin-body { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+    .plugin-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+    .cat-code {
+      padding: 2px 6px;
+      border: 1px solid var(--border-hi);
+      background: var(--stage-bg);
+      font-weight: 700;
+    }
+    .cat-code.featured {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .price-tag { font-weight: 700; font-size: 13px; color: var(--text-pri); }
+    .plugin-name { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+    .plugin-desc { margin: 0; font-size: 12.5px; color: var(--text-sec); line-height: 1.55; }
+    .plugin-actions {
+      padding: 0 16px 16px;
+      display: flex;
+      gap: 6px;
+    }
+    .plugin-actions .grow { flex: 1; }
+
+    /* Free Suite Block */
+    .free-banner {
+      display: grid;
+      grid-template-columns: 1.35fr 0.65fr;
+      border-bottom: 1px solid var(--border);
+    }
+    .free-banner-copy {
+      padding: 20px 22px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+    .free-banner-img {
+      padding: 14px;
+      background: var(--stage-bg);
+      display: flex;
+      align-items: center;
+    }
+    .free-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--border);
+      gap: 1px;
+    }
+    .free-cell {
+      background: var(--panel);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .free-cell:hover { background: var(--panel-hov); }
+    .free-cell-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+    .free-cell-title { font-weight: 700; color: var(--text-pri); font-size: 11px; }
+    .free-pill {
+      padding: 1px 5px;
+      border: 1px solid var(--ok);
+      color: var(--ok);
+      background: var(--ok-soft);
+      font-weight: 700;
+    }
+    .free-cell p { margin: 0; font-size: 12px; color: var(--text-sec); line-height: 1.5; }
+    .free-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .link-accent { color: var(--accent); background: none; border: none; padding: 0; font: inherit; cursor: pointer; }
+    .link-accent:hover { text-decoration: underline; }
+    .link-slate { color: var(--accent2); background: none; border: none; padding: 0; font: inherit; cursor: pointer; }
+    .link-slate:hover { text-decoration: underline; }
+    .link-muted { color: var(--text-sec); }
+    .link-muted:hover { color: var(--text-pri); text-decoration: underline; }
+
+    /* ========================================================================
+       LIVE C++20 WEBASSEMBLY INSTRUMENT BENCH (Exact Plugin CAD Layout!)
+       ======================================================================== */
+    .lab-top {
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .lab-intro { max-width: 660px; display: flex; flex-direction: column; gap: 6px; }
+    .lab-intro h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+    .lab-intro p { margin: 0; font-size: 12.5px; color: var(--text-sec); line-height: 1.55; }
+    .lab-transport { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    /* Observatory Viewport */
+    .obs-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--stage-bg);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .obs-left, .obs-meters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    .obs-badge {
+      padding: 2px 6px;
+      border: 1px solid var(--border-hi);
+      background: var(--panel);
+      color: var(--text-sec);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .obs-badge.active {
+      border-color: var(--ok);
+      color: var(--ok);
+      background: var(--ok-soft);
+    }
+    .obs-badge.clickable { cursor: pointer; }
+    .obs-badge.clickable:hover { border-color: var(--border-ink); color: var(--text-pri); }
+    .meter-val { color: var(--text-pri); font-weight: 700; }
+    .meter-val.accent { color: var(--accent); }
+    .meter-val.slate { color: var(--accent2); }
+    .meter-val.ok { color: var(--ok); }
+
+    .obs-canvases {
+      display: grid;
+      grid-template-columns: 3fr 1fr;
+      border-bottom: 1px solid var(--border);
+      background: var(--border);
+      gap: 1px;
+    }
+    .canvas-well {
+      position: relative;
+      height: 164px;
+      background: var(--stage-bg);
+      overflow: hidden;
+    }
+    .canvas-well canvas { width: 100%; height: 100%; display: block; }
+    .canvas-label {
+      position: absolute;
+      top: 7px;
+      left: 10px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+      pointer-events: none;
+    }
+
+    /* 2-Column Rack: Source Engine -> Insert FX */
+    .rack-grid {
+      display: grid;
+      grid-template-columns: 1.38fr 1fr;
+      border-bottom: 1px solid var(--border);
+    }
+    .rack-col {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .rack-col.left { border-right: 1px solid var(--border); }
+    .rack-col-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .rack-kicker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .rack-sub {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-sec);
+      margin-top: 2px;
+      line-height: 1.4;
+    }
+
+    .tab-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    .tab-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .tab-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+
+    .cad-tab {
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text-sec);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      text-align: left;
+    }
+    .cad-tab:hover { border-color: var(--border-ink); color: var(--text-pri); background: var(--panel-hov); }
+    .cad-tab.active-src {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .cad-tab.active-fx {
+      background: var(--accent2);
+      border-color: var(--accent2);
+      color: #ffffff;
+    }
+    .cad-tab.center { justify-content: center; text-align: center; }
+
+    .preset-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+    .preset-btn {
+      padding: 3px 7px;
+      border: 1px solid var(--border);
+      background: var(--stage-bg);
+      color: var(--text-sec);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preset-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    .mode-btn {
+      padding: 6px 6px;
+      border: 1px solid var(--border);
+      background: var(--stage-bg);
+      color: var(--text-sec);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+    }
+    .mode-btn:hover { border-color: var(--border-ink); color: var(--text-pri); }
+    .mode-btn.active {
+      background: var(--inv-bg);
+      border-color: var(--inv-bg);
+      color: var(--inv-fg);
+    }
+
+    /* Vernier Caliper CAD Sliders */
+    .slider-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 14px; }
+    .slider-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 14px; }
+    .slider-cell {
+      padding: 8px 9px;
+      border: 1px solid var(--border);
+      background: var(--stage-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+    }
+    .slider-name { color: var(--text-sec); font-weight: 600; letter-spacing: 0.03em; }
+    .slider-name.hi-src { color: var(--accent); font-weight: 700; }
+    .slider-name.hi-fx { color: var(--accent2); font-weight: 700; }
+    .slider-val { color: var(--text-pri); font-weight: 700; }
+
+    input[type="range"].cad-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 14px;
+      background: transparent;
+      cursor: pointer;
+      margin: 0;
+    }
+    input[type="range"].cad-range::-webkit-slider-runnable-track {
+      height: 3px;
+      background: var(--track-bg);
+      border: 1px solid var(--border-hi);
+    }
+    input[type="range"].cad-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 8px;
+      height: 14px;
+      margin-top: -6px;
+      background: var(--accent);
+      border: 1px solid var(--border-ink);
+    }
+    input[type="range"].cad-range.fx-range::-webkit-slider-thumb {
+      background: var(--accent2);
+    }
+    input[type="range"].cad-range::-moz-range-track {
+      height: 3px;
+      background: var(--track-bg);
+      border: 1px solid var(--border-hi);
+    }
+    input[type="range"].cad-range::-moz-range-thumb {
+      width: 8px;
+      height: 14px;
+      border-radius: 0;
+      background: var(--accent);
+      border: 1px solid var(--border-ink);
+    }
+    input[type="range"].cad-range.fx-range::-moz-range-thumb {
+      background: var(--accent2);
+    }
+
+    .info-box {
+      grid-column: 1 / -1;
+      padding: 12px 14px;
+      border: 1px dashed var(--border-hi);
+      background: var(--stage-bg);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-sec);
+      line-height: 1.55;
+    }
+
+    /* Keyboard Strip */
+    .kb-block { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
+    .kb-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-sec);
+    }
+    .kb-strip {
+      position: relative;
+      width: 100%;
+      height: 92px;
+      border: 1px solid var(--border-hi);
+      background: var(--stage-bg);
+      user-select: none;
+      touch-action: none;
+      overflow: hidden;
+    }
+    .kb-white {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border: none;
+      border-right: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text-dim);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 5px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      cursor: pointer;
+    }
+    .kb-white:hover { background: var(--panel-hov); }
+    .kb-black {
+      position: absolute;
+      top: 0;
+      height: 58%;
+      z-index: 5;
+      border: 1px solid var(--border-ink);
+      border-top: none;
+      background: #181a1f;
+      cursor: pointer;
+    }
+    .kb-black:hover { background: #2d313a; }
+    .kb-key-active {
+      background: var(--accent) !important;
+      color: #ffffff !important;
+    }
+
+    /* Notes + NFO 2-Column Block */
+    .notes-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--border-ink);
+      background: var(--border);
+      gap: 1px;
+    }
+    .note-box {
+      background: var(--panel);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .note-box.recessed { background: var(--stage-bg); }
+    .note-box h3 { margin: 0; font-size: 16px; }
+    .note-box p { margin: 0; font-size: 12.5px; color: var(--text-sec); line-height: 1.55; }
+    .note-list {
+      margin: 0;
+      padding-left: 16px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-sec);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .note-list strong { color: var(--text-pri); }
+
+    /* Footer */
+    .cad-footer {
+      border-top: 1px solid var(--border-ink);
+      background: var(--panel);
+      padding: 12px 20px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-sec);
+    }
+    .cad-footer-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .cad-footer a { text-decoration: underline; }
+    .cad-footer a:hover { color: var(--text-pri); }
+
+    /* Legal Modal */
+    .legal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(13, 14, 16, 0.62);
+      z-index: 9999;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .legal-dialog {
+      background: var(--panel);
+      color: var(--text-pri);
+      border: 1px solid var(--border-ink);
+      max-width: 580px;
+      width: 100%;
+      padding: 20px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+    }
+    .legal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border-ink);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+
+    /* Responsive Breakpoints */
+    @media (max-width: 980px) {
+      .hero-grid, .free-banner, .rack-grid, .obs-canvases, .notes-grid { grid-template-columns: 1fr; }
+      .hero-copy, .free-banner-copy, .rack-col.left { border-right: none; border-bottom: 1px solid var(--border); }
+      .paid-grid { grid-template-columns: 1fr; }
+      .free-grid { grid-template-columns: repeat(2, 1fr); }
+      .spec-strip { grid-template-columns: repeat(2, 1fr); }
+      .spec-cell { border-bottom: 1px solid var(--border); }
+    }
+    @media (max-width: 640px) {
+      .free-grid, .slider-grid-3, .slider-grid-2, .tab-grid-4, .tab-grid-3 { grid-template-columns: 1fr 1fr; }
+      .hud-status { width: 100%; justify-content: space-between; }
     }
   </style>
 </head>
-<body class="min-h-screen flex flex-col justify-between selection:bg-rose-500 selection:text-white">
+<body>
 
-  <!-- 01 // Header -->
-  <header class="w-full px-6 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-card)]/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
-    <div class="flex items-center gap-3.5">
-      <a href="#top" class="w-8 h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-secondary)] flex items-center justify-center p-1.5 shadow-sm text-rose-500">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="w-full h-full" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M2 12h20" stroke-width="0.75" stroke-dasharray="2 2" stroke-opacity="0.5"/>
-          <path d="M2 12c2.5-8 4-8 6.5 0s4 8 6.5 0c2-5 3.5-5 5 0" stroke-width="1.75"/>
-          <circle cx="8.5" cy="12" r="1.25" fill="currentColor"/>
-          <circle cx="15" cy="12" r="1.25" fill="currentColor"/>
-        </svg>
-      </a>
-      <div>
-        <div class="flex items-baseline gap-2">
-          <span class="font-bold tracking-tight text-sm text-[var(--text-primary)] uppercase">AETHEL AUDIO // BERLIN</span>
-          <span class="text-[10px] font-mono-tech text-rose-500 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/25">v1.3.1 · ZERO DRM</span>
-        </div>
-        <div class="text-[10px] font-mono-tech text-[var(--text-secondary)] mt-0.5">
-          10 Native C++20 Plugins · AUv2 / VST3 / CLAP / LV2 · macOS · Win · Linux
+  <!-- 00 // CAD TITLE BLOCK HEADER -->
+  <header class="cad-header">
+    <div class="cad-header-inner">
+      <div class="brand-block">
+        <a href="#top" class="brand-mark" aria-label="Aethel Audio Home">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="miter">
+            <path d="M2 12h20" stroke-width="0.9" stroke-dasharray="2 2" stroke-opacity="0.55"/>
+            <path d="M2 12c2.5-8 4-8 6.5 0s4 8 6.5 0c2-5 3.5-5 5 0" stroke-width="1.8"/>
+            <rect x="7.5" y="11" width="2" height="2" fill="currentColor" stroke="none"/>
+            <rect x="14.5" y="11" width="2" height="2" fill="currentColor" stroke="none"/>
+          </svg>
+        </a>
+        <div>
+          <div class="brand-title-row">
+            <span class="brand-name">Aethel Audio // Berlin</span>
+            <span class="brand-rev">v1.3.1 · ZERO DRM</span>
+          </div>
+          <div class="brand-sub">AUv2 / VST3 / CLAP / LV2 · macOS · Win · Linux</div>
         </div>
       </div>
-    </div>
 
-    <!-- Live Status HUD -->
-    <div class="hidden xl:flex items-center gap-3 font-mono-tech text-xs text-[var(--text-secondary)]">
-      <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" id="engine-status-dot"></span>
-      <span id="engine-status-text">WASM READY // AUDIO STANDBY</span>
-      <span class="text-[var(--text-muted)]">|</span>
-      <span class="text-[var(--text-secondary)] text-[11px]" id="sr-readout">SR: 48000 Hz</span>
+      <nav class="cad-nav">
+        <span class="hud-status">
+          <span class="status-dot" id="engine-status-dot"></span>
+          <span id="engine-status-text">WASM STANDBY</span>
+        </span>
+        <a href="#wasm-lab" class="nav-btn">WASM LAB</a>
+        <a href="#paid" class="nav-btn">INSTRUMENTS</a>
+        <a href="#free-suite" class="nav-btn">FREE ×7</a>
+        <button type="button" id="theme-toggle-btn" class="nav-btn">
+          <span id="theme-mode-label">PAPER: LIGHT</span>
+        </button>
+        <a href="https://github.com/aethelnet/aethel-instrument-shell" target="_blank" rel="noreferrer" class="nav-btn">GITHUB ↗</a>
+        <a href="https://aethelnet.gumroad.com/" target="_blank" rel="noreferrer" class="nav-btn inv">STORE ↗</a>
+      </nav>
     </div>
-
-    <!-- Navigation Links -->
-    <nav class="flex flex-wrap items-center gap-2 font-mono-tech text-xs">
-      <a href="#flagships" class="px-2.5 py-1.5 rounded border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">FLAGSHIPS</a>
-      <a href="#free-suite" class="px-2.5 py-1.5 rounded border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">FREE ×7</a>
-      <a href="#wasm-lab" class="px-2.5 py-1.5 rounded border border-transparent hover:border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">WASM LAB</a>
-      <button id="theme-toggle-btn" class="px-3 py-1.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-mono-tech text-xs transition-all flex items-center gap-1.5 cursor-pointer">
-        <span id="theme-mode-label">THEME: LIGHT</span>
-      </button>
-      <a href="https://github.com/aethelnet/aethel-instrument-shell" target="_blank" rel="noreferrer" class="px-3 py-1.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">
-        GITHUB ↗
-      </a>
-      <a href="https://aethelnet.gumroad.com/" target="_blank" rel="noreferrer" class="px-3 py-1.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">
-        STORE ↗
-      </a>
-    </nav>
   </header>
 
-  <!-- 02 // Main Workspace -->
-  <main id="top" class="flex-1 w-full max-w-6xl mx-auto p-4 sm:p-8 space-y-10">
+  <main id="top" class="cad-main">
 
     <!-- ================================================================== -->
-    <!-- MANUFACTURER HERO // AETHEL AUDIO BERLIN 10-PLUGIN CATALOG v1.3.1  -->
+    <!-- 01 // SPECIFICATION HERO                                           -->
     <!-- ================================================================== -->
-    <section class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] p-6 sm:p-8 shadow-xl space-y-6">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        <div class="lg:col-span-6 space-y-4">
-          <div class="flex flex-wrap items-center gap-2 font-mono-tech text-[10px] uppercase tracking-wider">
-            <span class="px-2 py-0.5 rounded bg-rose-500 text-white font-bold">NEW RELEASE v1.3.1</span>
-            <span class="px-2 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)]">AUv2 · VST3 · CLAP · LV2</span>
-            <span class="px-2 py-0.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)]">ZERO DRM · ZERO iLOK</span>
+    <section class="cad-frame">
+      <div class="cad-bar">
+        <span><strong>SPEC SHEET // AETHEL AUDIO BERLIN</strong></span>
+        <span>NO JUCE · NO OPENGL · NO WEBVIEW · NO ILOK</span>
+      </div>
+
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="hero-kicker">
+              <span class="chip accent">RELEASE v1.3.1</span>
+              <span class="chip">AUv2 · VST3 · CLAP · LV2</span>
+              <span class="chip ok">7 FREE · ZERO LOGIN</span>
+            </div>
+
+            <h1 class="hero-h1">Small, fast Berlin C++20 audio plugins built like lab instruments.</h1>
+
+            <p class="hero-lead">
+              Ten native instruments and mix processors with a custom 2&times; SSAA CAD vector interface (~250 KB binaries, Braun Atelier light paper and dark lab modes, 12 automated DSP test suites). <strong>Seven studio tools are free directly on GitHub with no account</strong>, funded by three larger paid instruments.
+            </p>
+
+            <div class="hero-actions">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="btn primary">
+                DOWNLOAD 7 FREE PLUGINS ↗
+              </a>
+              <a href="#wasm-lab" class="btn inv">
+                PLAY ALL 10 LIVE IN BROWSER ↓
+              </a>
+              <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="btn">
+                ALL 10 BUNDLE · 34,30 € (STUDIO30) ↗
+              </a>
+            </div>
           </div>
 
-          <h1 class="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] leading-[1.12]">
-            Anti-Skeuomorphic Berlin Audio Plugins.
-          </h1>
-
-          <p class="text-sm text-[var(--text-secondary)] leading-relaxed">
-            <strong>10 native C++20 instruments &amp; mastering processors</strong> built in Berlin with a custom 2&times; SSAA vector CAD interface (~250 KB binaries, zero OpenGL/WebView, Dark Lab &amp; Braun Atelier Light themes, 12 automated DSP test suites). <strong>7 studio essentials are 100% free with zero login</strong> — funded by 3 flagship Berlin consoles.
-          </p>
-
-          <div class="flex flex-wrap gap-2.5 pt-1 font-mono-tech text-xs">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="px-4 py-3 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold uppercase tracking-wider transition-all shadow-lg shadow-rose-500/20">
-              DOWNLOAD 7 FREE PLUGINS ↗
-            </a>
-            <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="px-4 py-3 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold uppercase tracking-wider hover:opacity-90 transition-all">
-              ALL 10 BUNDLE · 34,30 € (STUDIO30) ↗
-            </a>
-            <a href="#wasm-lab" class="px-4 py-3 rounded border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] font-bold uppercase tracking-wider transition-all">
-              PLAY LIVE WASM ↓
-            </a>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 font-mono-tech text-[10px] text-[var(--text-muted)]">
-            <span>macOS Universal (arm64 + Intel)</span>
-            <span>·</span>
-            <span>Windows x64</span>
-            <span>·</span>
-            <span>Linux x64 (native CLAP/VST3/LV2)</span>
+          <div class="spec-strip">
+            <div class="spec-cell">
+              <div class="spec-k">BINARY FOOTPRINT</div>
+              <div class="spec-v">~250 KB NATIVE</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">PLATFORMS</div>
+              <div class="spec-v">MAC / WIN / LINUX</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">BROWSER ENGINE</div>
+              <div class="spec-v">116 KB C++20 WASM</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-k">PROTECTION</div>
+              <div class="spec-v">ZERO DRM / OFFLINE</div>
+            </div>
           </div>
         </div>
 
-        <div class="lg:col-span-6 space-y-2">
-          <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="block rounded border border-[var(--border-hairline)] overflow-hidden bg-black shadow-lg hover:border-rose-500 transition-all">
-            <img src="covers/aethel_complete_bundle_cover_v13.png" alt="Aethel Complete Studio Bundle v1.3 — 10 Zero-DRM Berlin DSP Plugins" class="w-full h-auto block" />
+        <div class="hero-visual">
+          <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="cover-wrap">
+            <img src="covers/aethel_complete_bundle_cover_v13.png" alt="Aethel Complete Studio Bundle v1.3: 10 Zero-DRM Berlin DSP Plugins" />
           </a>
-          <div class="flex items-center justify-between font-mono-tech text-[10px] text-[var(--text-muted)] px-1">
-            <span>COMPLETE STUDIO BUNDLE · 3 PAID FLAGSHIPS + 7 FREE + BANDZERFALL</span>
-            <span class="text-rose-500 font-bold">49 € (34,30 € w/ STUDIO30)</span>
+          <div class="cover-caption">
+            <span>COMPLETE BUNDLE · 3 PAID + 7 FREE + 316-WAV PACK</span>
+            <strong>49 € (34,30 € w/ STUDIO30)</strong>
           </div>
         </div>
       </div>
     </section>
 
     <!-- ================================================================== -->
-    <!-- SECTION 1 // 3 PAID BERLIN FLAGSHIPS                               -->
+    <!-- 02 // LIVE INTERACTIVE C++20 WEBASSEMBLY BENCH (ABOVE THE FOLD!)   -->
     <!-- ================================================================== -->
-    <section id="flagships" class="space-y-4">
-      <div class="flex flex-wrap items-end justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-        <div>
-          <div class="font-mono-tech text-[10px] text-rose-500 uppercase tracking-widest">01 // PAID BERLIN FLAGSHIPS</div>
-          <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">3 Coupled Flagship Instruments &amp; Consoles</h2>
+    <section id="wasm-lab" class="cad-frame">
+      <div class="cad-bar">
+        <span><span class="tag-accent">01 // LIVE C++20 WEBASSEMBLY BENCH</span> · EXACT NATIVE DSP HEADERS IN 116 KB</span>
+        <span>CLICK PLAY · QWERTY (A-K) · USB WEB MIDI</span>
+      </div>
+
+      <div class="lab-top">
+        <div class="lab-intro">
+          <h2>Audition all 10 real C++20 engines directly in your browser</h2>
+          <p>
+            No JavaScript audio mockup: this runs the exact C++20 plugin headers compiled to <code>aethel_studio.wasm</code>. Pick any synth or the 128 BPM Berlin drum groove on the left and route it straight through any FX processor on the right.
+          </p>
         </div>
-        <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="font-mono-tech text-xs text-rose-500 hover:underline font-bold">
-          Save ~50% in Complete Studio Bundle (49 € → 34,30 € w/ STUDIO30) ↗
+        <div class="lab-transport">
+          <button type="button" id="btn-audio-toggle" class="btn primary">
+            <svg id="icon-play" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg id="icon-pause" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" class="hidden"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="btn-label">PLAY LIVE (WASM)</span>
+          </button>
+          <button type="button" id="btn-autoseq" class="btn">AUTO-SEQ: ON</button>
+          <button type="button" id="btn-chord" class="btn subtle">CHORD</button>
+          <button type="button" id="btn-panic" class="btn subtle">PANIC</button>
+        </div>
+      </div>
+
+      <!-- Calibrated Telemetry & Buffer Mode Strip -->
+      <div class="obs-strip">
+        <div class="obs-left">
+          <strong style="color:var(--text-pri)">// TELEMETRY &amp; P04 METER</strong>
+          <span id="midi-status-badge" class="obs-badge">MIDI: STANDBY</span>
+          <button type="button" id="btn-buf-mode" class="obs-badge clickable" title="Switch WebAudio latency hint between AUTO and SAFE (playback buffer for older/office PCs or Firefox on Windows)">BUF: AUTO</button>
+          <span id="sr-readout" class="obs-badge">SR: NATIVE</span>
+        </div>
+        <div class="obs-meters">
+          <span>DSP: <span id="dsp-time-val" class="meter-val ok">0.0 µs</span></span>
+          <span>LUFS: <span id="lufs-val" class="meter-val">-∞</span></span>
+          <span>4×TP: <span id="tp-val" class="meter-val accent">-∞ dBTP</span></span>
+          <span>GR: <span id="gr-val" class="meter-val slate">0.0 dB</span></span>
+        </div>
+      </div>
+
+      <!-- Recessed Oscilloscope & 3D Lorenz Attractor -->
+      <div class="obs-canvases">
+        <div class="canvas-well">
+          <canvas id="scope-canvas"></canvas>
+          <div class="canvas-label">OSCILLOSCOPE // PHASE-LOCKED C++20 OUTPUT</div>
+        </div>
+        <div class="canvas-well">
+          <canvas id="lorenz-canvas"></canvas>
+          <div class="canvas-label">3D LORENZ (X/Z)</div>
+        </div>
+      </div>
+
+      <!-- 2-Stage Bench: Stage 01 Source -> Stage 02 Insert FX -->
+      <div class="rack-grid">
+        <div class="rack-col left">
+          <div class="rack-col-head">
+            <div>
+              <div class="rack-kicker" style="color:var(--accent)">STAGE 01 // SOURCE INSTRUMENT</div>
+              <div id="src-subtitle" class="rack-sub">S03 · Aethel KÖRPER</div>
+            </div>
+          </div>
+          <div id="src-tabs" class="tab-grid-4"></div>
+          <div id="src-presets-row" class="preset-strip"></div>
+          <div id="src-modes" class="tab-grid-4"></div>
+          <div id="src-sliders" class="slider-grid-3"></div>
+        </div>
+
+        <div class="rack-col">
+          <div class="rack-col-head">
+            <div>
+              <div class="rack-kicker" style="color:var(--accent2)">STAGE 02 // INSERT FX PROCESSOR</div>
+              <div id="fx-subtitle" class="rack-sub">Direct output</div>
+            </div>
+            <button type="button" id="btn-fx-bypass" class="btn sm subtle">BYPASS: OFF</button>
+          </div>
+          <div id="fx-tabs" class="tab-grid-3"></div>
+          <div id="fx-modes" class="tab-grid-2"></div>
+          <div id="fx-sliders" class="slider-grid-2"></div>
+        </div>
+      </div>
+
+      <!-- Playable 2-Octave Keyboard -->
+      <div class="kb-block">
+        <div class="kb-head">
+          <span><strong>POLYPHONIC KEYBOARD</strong> · Click / Touch · QWERTY: <code>A W S E D F T G Y H U J K</code> · Octave: <code>Z / X</code></span>
+          <strong id="kb-oct-label" style="color:var(--text-pri)">OCTAVE: D2 - D4</strong>
+        </div>
+        <div id="berlin-keyboard" class="kb-strip"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- 03 // 3 PAID BERLIN INSTRUMENTS & CONSOLES                         -->
+    <!-- ================================================================== -->
+    <section id="paid">
+      <div class="sec-head">
+        <div>
+          <div class="sec-kicker">02 // PAID STUDIO INSTRUMENTS</div>
+          <h2 class="sec-title">3 Coupled Berlin Instruments &amp; Processors</h2>
+        </div>
+        <a href="https://aethelnet.gumroad.com/l/aethel-complete-studio?code=STUDIO30" target="_blank" rel="noreferrer" class="sec-link">
+          Complete 10-Plugin Bundle: 49 € (34,30 € w/ STUDIO30) ↗
         </a>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+      <div class="paid-grid">
         <!-- S03 KÖRPER -->
-        <article class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] overflow-hidden flex flex-col justify-between shadow-lg">
+        <article class="plugin-card">
           <div>
-            <a href="https://aethelnet.gumroad.com/l/aethel-koerper" target="_blank" rel="noreferrer" class="block border-b border-[var(--border-hairline)] bg-black">
-              <img src="covers/aethel_koerper_cover_v13.png" alt="S03 Aethel KÖRPER Flagship Berlin Hybrid Synthesizer" class="w-full h-auto block" loading="lazy" />
+            <a href="https://aethelnet.gumroad.com/l/aethel-koerper" target="_blank" rel="noreferrer" class="plugin-cover">
+              <img src="covers/aethel_koerper_cover_v13.png" alt="S03 Aethel KÖRPER Berlin Hybrid Synthesizer" />
             </a>
-            <div class="p-5 space-y-2.5">
-              <div class="flex items-center justify-between font-mono-tech text-[11px]">
-                <span class="px-2 py-0.5 rounded bg-rose-500 text-white font-bold">S03 · NEW FLAGSHIP</span>
-                <span class="font-bold text-[var(--text-primary)] text-sm">39 €</span>
+            <div class="plugin-body">
+              <div class="plugin-meta">
+                <span class="cat-code featured">S03 · SYNTH</span>
+                <span class="price-tag">39 €</span>
               </div>
-              <h3 class="text-lg font-bold text-[var(--text-primary)]">Aethel KÖRPER</h3>
-              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                8-voice Berlin Hybrid Synth: 5-Osc PolyBLEP Analog Swarm &amp; Hard-Sync driving a parallel <strong>8-Mode Physical Corpus</strong> (Wood &rarr; Concrete Bunker &rarr; Chladni Steel Plate &rarr; Dark Choir Formants), per-voice 24 dB/oct Liquid-ODE Ladder, Buchla 292 Vactrol optical env &amp; live 3D Lorenz Attractor.
+              <h3 class="plugin-name">Aethel KÖRPER</h3>
+              <p class="plugin-desc">
+                8-voice hybrid synth: 5-osc PolyBLEP analog swarm and hard-sync driving a parallel <strong>8-Mode Physical Corpus</strong> (Wood, Concrete Bunker, Chladni Steel Plate, Dark Choir), per-voice 24 dB/oct Liquid-ODE ladder, Buchla 292 Vactrol optical envelope, and real-time 3D Lorenz attractor.
               </p>
             </div>
           </div>
-          <div class="px-5 pb-5 pt-2 flex items-center gap-2 font-mono-tech text-xs">
-            <a href="https://aethelnet.gumroad.com/l/aethel-koerper" target="_blank" rel="noreferrer" class="flex-1 text-center px-3 py-2.5 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold transition-all">GET KÖRPER (39 €) ↗</a>
-            <button type="button" onclick="window.auditionPlugin(0,0)" class="px-3 py-2.5 rounded border border-rose-500 text-rose-500 hover:bg-rose-500 hover:text-white font-bold transition-all cursor-pointer">TRY LIVE ↓</button>
-            <a href="https://youtu.be/wLFvow1mhJM" target="_blank" rel="noreferrer" class="px-3 py-2.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">VID ↗</a>
+          <div class="plugin-actions">
+            <a href="https://aethelnet.gumroad.com/l/aethel-koerper" target="_blank" rel="noreferrer" class="btn primary sm grow">GET KÖRPER (39 €) ↗</a>
+            <button type="button" onclick="window.auditionPlugin(0,0)" class="btn accent-outline sm">TRY ↑</button>
+            <a href="https://youtu.be/wLFvow1mhJM" target="_blank" rel="noreferrer" class="btn subtle sm">VID ↗</a>
           </div>
         </article>
 
         <!-- P06 ODE COMP -->
-        <article class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden flex flex-col justify-between shadow-lg">
+        <article class="plugin-card">
           <div>
-            <a href="https://aethelnet.gumroad.com/l/aethel-ode-comp" target="_blank" rel="noreferrer" class="block border-b border-[var(--border-hairline)] bg-black">
-              <img src="covers/aethel_ode_comp_cover_v12.png" alt="P06 Aethel ODE COMP 4-Band Multihead-ODE Mastering Compressor" class="w-full h-auto block" loading="lazy" />
+            <a href="https://aethelnet.gumroad.com/l/aethel-ode-comp" target="_blank" rel="noreferrer" class="plugin-cover">
+              <img src="covers/aethel_ode_comp_cover_v12.png" alt="P06 Aethel ODE COMP 4-Band Multihead-ODE Mastering Compressor" />
             </a>
-            <div class="p-5 space-y-2.5">
-              <div class="flex items-center justify-between font-mono-tech text-[11px]">
-                <span class="px-2 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-bold">P06 · MASTERING</span>
-                <span class="font-bold text-[var(--text-primary)] text-sm">24 €</span>
+            <div class="plugin-body">
+              <div class="plugin-meta">
+                <span class="cat-code">P06 · MASTERING</span>
+                <span class="price-tag">24 €</span>
               </div>
-              <h3 class="text-lg font-bold text-[var(--text-primary)]">Aethel ODE COMP</h3>
-              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                4-Band Multihead-ODE Mastering Compressor with switchable phase-exact LR4 &amp; Zero-Smear Subtractive Butterworth-4 crossovers, Feedforward Cross-Head Flux, and 32-sample aligned M/S (<code>-169 dB</code>) &amp; Delta (<code>-180 dB</code>).
+              <h3 class="plugin-name">Aethel ODE COMP</h3>
+              <p class="plugin-desc">
+                4-band Multihead-ODE mastering compressor with switchable phase-exact LR4 and zero-smear subtractive Butterworth-4 crossovers, feedforward Cross-Head Flux, and 32-sample aligned M/S (<code>-169 dB</code>) and Delta (<code>-180 dB</code>).
               </p>
             </div>
           </div>
-          <div class="px-5 pb-5 pt-2 flex items-center gap-2 font-mono-tech text-xs">
-            <a href="https://aethelnet.gumroad.com/l/aethel-ode-comp" target="_blank" rel="noreferrer" class="flex-1 text-center px-3 py-2.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">GET ODE COMP (24 €) ↗</a>
-            <button type="button" onclick="window.auditionPlugin(3,3)" class="px-3 py-2.5 rounded border border-rose-500 text-rose-500 hover:bg-rose-500 hover:text-white font-bold transition-all cursor-pointer">TRY ↓</button>
-            <a href="https://youtu.be/fBFLCvEfRw4" target="_blank" rel="noreferrer" class="px-3 py-2.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">VID ↗</a>
+          <div class="plugin-actions">
+            <a href="https://aethelnet.gumroad.com/l/aethel-ode-comp" target="_blank" rel="noreferrer" class="btn inv sm grow">GET ODE COMP (24 €) ↗</a>
+            <button type="button" onclick="window.auditionPlugin(3,3)" class="btn accent-outline sm">TRY ↑</button>
+            <a href="https://youtu.be/fBFLCvEfRw4" target="_blank" rel="noreferrer" class="btn subtle sm">VID ↗</a>
           </div>
         </article>
 
         <!-- P03 ZERFALL -->
-        <article class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden flex flex-col justify-between shadow-lg">
+        <article class="plugin-card">
           <div>
-            <a href="https://aethelnet.gumroad.com/l/aethel-zerfall" target="_blank" rel="noreferrer" class="block border-b border-[var(--border-hairline)] bg-black">
-              <img src="covers/aethel_zerfall_cover_v11.png" alt="P03 Aethel ZERFALL Berlin Degradation Console" class="w-full h-auto block" loading="lazy" />
+            <a href="https://aethelnet.gumroad.com/l/aethel-zerfall" target="_blank" rel="noreferrer" class="plugin-cover">
+              <img src="covers/aethel_zerfall_cover_v11.png" alt="P03 Aethel ZERFALL Berlin Degradation Console" />
             </a>
-            <div class="p-5 space-y-2.5">
-              <div class="flex items-center justify-between font-mono-tech text-[11px]">
-                <span class="px-2 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-hairline)] text-[var(--text-primary)] font-bold">P03 · TAPE / LO-FI</span>
-                <span class="font-bold text-[var(--text-primary)] text-sm">19 €</span>
+            <div class="plugin-body">
+              <div class="plugin-meta">
+                <span class="cat-code">P03 · TAPE / LO-FI</span>
+                <span class="price-tag">19 €</span>
               </div>
-              <h3 class="text-lg font-bold text-[var(--text-primary)]">Aethel ZERFALL</h3>
-              <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-                6-stage Berlin Degradation Console: Buchla Wavefolder, SP-1200 12-Bit Fractional DAC, Dual-LFO Berlin Cassette Transport (loudness-neutral tape sat + silence-gated oxide hiss) &amp; Cytomic ZDF SSM2044 filter.
+              <h3 class="plugin-name">Aethel ZERFALL</h3>
+              <p class="plugin-desc">
+                6-stage degradation console: Buchla wavefolder, SP-1200 12-bit fractional DAC, dual-LFO Berlin cassette transport (loudness-neutral tape saturation, phase-clean wet/dry, silence-gated oxide hiss) and ZDF SSM2044 lowpass filter.
               </p>
             </div>
           </div>
-          <div class="px-5 pb-5 pt-2 flex items-center gap-2 font-mono-tech text-xs">
-            <a href="https://aethelnet.gumroad.com/l/aethel-zerfall" target="_blank" rel="noreferrer" class="flex-1 text-center px-3 py-2.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">GET ZERFALL (19 €) ↗</a>
-            <button type="button" onclick="window.auditionPlugin(3,4)" class="px-3 py-2.5 rounded border border-rose-500 text-rose-500 hover:bg-rose-500 hover:text-white font-bold transition-all cursor-pointer">TRY ↓</button>
-            <a href="https://youtu.be/XfPLnbyilK0" target="_blank" rel="noreferrer" class="px-3 py-2.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">VID ↗</a>
+          <div class="plugin-actions">
+            <a href="https://aethelnet.gumroad.com/l/aethel-zerfall" target="_blank" rel="noreferrer" class="btn inv sm grow">GET ZERFALL (19 €) ↗</a>
+            <button type="button" onclick="window.auditionPlugin(3,4)" class="btn accent-outline sm">TRY ↑</button>
+            <a href="https://youtu.be/XfPLnbyilK0" target="_blank" rel="noreferrer" class="btn subtle sm">VID ↗</a>
           </div>
         </article>
       </div>
     </section>
 
     <!-- ================================================================== -->
-    <!-- SECTION 2 // 7 FREE STUDIO ESSENTIALS (ZERO LOGIN / ZERO DRM)      -->
+    <!-- 04 // 7 FREE STUDIO TOOLS (ZERO LOGIN / ZERO DRM)                  -->
     <!-- ================================================================== -->
-    <section id="free-suite" class="space-y-5">
-      <div class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-5 sm:p-6 shadow-lg space-y-5">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-          <div class="lg:col-span-7 space-y-2.5">
-            <div class="font-mono-tech text-[10px] text-emerald-500 uppercase tracking-widest font-bold">02 // AETHEL LAB FREE SUITE v1.3 · 100% FREE · ZERO LOGIN</div>
-            <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">7 Free Precision Utilities &amp; Synths</h2>
-            <p class="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-              Unix philosophy for audio DSP: seven focused studio instruments you can download directly from GitHub Releases without creating an account, installing a license manager, or entering an email address.
-            </p>
-            <div class="flex flex-wrap gap-2.5 pt-1 font-mono-tech text-xs">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="px-4 py-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-all">
-                DIRECT GITHUB RELEASE (ZIP · NO LOGIN) ↗
-              </a>
-              <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="px-4 py-2.5 rounded border border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] font-bold transition-all">
-                GUMROAD ($0+ PWYW) ↗
-              </a>
-            </div>
-          </div>
-          <div class="lg:col-span-5">
-            <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="block rounded border border-[var(--border-hairline)] overflow-hidden bg-black">
-              <img src="covers/aethel_free_suite_v13_cover.png" alt="Aethel Lab Free Suite v1.3 — 7 Free Berlin DSP Plugins" class="w-full h-auto block" loading="lazy" />
+    <section id="free-suite" class="cad-frame">
+      <div class="cad-bar">
+        <span><span class="tag-ok">03 // AETHEL LAB FREE SUITE v1.3</span> · 7 PLUGINS · ZERO LOGIN · ZERO DRM</span>
+        <span>MIT / OPEN SOURCE DSP HEADERS ON GITHUB</span>
+      </div>
+
+      <div class="free-banner">
+        <div class="free-banner-copy">
+          <h2 class="sec-title" style="margin:0;">7 Free Studio Utilities &amp; Synths</h2>
+          <p class="hero-lead" style="font-size:13px;">
+            Small, single-purpose audio tools you can grab directly from GitHub Releases without creating an account, running a license daemon, or giving away your email address.
+          </p>
+          <div class="hero-actions">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="btn ok sm">
+              DIRECT GITHUB RELEASE (ZIP · NO LOGIN) ↗
+            </a>
+            <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="btn subtle sm">
+              GUMROAD ($0+ PWYW) ↗
             </a>
           </div>
         </div>
+        <div class="free-banner-img">
+          <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="cover-wrap" style="width:100%;">
+            <img src="covers/aethel_free_suite_v13_cover.png" alt="Aethel Lab Free Suite v1.3: 7 Free Berlin DSP Plugins" />
+          </a>
+        </div>
+      </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-2">
-          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
-            <div class="flex items-center justify-between font-mono-tech text-[10px]">
-              <span class="font-bold text-[var(--text-primary)]">P05 · AETHEL PREP</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · MIX PREP</span>
+      <div class="free-grid">
+        <div class="free-cell">
+          <div>
+            <div class="free-cell-top">
+              <span class="free-cell-title">P05 · AETHEL PREP</span>
+              <span class="free-pill">FREE · MIX</span>
             </div>
-            <p class="text-xs text-[var(--text-secondary)]">0-latency 1-slot track-prep &amp; repair console: Sub HPF + Side Bass Mono-Maker, Dynamic Mud &amp; Harshness, Analog Tilt/Air, ODE Leveler &amp; C&sup2; Safe Clip.</p>
-            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
-              <a href="https://aethelnet.gumroad.com/l/aethel-prep" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">GET FREE ↗</a>
-              <button type="button" onclick="window.auditionPlugin(3,1)" class="text-emerald-500 hover:underline font-bold cursor-pointer">TRY LIVE ↓</button>
-              <a href="https://youtu.be/KixLQSKrtsI" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s VID ↗</a>
-            </div>
+            <p style="margin-top:7px;">0-latency 1-slot track cleanup: Sub HPF + Side Bass Mono-Maker, dynamic mud &amp; harshness repair, analog tilt, ODE leveler, and C&sup2; safe clip.</p>
           </div>
-
-          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
-            <div class="flex items-center justify-between font-mono-tech text-[10px]">
-              <span class="font-bold text-[var(--text-primary)]">P07 · AETHEL TRANSIENT</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · SHAPER</span>
-            </div>
-            <p class="text-xs text-[var(--text-secondary)]">0-latency dual-slope transient shaper with a <strong>24 dB/oct LR4 phase-coherent Sub-Anchor</strong> — punch drums &amp; clamp tails without thinning 50 Hz sub.</p>
-            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
-              <button type="button" onclick="window.auditionPlugin(3,2)" class="text-emerald-500 hover:underline font-bold cursor-pointer">TRY LIVE ↓</button>
-              <a href="https://youtu.be/1PqTb9wbN-k" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s VID ↗</a>
-            </div>
+          <div class="free-links">
+            <a href="https://aethelnet.gumroad.com/l/aethel-prep" target="_blank" rel="noreferrer" class="link-accent">GET FREE ↗</a>
+            <button type="button" onclick="window.auditionPlugin(3,1)" class="link-slate">TRY LIVE ↑</button>
+            <a href="https://youtu.be/KixLQSKrtsI" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
           </div>
+        </div>
 
-          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
-            <div class="flex items-center justify-between font-mono-tech text-[10px]">
-              <span class="font-bold text-[var(--text-primary)]">S02 · AETHEL GLASS FM</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · SYNTH</span>
+        <div class="free-cell">
+          <div>
+            <div class="free-cell-top">
+              <span class="free-cell-title">P07 · AETHEL TRANSIENT</span>
+              <span class="free-pill">FREE · SHAPER</span>
             </div>
-            <p class="text-xs text-[var(--text-secondary)]">8-voice Through-Zero Linear FM &amp; Casio/Buchla Phase-Distortion synth with musical harmonic ratio detents, live Bessel spectrum &amp; wavefolder (<code>&lt;0.7¢</code> lock).</p>
-            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
-              <button type="button" onclick="window.auditionPlugin(1,0)" class="text-emerald-500 hover:underline font-bold cursor-pointer">PLAY LIVE ↓</button>
-              <a href="https://youtu.be/NP7UjQuqwBw" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s VID ↗</a>
-            </div>
+            <p style="margin-top:7px;">0-latency dual-slope transient shaper with a <strong>24 dB/oct LR4 phase-coherent Sub-Anchor</strong> so punchy drums never thin out the 50 Hz bottom end.</p>
           </div>
-
-          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
-            <div class="flex items-center justify-between font-mono-tech text-[10px]">
-              <span class="font-bold text-[var(--text-primary)]">S01 · AETHEL KARPLUS</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · SYNTH</span>
-            </div>
-            <p class="text-xs text-[var(--text-secondary)]">8-voice physical-modeling waveguide string synth (Plucked, Mallet, Metallic Dispersion, Helmholtz Bowed) with exact <code>0.00-cent</code> loop phase compensation.</p>
-            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
-              <button type="button" onclick="window.auditionPlugin(2,0)" class="text-emerald-500 hover:underline font-bold cursor-pointer">PLAY LIVE ↓</button>
-              <a href="https://youtu.be/EPjb5j5Tk8U" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">20s VID ↗</a>
-            </div>
+          <div class="free-links">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <button type="button" onclick="window.auditionPlugin(3,2)" class="link-slate">TRY LIVE ↑</button>
+            <a href="https://youtu.be/1PqTb9wbN-k" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
           </div>
+        </div>
 
-          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
-            <div class="flex items-center justify-between font-mono-tech text-[10px]">
-              <span class="font-bold text-[var(--text-primary)]">P04 · AETHEL METER</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · METER</span>
+        <div class="free-cell">
+          <div>
+            <div class="free-cell-top">
+              <span class="free-cell-title">S02 · AETHEL GLASS FM</span>
+              <span class="free-pill">FREE · SYNTH</span>
             </div>
-            <p class="text-xs text-[var(--text-secondary)]">Calibrated ITU-R BS.1770-4 gated LUFS, 4&times; polyphase True Peak ISP, pink-tilted 1024-pt FFT, 45&deg; M/S Vectorscope &amp; 1-click Mono Check at 0 samples latency.</p>
-            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
-            </div>
+            <p style="margin-top:7px;">8-voice Through-Zero Linear FM and Casio/Buchla Phase-Distortion synth with harmonic ratio detents, live Bessel spectrum &amp; wavefolder (<code>&lt;0.7¢</code> lock).</p>
           </div>
+          <div class="free-links">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <button type="button" onclick="window.auditionPlugin(1,0)" class="link-slate">PLAY LIVE ↑</button>
+            <a href="https://youtu.be/NP7UjQuqwBw" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
+          </div>
+        </div>
 
-          <div class="p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]/50 space-y-1.5">
-            <div class="flex items-center justify-between font-mono-tech text-[10px]">
-              <span class="font-bold text-[var(--text-primary)]">P01 LIQUID ODE + P02 RESONANZ</span>
-              <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-bold">FREE · DUO</span>
+        <div class="free-cell">
+          <div>
+            <div class="free-cell-top">
+              <span class="free-cell-title">S01 · AETHEL KARPLUS</span>
+              <span class="free-pill">FREE · SYNTH</span>
             </div>
-            <p class="text-xs text-[var(--text-secondary)]">Continuous-time Tustin ODE filter &amp; Buchla 292 CdS Vactrol Low-Pass Gate + 4-tap polyphonic MIDI modal comb resonator &amp; reverse grain cloud.</p>
-            <div class="flex gap-3 pt-1 font-mono-tech text-[10px]">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="text-rose-500 hover:underline font-bold">DOWNLOAD ↗</a>
-              <button type="button" onclick="window.auditionPlugin(3,6)" class="text-emerald-500 hover:underline font-bold cursor-pointer">TRY ODE ↓</button>
-              <button type="button" onclick="window.auditionPlugin(3,5)" class="text-emerald-500 hover:underline font-bold cursor-pointer">TRY RESONANZ ↓</button>
-              <a href="https://youtu.be/JTcKRNnZ8_0" target="_blank" rel="noreferrer" class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline">VID ↗</a>
+            <p style="margin-top:7px;">8-voice physical-modeling waveguide string synth (Plucked, Mallet, Metallic Dispersion, Helmholtz Bowed) with <code>0.00-cent</code> loop phase compensation.</p>
+          </div>
+          <div class="free-links">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <button type="button" onclick="window.auditionPlugin(2,0)" class="link-slate">PLAY LIVE ↑</button>
+            <a href="https://youtu.be/EPjb5j5Tk8U" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
+          </div>
+        </div>
+
+        <div class="free-cell">
+          <div>
+            <div class="free-cell-top">
+              <span class="free-cell-title">P04 · AETHEL METER</span>
+              <span class="free-pill">FREE · METER</span>
             </div>
+            <p style="margin-top:7px;">Calibrated ITU-R BS.1770-4 gated LUFS, 4&times; polyphase True Peak ISP, pink-tilted 1024-pt FFT, 45&deg; M/S vectorscope &amp; 1-click mono check at 0 latency.</p>
+          </div>
+          <div class="free-links">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+          </div>
+        </div>
+
+        <div class="free-cell">
+          <div>
+            <div class="free-cell-top">
+              <span class="free-cell-title">P01 LIQUID ODE + P02 RESONANZ</span>
+              <span class="free-pill">FREE · DUO</span>
+            </div>
+            <p style="margin-top:7px;">Continuous-time Tustin ODE filter &amp; Buchla 292 CdS Vactrol Low-Pass Gate + 4-tap polyphonic MIDI modal comb resonator &amp; reverse grain cloud.</p>
+          </div>
+          <div class="free-links">
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.1" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <button type="button" onclick="window.auditionPlugin(3,6)" class="link-slate">TRY ODE ↑</button>
+            <button type="button" onclick="window.auditionPlugin(3,5)" class="link-slate">TRY RESONANZ ↑</button>
+            <a href="https://youtu.be/JTcKRNnZ8_0" target="_blank" rel="noreferrer" class="link-muted">VID ↗</a>
           </div>
         </div>
       </div>
     </section>
 
     <!-- ================================================================== -->
-    <!-- SECTION 3 // ENGINEERING ESSAY + OFFICIAL BERLIN DEV NFO           -->
+    <!-- 05 // FIELD NOTES & ZERO-DRM DEV NFO                               -->
     <!-- ================================================================== -->
-    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <div class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-5 space-y-3 shadow-md">
-        <div class="font-mono-tech text-[10px] text-rose-500 uppercase tracking-widest font-bold">03 // ARCHITECTURE &amp; OPEN VERIFICATION</div>
-        <h3 class="text-base font-bold text-[var(--text-primary)]">Anti-Skeuomorphic Berlin DSP (~250 KB, Zero OpenGL)</h3>
-        <p class="text-xs text-[var(--text-secondary)] leading-relaxed">
-          Read the full engineering field notes on building 10 cross-platform plugins without JUCE, OpenGL, or WebView — including 4 solved DSP problems (LR4 sub-anchor phase lock, -180 dB lookahead Delta, 0.00-cent Karplus phase compensation, and +6 dB/oct modal synthesis).
+    <section class="notes-grid">
+      <div class="note-box">
+        <div class="sec-kicker">04 // ARCHITECTURE &amp; OPEN VERIFICATION</div>
+        <h3>C++20 DSP without JUCE, OpenGL, or WebView</h3>
+        <p>
+          Field notes on building 10 cross-platform plugins with ~250 KB native binaries and 12 automated DSP test suites (LR4 sub-anchor phase lock, -180 dB lookahead Delta, 0.00-cent Karplus loop compensation, and +6 dB/oct modal synthesis).
         </p>
-        <div class="flex flex-wrap gap-2 pt-1 font-mono-tech text-[11px]">
-          <a href="https://feed.aethelburg.network/l/ffa9d40ea3f4" target="_blank" rel="noreferrer" class="px-3 py-2 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold hover:opacity-90 transition-all">READ ENGINEERING ESSAY ↗</a>
-          <a href="https://feed.aethelburg.network/l/ec0252618ced" target="_blank" rel="noreferrer" class="px-3 py-2 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">SUITE LINER NOTES ↗</a>
-          <a href="https://bsky.app/profile/aethelnet.bsky.social" target="_blank" rel="noreferrer" class="px-3 py-2 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">BLUESKY ↗</a>
-          <a href="https://mastodon.social/@aethelnet" target="_blank" rel="noreferrer" class="px-3 py-2 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all">MASTODON ↗</a>
+        <div class="hero-actions" style="padding-top:4px;">
+          <a href="https://feed.aethelburg.network/l/ffa9d40ea3f4" target="_blank" rel="noreferrer" class="btn inv sm">ENGINEERING NOTES ↗</a>
+          <a href="https://feed.aethelburg.network/l/ec0252618ced" target="_blank" rel="noreferrer" class="btn subtle sm">SUITE LINER NOTES ↗</a>
+          <a href="https://bsky.app/profile/aethelnet.bsky.social" target="_blank" rel="noreferrer" class="btn subtle sm">BLUESKY ↗</a>
         </div>
       </div>
 
-      <div class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-secondary)]/60 p-5 space-y-2.5 font-mono-tech shadow-md">
-        <div class="text-[10px] text-rose-500 uppercase tracking-widest font-bold">OFFICIAL BERLIN DEV NFO // ZERO DRM</div>
-        <p class="text-xs text-[var(--text-primary)] leading-relaxed">
+      <div class="note-box recessed">
+        <div class="sec-kicker">BERLIN DEV NFO // ZERO DRM</div>
+        <p style="color:var(--text-pri);font-family:var(--font-mono);font-size:12px;">
           Looking for a cracked <strong>KÖRPER</strong>, <strong>ODE COMP</strong>, or <strong>ZERFALL</strong>? Save yourself the trojan:
         </p>
-        <ul class="text-[11px] text-[var(--text-secondary)] space-y-1 list-disc pl-4">
-          <li>7 of our 10 plugins are already <strong>100% free</strong> with zero DRM &amp; zero login above.</li>
-          <li>If money is tight, use dev code <strong class="text-rose-500">STUDIO30</strong> for 30% off the Complete Studio Bundle (<strong>34,30 €</strong> for all 10 plugins + 316-WAV pack).</li>
-          <li>Still broke? Send us a track made with the Free Suite and we'll happily send an NFR.</li>
+        <ul class="note-list">
+          <li>7 of the 10 plugins are already <strong>100% free</strong> with zero DRM and zero login above.</li>
+          <li>If money is tight, use code <strong style="color:var(--accent)">STUDIO30</strong> for 30% off the full 10-plugin bundle (<strong>34,30 €</strong> incl. 316-WAV pack).</li>
+          <li>Still broke? Send a track made with the Free Suite and we will gladly send an NFR.</li>
         </ul>
       </div>
     </section>
 
-    <!-- ================================================================== -->
-    <!-- SECTION 4 // LIVE INTERACTIVE C++20 WEBASSEMBLY BROWSER SANDBOX    -->
-    <!-- ================================================================== -->
-    <section id="wasm-lab" class="pt-6 border-t border-[var(--border-hairline)] space-y-5">
-      <!-- Top Control & P04 METER Telemetry Header -->
-      <div class="p-5 sm:p-6 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5 shadow-xl">
-        <div class="space-y-1.5 max-w-2xl">
-          <div class="flex flex-wrap items-center gap-2 font-mono-tech text-[10px] uppercase tracking-widest">
-            <span class="px-2 py-0.5 rounded bg-rose-500 text-white font-bold">LIVE IN BROWSER · 116 KB WASM</span>
-            <span class="text-rose-500 font-bold">04 // ALL 10 REAL C++20 PLUGINS PLAYABLE RIGHT NOW</span>
-          </div>
-          <h2 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            Play S03 KÖRPER, GLASS FM, KARPLUS &amp; All 7 FX Live in Your Browser
-          </h2>
-          <p class="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-            Zero JavaScript audio emulation — our exact native C++20 DAW plugin headers compiled directly to WebAssembly (<code>aethel_studio.wasm</code>). Hit <strong>PLAY LIVE</strong> to audition any synth or Berlin drum loop through any FX plugin, play with clicks, QWERTY keys (<code>A–K</code>), or plug in a USB <strong>Web MIDI</strong> keyboard.
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto font-mono-tech text-xs">
-          <button type="button" id="btn-audio-toggle" class="flex-1 lg:flex-none px-5 py-3.5 rounded bg-rose-500 hover:bg-rose-400 active:scale-95 text-white font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-rose-500/20 select-none touch-manipulation">
-            <svg id="icon-play" class="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-            <svg id="icon-pause" class="w-3.5 h-3.5 fill-current shrink-0 hidden" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-            <span id="btn-label">PLAY LIVE (C++20 WASM)</span>
-          </button>
-          <button type="button" id="btn-autoseq" class="px-3.5 py-3.5 rounded bg-emerald-600/15 border border-emerald-500/50 text-emerald-500 font-bold uppercase tracking-wider hover:bg-emerald-600/25 transition-all cursor-pointer">
-            AUTO-SEQ: ON
-          </button>
-          <button type="button" id="btn-chord" class="px-3 py-3.5 rounded border border-[var(--border-hairline)] hover:border-[var(--text-primary)] text-[var(--text-primary)] font-bold uppercase transition-all cursor-pointer">
-            CHORD
-          </button>
-          <button type="button" id="btn-panic" class="px-3 py-3.5 rounded border border-[var(--border-hairline)] hover:border-rose-500 text-[var(--text-secondary)] hover:text-rose-500 font-bold uppercase transition-all cursor-pointer">
-            PANIC
-          </button>
-        </div>
-      </div>
-
-      <!-- Dual Live CAD Observatory: Oscilloscope + 3D Lorenz Attractor + P04 METER -->
-      <div class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-3 shadow-lg">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tech">
-          <div class="flex items-center gap-2">
-            <span class="font-bold text-[var(--text-primary)] uppercase tracking-wider">// LIVE C++20 OBSERVATORY</span>
-            <span id="midi-status-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-hairline)] text-[var(--text-muted)]">MIDI: STANDBY</span>
-          </div>
-          <div class="flex flex-wrap items-center gap-3 sm:gap-4 text-[11px] text-[var(--text-secondary)]">
-            <span>DSP: <strong id="dsp-time-val" class="text-emerald-500">0.0 µs</strong></span>
-            <span>P04 LUFS: <strong id="lufs-val" class="text-[var(--text-primary)]">-∞</strong></span>
-            <span>4×TP: <strong id="tp-val" class="text-rose-500">-∞ dBTP</strong></span>
-            <span>GR: <strong id="gr-val" class="text-sky-500">0.0 dB</strong></span>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div class="lg:col-span-9 relative h-36 sm:h-44 bg-[var(--scope-bg)] rounded border border-[var(--border-hairline)] overflow-hidden">
-            <canvas id="scope-canvas" class="w-full h-full block"></canvas>
-            <div class="pointer-events-none absolute top-2 left-3 font-mono-tech text-[10px] text-[var(--text-muted)]">
-              OSCILLOSCOPE // PHASE-LOCKED C++20 OUTPUT
-            </div>
-          </div>
-          <div class="lg:col-span-3 relative h-36 sm:h-44 bg-[var(--scope-bg)] rounded border border-[var(--border-hairline)] overflow-hidden">
-            <canvas id="lorenz-canvas" class="w-full h-full block"></canvas>
-            <div class="pointer-events-none absolute top-2 left-2.5 font-mono-tech text-[10px] text-[var(--text-muted)]">
-              3D LORENZ (X/Z)
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 2-Column Interactive Plugin Bench: SOURCE ENGINE -> INSERT FX -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <!-- LEFT: SOURCE ENGINE (S03 KÖRPER / S02 GLASS FM / S01 KARPLUS / BERLIN DRUMS) -->
-        <div class="lg:col-span-7 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-4 shadow-lg">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-            <div>
-              <div class="font-mono-tech text-[10px] text-rose-500 uppercase font-bold tracking-widest">STAGE 01 // SOURCE INSTRUMENT</div>
-              <div id="src-subtitle" class="text-xs text-[var(--text-secondary)] font-mono-tech">S03 · Aethel KÖRPER — 5-Osc Analog Swarm → 8-Mode Physical Corpus + 24dB ODE Ladder</div>
-            </div>
-          </div>
-
-          <!-- Source Selector Tabs -->
-          <div id="src-tabs" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-tech text-[11px]"></div>
-
-          <!-- Quick Presets (shown for KÖRPER) -->
-          <div id="src-presets-row" class="flex flex-wrap items-center gap-1.5 font-mono-tech text-[10px]"></div>
-
-          <!-- Source Topology / Mode Bar -->
-          <div id="src-modes" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-tech text-[10px]"></div>
-
-          <!-- Source Dynamic Sliders -->
-          <div id="src-sliders" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3 pt-1"></div>
-        </div>
-
-        <!-- RIGHT: INSERT FX PROCESSOR (P05 PREP / P07 TRANSIENT / P06 ODE COMP / P03 ZERFALL / P02 RESONANZ / P01 LIQUID ODE) -->
-        <div class="lg:col-span-5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-4 shadow-lg">
-          <div class="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-            <div>
-              <div class="font-mono-tech text-[10px] text-sky-500 uppercase font-bold tracking-widest">STAGE 02 // INSERT FX PLUGIN</div>
-              <div id="fx-subtitle" class="text-xs text-[var(--text-secondary)] font-mono-tech">Direct Synth Output (Click any FX tab to chain!)</div>
-            </div>
-            <button type="button" id="btn-fx-bypass" class="px-2.5 py-1.5 rounded border border-[var(--border-hairline)] font-mono-tech text-[10px] font-bold text-[var(--text-secondary)] hover:border-[var(--text-primary)] transition-all cursor-pointer shrink-0">
-              BYPASS: OFF
-            </button>
-          </div>
-
-          <!-- FX Selector Tabs -->
-          <div id="fx-tabs" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-3 gap-1.5 font-mono-tech text-[10px]"></div>
-
-          <!-- FX Mode / Profile Bar -->
-          <div id="fx-modes" class="grid grid-cols-2 gap-1.5 font-mono-tech text-[10px]"></div>
-
-          <!-- FX Dynamic Sliders -->
-          <div id="fx-sliders" class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 pt-1"></div>
-        </div>
-      </div>
-
-      <!-- Interactive Playable 2-Octave Berlin Keyboard + QWERTY + Web MIDI -->
-      <div class="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 space-y-2.5 shadow-lg">
-        <div class="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[10px] text-[var(--text-secondary)]">
-          <span><strong>LIVE POLYPHONIC KEYBOARD</strong> · Click / Touch keys · QWERTY: <code>A W S E D F T G Y H U J K</code> · Octave: <code>Z / X</code></span>
-          <span id="kb-oct-label" class="font-bold text-[var(--text-primary)]">OCTAVE: D2 – D4</span>
-        </div>
-        <div id="berlin-keyboard" class="relative w-full h-24 sm:h-28 select-none touch-none overflow-hidden rounded border border-[var(--border-hairline)] bg-[var(--bg-secondary)]"></div>
-      </div>
-    </section>
   </main>
 
-  <!-- 03 // Footer -->
-  <footer class="w-full px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-card)]/80 text-[10px] font-mono-tech text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-4">
-    <div>
-      AETHEL AUDIO (BERLIN) // 10 ZERO-DRM C++20 PLUGINS &amp; WEBASSEMBLY DSP LAB · <a href="https://odyssey.aethelburg.network/" class="hover:text-[var(--text-primary)] underline">ODYSSEY</a>
-    </div>
-    <div>
-      12/12 C++20 DSP CI SUITES · AUv2 / VST3 / CLAP / LV2 · ZERO DRM · ZERO TRACKING
+  <footer class="cad-footer">
+    <div class="cad-footer-inner">
+      <div>
+        AETHEL AUDIO (BERLIN) // 10 ZERO-DRM C++20 PLUGINS &amp; WASM LAB ·
+        <a href="https://odyssey.aethelburg.network/">ODYSSEY</a> ·
+        <a href="https://feed.aethelburg.network/explore">FEED</a>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span>12/12 C++20 CI SUITES · AUv2 / VST3 / CLAP / LV2 · ZERO TRACKING</span>
+        <button type="button" onclick="document.getElementById('audio-legal-modal').style.display='flex'" class="nav-btn" style="padding:2px 7px;font-size:10px;">
+          IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG)
+        </button>
+      </div>
     </div>
   </footer>
 
-  <!-- 04 // Off-Main-Thread AudioWorklet + All-10-Plugins C++20 WASM Studio Runtime -->
+  <!-- Impressum & DSGVO Modal -->
+  <div id="audio-legal-modal" class="legal-backdrop" onclick="if(event.target===this)this.style.display='none'">
+    <div class="legal-dialog">
+      <div class="legal-head">
+        <strong>IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG / DSGVO)</strong>
+        <button type="button" onclick="document.getElementById('audio-legal-modal').style.display='none'" class="btn sm">[X]</button>
+      </div>
+      <p style="margin:0 0 12px 0;">
+        <strong>1. Angaben gemäß § 5 DDG:</strong><br/>
+        Niklas Herlyn · Audio Engine Core / Auratic Systems<br/>
+        Taunusblick 10, 61191 Rosbach v. d. Höhe, Deutschland<br/>
+        E-Mail: nika.hrlyn@gmail.com<br/>
+        Verantwortlich i.S.d. § 18 Abs. 2 MStV: Niklas Herlyn (Anschrift wie oben)
+      </p>
+      <p style="margin:0;">
+        <strong>2. Datenschutzerklärung (DSGVO):</strong><br/>
+        Diese Seite ist vollständig eigenständig ohne externe Skripte, CDNs, Google Fonts, Cookies oder Tracking. Die C++20/WebAssembly-Audiosynthese läuft vollständig lokal in Ihrem Browser. Das statische Hosting erfolgt über GitHub Pages (GitHub, Inc.); dabei fallen technisch notwendige Server-Verbindungsdaten gemäß Art. 6 Abs. 1 lit. f DSGVO an.
+      </p>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       OFF-MAIN-THREAD AUDIOWORKLET + ADAPTIVE BUFFER + 10-PLUGIN WASM STUDIO
+       ======================================================================== -->
   <script>
-    // =========================================================================
-    // 1. Plugin Metadata & Parameter Schemas (1-to-1 with C++20 kParamRanges!)
-    // =========================================================================
     const fmtPct = v => Math.round(v * 100) + '%';
     const fmtSignedPct = v => (v >= 0 ? '+' : '') + Math.round(v * 100) + '%';
     const fmtMat = v => v < 0.18 ? 'WOOD' : (v < 0.50 ? 'CONCRETE' : (v < 0.82 ? 'STEEL' : 'CHOIR'));
@@ -554,17 +1493,17 @@
 
     const SOURCES = [
       {
-        id: 0, code: 'S03 KÖRPER', badge: 'FLAGSHIP',
-        sub: 'S03 · Aethel KÖRPER — 5-Osc Analog Swarm → 8-Mode Physical Corpus (Wood/Concrete/Steel/Choir) + 24dB ODE Ladder + 3D Lorenz',
+        id: 0, code: 'S03 KÖRPER', badge: 'PAID',
+        sub: 'S03 · Aethel KÖRPER: 5-Osc Analog Swarm -> 8-Mode Physical Corpus (Wood/Concrete/Steel/Choir) + 24dB ODE Ladder + 3D Lorenz',
         modes: ['01 CORPUS EXCITE', '02 REESE / SWARM', '03 ACID / LPG', '04 CHAOS MONOLITH'],
         modeIdx: 12,
         presets: [
-          { name: 'MONOLITH',     v: [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0] },
-          { name: 'WOOD MARIMBA', v: [0.22,0.68,0.32,0.18,0.02,0.14,0.16,0.64,0.30,0.88,0.34,0.42, 0] },
-          { name: 'STEEL BUNKER', v: [0.46,0.78,0.36,0.74,0.67,0.28,0.42,0.70,0.48,0.86,0.52,0.58, 0] },
-          { name: 'DARK CHOIR',   v: [0.68,0.76,0.82,0.28,0.98,0.38,0.18,0.74,0.26,0.92,0.34,0.78, 0] },
-          { name: 'ACID VACTROL', v: [0.18,0.44,0.28,0.48,0.58,0.22,0.84,0.48,0.58,0.64,0.82,0.26, 2] },
-          { name: 'BERGHAIN REESE',v:[0.88,0.36,0.62,0.14,0.35,0.24,0.22,0.42,0.26,0.38,0.64,0.42, 1] },
+          { name: 'MONOLITH',      v: [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0] },
+          { name: 'WOOD MARIMBA',  v: [0.22,0.68,0.32,0.18,0.02,0.14,0.16,0.64,0.30,0.88,0.34,0.42, 0] },
+          { name: 'STEEL BUNKER',  v: [0.46,0.78,0.36,0.74,0.67,0.28,0.42,0.70,0.48,0.86,0.52,0.58, 0] },
+          { name: 'DARK CHOIR',    v: [0.68,0.76,0.82,0.28,0.98,0.38,0.18,0.74,0.26,0.92,0.34,0.78, 0] },
+          { name: 'ACID VACTROL',  v: [0.18,0.44,0.28,0.48,0.58,0.22,0.84,0.48,0.58,0.64,0.82,0.26, 2] },
+          { name: 'BERGHAIN REESE',v: [0.88,0.36,0.62,0.14,0.35,0.24,0.22,0.42,0.26,0.38,0.64,0.42, 1] },
         ],
         params: [
           { i:4,  name:'BODY MATERIAL',   min:0, max:1, step:0.01, def:0.42, fmt:fmtMat, hi:true },
@@ -583,7 +1522,7 @@
       },
       {
         id: 1, code: 'S02 GLASS FM', badge: 'FREE',
-        sub: 'S02 · Aethel GLASS FM — 8-Voice Through-Zero Linear FM & Phase-Distortion Synth (< 0.7 cents lock)',
+        sub: 'S02 · Aethel GLASS FM: 8-Voice Through-Zero Linear FM & Phase-Distortion Synth (< 0.7 cents lock)',
         modes: ['01 GLASS BELL', '02 TZFM BASS', '03 PHASE FOLD', '04 METALLIC DRONE'],
         modeIdx: 6,
         presets: [],
@@ -598,7 +1537,7 @@
       },
       {
         id: 2, code: 'S01 KARPLUS', badge: 'FREE',
-        sub: 'S01 · Aethel KARPLUS — 8-Voice Physical-Modeling Waveguide String Synth (0.00 cents across A2–A5)',
+        sub: 'S01 · Aethel KARPLUS: 8-Voice Physical-Modeling Waveguide String Synth (0.00 cents across A2-A5)',
         modes: ['01 PLUCKED', '02 MALLET', '03 METALLIC', '04 HELMHOLTZ BOWED'],
         modeIdx: 6,
         presets: [],
@@ -613,16 +1552,16 @@
       },
       {
         id: 3, code: 'BERLIN DRUMS', badge: 'LOOP',
-        sub: '128 BPM Berlin Club Kick, Snare, Hi-Hat & 50 Hz Sub Groove — Ideal Test Source for PREP, TRANSIENT, ODE COMP & ZERFALL!',
+        sub: '128 BPM Berlin Club Kick, Snare, Hi-Hat & 50 Hz Sub Groove for testing PREP, TRANSIENT, ODE COMP & ZERFALL',
         modes: [], modeIdx: -1, presets: [], params: []
       }
     ];
 
     const FX_LIST = [
-      { id:0, code:'OFF', sub:'Direct Synth / Drum Output — Click any FX plugin tab to process live!', modes:[], modeIdx:-1, params:[] },
+      { id:0, code:'OFF', sub:'Direct Synth / Drum output -> Master P04 METER', modes:[], modeIdx:-1, params:[] },
       {
         id:1, code:'P05 PREP',
-        sub:'P05 · Aethel PREP (FREE) — 0-Latency 6-Stage Surgical Track-Prep & Mix Repair Console',
+        sub:'P05 · Aethel PREP (FREE): 0-Latency 6-Stage Track-Prep & Mix Repair Console',
         modes:['01 DRUM / PERC', '02 BASS / SUB', '03 SYNTH / PAD', '04 MASTER / BUS'], modeIdx:6,
         params:[
           { i:0, name:'SUB HPF + MONO', min:20, max:200, step:1, def:32, fmt:fmtHz, log:true },
@@ -635,7 +1574,7 @@
       },
       {
         id:2, code:'P07 TRANSIENT',
-        sub:'P07 · Aethel TRANSIENT (FREE) — Dual-Slope Shaper + 24 dB/oct LR4 Phase-Coherent Sub-Anchor',
+        sub:'P07 · Aethel TRANSIENT (FREE): Dual-Slope Shaper + 24 dB/oct LR4 Sub-Anchor',
         modes:['01 DRUM BUS', '02 KICK / SUB', '03 SNARE / PERC', '04 FULL MIX'], modeIdx:6,
         params:[
           { i:0, name:'ATTACK',         min:-1, max:1, step:0.01, def:0.35, fmt:fmtSignedPct, hi:true },
@@ -648,10 +1587,10 @@
       },
       {
         id:3, code:'P06 ODE COMP',
-        sub:'P06 · Aethel ODE COMP (24 €) — 4-Band Multihead-ODE Mastering Compressor + Cross-Head Flux',
+        sub:'P06 · Aethel ODE COMP (24 €): 4-Band Multihead-ODE Mastering Compressor + Cross-Head Flux',
         modes:['01 MASTER GLUE', '02 CLUB PUNCH', '03 BUS CRUSH', '04 WIDE AIR'], modeIdx:6,
         params:[
-          { i:0, name:'THRESHOLD',       min:-36, max:0, step:0.5, def:-22, fmt:fmtDb, hi:true },
+          { i:0, name:'THRESHOLD',       min:-36, max:0, step:0.5, def:-24, fmt:fmtDb, hi:true },
           { i:1, name:'RATIO',           min:1, max:12, step:0.1, def:3.2, fmt:v => v.toFixed(1)+':1' },
           { i:2, name:'ODE BALLISTIC',   min:0, max:1, step:0.01, def:0.42, fmt:fmtPct },
           { i:3, name:'CROSS-HEAD FLUX', min:0, max:1, step:0.01, def:0.38, fmt:fmtPct, hi:true },
@@ -661,7 +1600,7 @@
       },
       {
         id:4, code:'P03 ZERFALL',
-        sub:'P03 · Aethel ZERFALL (19 €) — Buchla Wavefolder, SP-1200 12-Bit DAC, Cassette Tape & SSM2044',
+        sub:'P03 · Aethel ZERFALL (19 €): Buchla Wavefolder, SP-1200 12-Bit DAC, Cassette Tape & SSM2044',
         modes:['01 BERLIN TAPE', '02 SP-1200 DAC', '03 BUCHLA FOLD', '04 FULL ZERFALL'], modeIdx:6,
         params:[
           { i:0, name:'DRIVE / FOLD', min:0, max:1, step:0.01, def:0.42, fmt:fmtPct, hi:true },
@@ -669,12 +1608,12 @@
           { i:2, name:'TAPE WOBBLE',  min:0, max:1, step:0.01, def:0.34, fmt:fmtPct },
           { i:3, name:'SSM2044 LP',   min:0, max:1, step:0.01, def:0.72, fmt:fmtPct },
           { i:4, name:'OXIDE HISS',   min:0, max:1, step:0.01, def:0.06, fmt:fmtPct },
-          { i:5, name:'WET / DRY',    min:0, max:1, step:0.01, def:0.85, fmt:fmtPct },
+          { i:5, name:'WET / DRY',    min:0, max:1, step:0.01, def:1.00, fmt:fmtPct },
         ]
       },
       {
         id:5, code:'P02 RESONANZ',
-        sub:'P02 · Aethel RESONANZ (FREE) — 4-Tap Modal Comb Resonator & Reverse Sub-Octave Grain Cloud',
+        sub:'P02 · Aethel RESONANZ (FREE): 4-Tap Modal Comb Resonator & Reverse Sub-Octave Grain Cloud',
         modes:['01 HARMONIC 9TH', '02 BERLIN MINOR', '03 STACKED 5TH', '04 INHARMONIC'], modeIdx:6,
         params:[
           { i:0, name:'ROOT PITCH',  min:0, max:1, step:0.01, def:0.38, fmt:fmtPct, hi:true },
@@ -687,7 +1626,7 @@
       },
       {
         id:6, code:'P01 LIQUID ODE',
-        sub:'P01 · Aethel Liquid ODE (FREE) — Continuous-Time Tustin ODE Filter & Buchla 292 Vactrol LPG',
+        sub:'P01 · Aethel Liquid ODE (FREE): Continuous-Time Tustin ODE Filter & Buchla 292 Vactrol LPG',
         modes:['01 LOWPASS', '02 HIGHPASS', '03 BANDPASS', '04 VACTROL LPG'], modeIdx:2,
         params:[
           { i:0, name:'CUTOFF HZ',   min:40, max:14000, step:1, def:1200, fmt:fmtHz, hi:true, log:true },
@@ -700,14 +1639,14 @@
       }
     ];
 
-    // Live UI State (persists parameter tweaks as you switch between tabs!)
     const state = {
       srcId: 0,
       fxId: 0,
       fxBypass: false,
       autoSeq: true,
       playing: false,
-      kbBaseMidi: 38, // D2
+      kbBaseMidi: 38,
+      bufferMode: 'auto', // 'auto' -> Firefox/<=4 cores get 'playback', fast Chromium gets 'balanced'; 'safe' -> forces 'playback'
       srcVals: [
         [0.52,0.58,0.54,0.34,0.42,0.32,0.36,0.56,0.44,0.60,0.48,0.46, 0],
         [0.54,0.43,0.52,0.28,0.66,0.44, 0],
@@ -726,38 +1665,55 @@
     };
 
     // =========================================================================
-    // 2. Theme Toggle (Braun Atelier Light <-> Obsidian Dark Lab)
+    // 1. Braun Atelier Warm Paper Light (Default) <-> Matte Lab Dark Toggle
     // =========================================================================
     const htmlEl = document.documentElement;
     const themeToggleBtn = document.getElementById('theme-toggle-btn');
     const themeModeLabel = document.getElementById('theme-mode-label');
-    function applyTheme(isDark) {
+    function applyTheme(isDark, redraw = true) {
       htmlEl.classList.toggle('dark', isDark);
-      themeModeLabel.textContent = isDark ? 'THEME: DARK' : 'THEME: LIGHT';
-      try { localStorage.setItem('aethel_audio_theme', isDark ? 'dark' : 'light'); } catch (_) {}
+      themeModeLabel.textContent = isDark ? 'LAB: DARK' : 'PAPER: LIGHT';
+      try { localStorage.setItem('aethel_cad_theme_v2', isDark ? 'dark' : 'light'); } catch (_) {}
+      if (redraw) drawFrameOnce();
     }
     let savedTheme = null;
-    try { savedTheme = localStorage.getItem('aethel_audio_theme'); } catch (_) {}
-    applyTheme(savedTheme ? savedTheme === 'dark' : true); // Obsidian Berlin Dark default!
-    themeToggleBtn.addEventListener('click', () => applyTheme(!htmlEl.classList.contains('dark')));
+    try { savedTheme = localStorage.getItem('aethel_cad_theme_v2'); } catch (_) {}
+    applyTheme(savedTheme ? savedTheme === 'dark' : false, false); // Braun Atelier Warm Paper default!
+    themeToggleBtn.addEventListener('click', () => applyTheme(!htmlEl.classList.contains('dark'), true));
 
     // =========================================================================
-    // 3. Web Audio Engine (AudioWorklet + ScriptProcessor Fallback)
+    // 2. Web Audio Engine (Native Hardware SR + Firefox/Office-Safe Buffering)
     // =========================================================================
+    const isFirefox = /firefox/i.test(navigator.userAgent || '');
+    const lowCoreCpu = (navigator.hardwareConcurrency || 4) <= 4;
     let audioCtx = null;
     let workletNode = null;
     let fallbackNode = null;
     let fallbackMod = null;
     let cachedAssets = null;
+    let activeHint = 'balanced';
     let scopeData = new Float32Array(512);
     const lorenzTrail = [];
     let latestDspUs = 0, latestLufs = -99, latestTp = -99, latestGr = 0;
 
+    function resolveLatencyHint() {
+      if (state.bufferMode === 'safe' || isFirefox || lowCoreCpu) return 'playback';
+      return 'balanced';
+    }
+
+    function updateBufferBadge() {
+      const b = document.getElementById('btn-buf-mode');
+      if (!b) return;
+      const hint = resolveLatencyHint().toUpperCase();
+      b.textContent = state.bufferMode === 'safe' ? 'BUF: SAFE (PLAYBACK)' : `BUF: AUTO (${hint})`;
+      b.classList.toggle('active', hint === 'PLAYBACK');
+    }
+
     async function preloadAssets() {
       if (cachedAssets) return cachedAssets;
       const [jsResp, wasmResp] = await Promise.all([
-        fetch('aethel_studio.js'),
-        fetch('aethel_studio.wasm')
+        fetch('aethel_studio.js?v=132'),
+        fetch('aethel_studio.wasm?v=132')
       ]);
       if (!jsResp.ok || !wasmResp.ok) throw new Error('Failed loading aethel_studio WASM assets');
       cachedAssets = { jsText: await jsResp.text(), wasmBuf: await wasmResp.arrayBuffer() };
@@ -846,7 +1802,7 @@
               this.rw = (this.rw + 1) & 511;
             }
             this.decim += n;
-            if (this.decim >= 2048) {
+            if (this.decim >= 3072) {
               this.decim = 0;
               const snap = new Float32Array(512);
               for (let i = 0; i < 512; i++) snap[i] = this.ring[(this.rw + i) & 511];
@@ -903,6 +1859,13 @@
       document.getElementById('gr-val').textContent = latestGr > 0.05 ? ('-' + latestGr.toFixed(1) + ' dB') : '0.0 dB';
     }
 
+    async function teardownAudio() {
+      if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+      if (fallbackNode) { try { fallbackNode.disconnect(); } catch (_) {} fallbackNode = null; }
+      fallbackMod = null;
+      if (audioCtx) { try { await audioCtx.close(); } catch (_) {} audioCtx = null; }
+    }
+
     async function ensureAudioStarted() {
       if (audioCtx) {
         if (audioCtx.state === 'suspended') await audioCtx.resume();
@@ -913,11 +1876,15 @@
       const assets = await preloadAssets();
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { alert('Web Audio API not supported in this browser.'); return false; }
-      try { audioCtx = new AC({ latencyHint: 'interactive', sampleRate: 48000 }); }
+
+      // Native OS sample rate (zero forced 48kHz WASAPI/cubeb resampling!) + adaptive latencyHint
+      activeHint = resolveLatencyHint();
+      try { audioCtx = new AC({ latencyHint: activeHint }); }
       catch (_) { audioCtx = new AC(); }
       if (audioCtx.state === 'suspended') await audioCtx.resume();
+
       const srEl = document.getElementById('sr-readout');
-      if (srEl) srEl.textContent = 'SR: ' + audioCtx.sampleRate + ' Hz';
+      if (srEl) srEl.textContent = `SR: ${audioCtx.sampleRate} Hz · ${activeHint.toUpperCase()}`;
 
       if (audioCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
         const url = buildWorkletUrl(assets.jsText);
@@ -939,13 +1906,15 @@
         }
       }
 
-      // ScriptProcessor fallback (Safari/older browsers)
-      await new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = 'aethel_studio.js';
-        s.onload = resolve; s.onerror = reject;
-        document.head.appendChild(s);
-      });
+      // Safe 2048-sample ScriptProcessor fallback (4x 512 chunks respecting C++ kMaxBlock = 512)
+      if (!window.AethelStudioModule) {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'aethel_studio.js?v=132';
+          s.onload = resolve; s.onerror = reject;
+          document.head.appendChild(s);
+        });
+      }
       fallbackMod = await window.AethelStudioModule({ wasmBinary: assets.wasmBuf.slice(0) });
       fallbackMod._studio_init(audioCtx.sampleRate);
       const pL = fallbackMod._studio_get_left_buf() >> 2;
@@ -954,26 +1923,32 @@
       sendEngine({ type: 'fx', id: state.fxId, vals: state.fxVals[state.fxId] });
       sendEngine({ type: 'fxBypass', val: state.fxBypass });
       sendEngine({ type: 'autoSeq', val: state.autoSeq });
-      fallbackNode = audioCtx.createScriptProcessor(512, 0, 2);
+      const FB_SIZE = 2048;
+      let fbTick = 0;
+      fallbackNode = audioCtx.createScriptProcessor(FB_SIZE, 0, 2);
       fallbackNode.onaudioprocess = (ev) => {
         const oL = ev.outputBuffer.getChannelData(0), oR = ev.outputBuffer.getChannelData(1);
         if (!state.playing) { oL.fill(0); oR.fill(0); return; }
         const t0 = performance.now();
-        fallbackMod._studio_process(512);
+        for (let off = 0; off < FB_SIZE; off += 512) {
+          fallbackMod._studio_process(512);
+          oL.set(fallbackMod.HEAPF32.subarray(pL, pL + 512), off);
+          oR.set(fallbackMod.HEAPF32.subarray(pR, pR + 512), off);
+        }
         const t1 = performance.now();
-        oL.set(fallbackMod.HEAPF32.subarray(pL, pL + 512));
-        oR.set(fallbackMod.HEAPF32.subarray(pR, pR + 512));
-        const snap = new Float32Array(512);
-        for (let i = 0; i < 512; i++) snap[i] = 0.5 * (oL[i] + oR[i]);
-        onTelemetry({
-          dspUs: (t1 - t0) * 1000.0,
-          lufs: fallbackMod._studio_get_lufs(),
-          tp: fallbackMod._studio_get_true_peak_db(),
-          gr: fallbackMod._studio_get_gr_db(),
-          lx: fallbackMod._studio_get_lorenz_x(),
-          lz: fallbackMod._studio_get_lorenz_z(),
-          scope: snap
-        });
+        if ((++fbTick & 1) === 0) {
+          const snap = new Float32Array(512);
+          for (let i = 0; i < 512; i++) snap[i] = 0.5 * (oL[FB_SIZE - 512 + i] + oR[FB_SIZE - 512 + i]);
+          onTelemetry({
+            dspUs: ((t1 - t0) * 1000.0) / 16.0,
+            lufs: fallbackMod._studio_get_lufs(),
+            tp: fallbackMod._studio_get_true_peak_db(),
+            gr: fallbackMod._studio_get_gr_db(),
+            lx: fallbackMod._studio_get_lorenz_x(),
+            lz: fallbackMod._studio_get_lorenz_z(),
+            scope: snap
+          });
+        }
       };
       fallbackNode.connect(audioCtx.destination);
       return true;
@@ -989,17 +1964,15 @@
       if (state.playing) {
         lbl.textContent = 'STOP ENGINE';
         iPlay.classList.add('hidden'); iPause.classList.remove('hidden');
-        btn.classList.replace('bg-rose-500', 'bg-emerald-600');
-        btn.classList.replace('hover:bg-rose-400', 'hover:bg-emerald-500');
-        if (txt) txt.textContent = 'LIVE C++20 WASM // PROCESSING';
-        if (dot) dot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-ping';
+        btn.classList.remove('primary'); btn.classList.add('ok');
+        if (txt) txt.textContent = 'WASM LIVE';
+        if (dot) dot.className = 'status-dot live';
       } else {
-        lbl.textContent = 'PLAY LIVE (C++20 WASM)';
+        lbl.textContent = 'PLAY LIVE (WASM)';
         iPlay.classList.remove('hidden'); iPause.classList.add('hidden');
-        btn.classList.replace('bg-emerald-600', 'bg-rose-500');
-        btn.classList.replace('hover:bg-emerald-500', 'hover:bg-rose-400');
-        if (txt) txt.textContent = 'WASM READY // AUDIO STANDBY';
-        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+        btn.classList.remove('ok'); btn.classList.add('primary');
+        if (txt) txt.textContent = 'WASM STANDBY';
+        if (dot) dot.className = 'status-dot';
       }
     }
 
@@ -1009,14 +1982,25 @@
         const ok = await ensureAudioStarted();
         if (!ok) { state.playing = false; updatePlayButtonUi(); return; }
         sendEngine({ type: 'playing', val: true });
+        startVisualLoop();
       } else {
         state.playing = false;
         sendEngine({ type: 'playing', val: false });
+        drawFrameOnce();
       }
       updatePlayButtonUi();
     }
 
-    // Global 1-click audition entry point for every plugin card on the page!
+    document.getElementById('btn-buf-mode').addEventListener('click', async () => {
+      state.bufferMode = state.bufferMode === 'auto' ? 'safe' : 'auto';
+      updateBufferBadge();
+      if (audioCtx) {
+        const wasPlaying = state.playing;
+        await teardownAudio();
+        if (wasPlaying) await setPlaying(true);
+      }
+    });
+
     window.auditionPlugin = async function(srcId, fxId) {
       selectSource(srcId);
       selectFx(fxId);
@@ -1029,39 +2013,36 @@
     };
 
     // =========================================================================
-    // 4. Dynamic CAD Rack Rendering (Source Tabs, Presets, Modes, Sliders, FX)
+    // 3. Dynamic CAD Rack Rendering
     // =========================================================================
     function renderSourcePanel() {
       const def = SOURCES[state.srcId];
       document.getElementById('src-subtitle').textContent = def.sub;
 
-      // Tabs
       const tabsEl = document.getElementById('src-tabs');
       tabsEl.innerHTML = '';
       SOURCES.forEach((s) => {
         const active = s.id === state.srcId;
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = active
-          ? 'px-2.5 py-2 rounded bg-rose-500 text-white font-bold cursor-pointer transition-all text-left flex items-center justify-between'
-          : 'px-2.5 py-2 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:text-[var(--text-primary)] cursor-pointer transition-all text-left flex items-center justify-between';
-        b.innerHTML = `<span>${s.code}</span><span class="text-[9px] opacity-75">${s.badge}</span>`;
+        b.className = 'cad-tab' + (active ? ' active-src' : '');
+        b.innerHTML = `<span>${s.code}</span><span style="opacity:0.75;font-size:9px;">${s.badge}</span>`;
         b.onclick = () => selectSource(s.id);
         tabsEl.appendChild(b);
       });
 
-      // Presets (KÖRPER instant showcases!)
       const preEl = document.getElementById('src-presets-row');
       preEl.innerHTML = '';
       if (def.presets.length) {
         const lbl = document.createElement('span');
-        lbl.className = 'text-[var(--text-muted)] mr-1';
+        lbl.style.color = 'var(--text-dim)';
+        lbl.style.marginRight = '4px';
         lbl.textContent = 'PRESETS:';
         preEl.appendChild(lbl);
         def.presets.forEach((pr) => {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = 'px-2 py-1 rounded border border-[var(--border-hairline)] hover:border-rose-500 text-[var(--text-secondary)] hover:text-rose-500 cursor-pointer transition-all';
+          b.className = 'preset-btn';
           b.textContent = pr.name;
           b.onclick = () => {
             state.srcVals[state.srcId] = pr.v.slice();
@@ -1072,7 +2053,6 @@
         });
       }
 
-      // Mode bar
       const modesEl = document.getElementById('src-modes');
       modesEl.innerHTML = '';
       if (def.modes.length) {
@@ -1080,9 +2060,7 @@
         def.modes.forEach((ml, mi) => {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = mi === curMode
-            ? 'px-2 py-1.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold cursor-pointer'
-            : 'px-2 py-1.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] cursor-pointer';
+          b.className = 'mode-btn' + (mi === curMode ? ' active' : '');
           b.textContent = ml;
           b.onclick = () => {
             state.srcVals[state.srcId][def.modeIdx] = mi;
@@ -1093,24 +2071,23 @@
         });
       }
 
-      // Sliders
       const slEl = document.getElementById('src-sliders');
       slEl.innerHTML = '';
       if (!def.params.length) {
-        slEl.innerHTML = '<div class="col-span-full p-4 rounded border border-dashed border-[var(--border-hairline)] font-mono-tech text-xs text-[var(--text-secondary)]">128 BPM Berlin Club Kick + Snare + 16th Hi-Hat + Rolling 50 Hz Sub-Bass Groove active. Pick any FX plugin on the right (<strong>P05 PREP</strong>, <strong>P07 TRANSIENT</strong>, <strong>P06 ODE COMP</strong>, <strong>P03 ZERFALL</strong>, <strong>P02 RESONANZ</strong>, <strong>P01 LIQUID ODE</strong>) and toggle <strong>BYPASS</strong> to A/B!</div>';
+        slEl.innerHTML = '<div class="info-box">128 BPM Berlin Club Kick, Snare, 16th Hi-Hat &amp; 50 Hz Sub-Bass groove active. Pick any FX processor on the right (<strong>P05 PREP</strong>, <strong>P07 TRANSIENT</strong>, <strong>P06 ODE COMP</strong>, <strong>P03 ZERFALL</strong>, <strong>P02 RESONANZ</strong>, <strong>P01 LIQUID ODE</strong>) and toggle <strong>BYPASS</strong> to A/B.</div>';
         return;
       }
       const vals = state.srcVals[state.srcId];
       def.params.forEach((p) => {
         const wrap = document.createElement('div');
-        wrap.className = 'space-y-1 font-mono-tech';
+        wrap.className = 'slider-cell';
         const cur = vals[p.i];
         wrap.innerHTML = `
-          <div class="flex justify-between text-[10px]">
-            <span class="${p.hi ? 'text-rose-500 font-bold' : 'text-[var(--text-secondary)]'}">${p.name}</span>
-            <span class="val-out font-bold text-[var(--text-primary)]">${p.fmt(cur)}</span>
+          <div class="slider-head">
+            <span class="slider-name ${p.hi ? 'hi-src' : ''}">${p.name}</span>
+            <span class="slider-val val-out">${p.fmt(cur)}</span>
           </div>
-          <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${cur}" class="w-full accent-rose-500 cursor-pointer h-1.5" />
+          <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${cur}" class="cad-range" />
         `;
         const inp = wrap.querySelector('input');
         const out = wrap.querySelector('.val-out');
@@ -1134,9 +2111,7 @@
         const active = fx.id === state.fxId;
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = active
-          ? 'px-2 py-2 rounded bg-sky-600 text-white font-bold cursor-pointer transition-all text-center'
-          : 'px-2 py-2 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:text-[var(--text-primary)] cursor-pointer transition-all text-center';
+        b.className = 'cad-tab center' + (active ? ' active-fx' : '');
         b.textContent = fx.code;
         b.onclick = () => selectFx(fx.id);
         tabsEl.appendChild(b);
@@ -1149,9 +2124,7 @@
         def.modes.forEach((ml, mi) => {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = mi === curMode
-            ? 'px-2 py-1.5 rounded bg-[var(--text-primary)] text-[var(--bg-primary)] font-bold cursor-pointer'
-            : 'px-2 py-1.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] cursor-pointer';
+          b.className = 'mode-btn' + (mi === curMode ? ' active' : '');
           b.textContent = ml;
           b.onclick = () => {
             state.fxVals[state.fxId][def.modeIdx] = mi;
@@ -1165,21 +2138,21 @@
       const slEl = document.getElementById('fx-sliders');
       slEl.innerHTML = '';
       if (!def.params.length) {
-        slEl.innerHTML = '<div class="col-span-full p-4 rounded border border-dashed border-[var(--border-hairline)] font-mono-tech text-xs text-[var(--text-secondary)]">Signal passes straight from Source → Master <strong>P04 METER</strong>. Select any FX plugin above to insert it live!</div>';
+        slEl.innerHTML = '<div class="info-box">Signal passes straight from Source -> Master <strong>P04 METER</strong>. Select any FX plugin above to insert it live.</div>';
         return;
       }
       const vals = state.fxVals[state.fxId];
       def.params.forEach((p) => {
         const wrap = document.createElement('div');
-        wrap.className = 'space-y-1 font-mono-tech';
+        wrap.className = 'slider-cell';
         const cur = vals[p.i];
         const initSlider = p.log ? Math.log(Math.max(p.min, cur) / p.min) / Math.log(p.max / p.min) : cur;
         wrap.innerHTML = `
-          <div class="flex justify-between text-[10px]">
-            <span class="${p.hi ? 'text-sky-500 font-bold' : 'text-[var(--text-secondary)]'}">${p.name}</span>
-            <span class="val-out font-bold text-[var(--text-primary)]">${p.fmt(cur)}</span>
+          <div class="slider-head">
+            <span class="slider-name ${p.hi ? 'hi-fx' : ''}">${p.name}</span>
+            <span class="slider-val val-out">${p.fmt(cur)}</span>
           </div>
-          <input type="range" min="${p.log ? 0 : p.min}" max="${p.log ? 1 : p.max}" step="${p.log ? 0.002 : p.step}" value="${initSlider}" class="w-full accent-sky-500 cursor-pointer h-1.5" />
+          <input type="range" min="${p.log ? 0 : p.min}" max="${p.log ? 1 : p.max}" step="${p.log ? 0.002 : p.step}" value="${initSlider}" class="cad-range fx-range" />
         `;
         const inp = wrap.querySelector('input');
         const out = wrap.querySelector('.val-out');
@@ -1209,17 +2182,13 @@
     function updateBypassUi() {
       const b = document.getElementById('btn-fx-bypass');
       b.textContent = state.fxBypass ? 'BYPASS: ON' : 'BYPASS: OFF';
-      b.className = state.fxBypass
-        ? 'px-2.5 py-1.5 rounded bg-amber-500 text-black font-mono-tech text-[10px] font-bold transition-all cursor-pointer shrink-0'
-        : 'px-2.5 py-1.5 rounded border border-[var(--border-hairline)] font-mono-tech text-[10px] font-bold text-[var(--text-secondary)] hover:border-[var(--text-primary)] transition-all cursor-pointer shrink-0';
+      b.className = state.fxBypass ? 'btn sm primary' : 'btn sm subtle';
     }
 
     function updateAutoSeqUi() {
       const b = document.getElementById('btn-autoseq');
       b.textContent = state.autoSeq ? 'AUTO-SEQ: ON' : 'AUTO-SEQ: OFF';
-      b.className = state.autoSeq
-        ? 'px-3.5 py-3.5 rounded bg-emerald-600/15 border border-emerald-500/50 text-emerald-500 font-bold uppercase tracking-wider hover:bg-emerald-600/25 transition-all cursor-pointer'
-        : 'px-3.5 py-3.5 rounded border border-[var(--border-hairline)] text-[var(--text-secondary)] font-bold uppercase tracking-wider hover:border-[var(--text-primary)] transition-all cursor-pointer';
+      b.className = state.autoSeq ? 'btn inv' : 'btn subtle';
     }
 
     document.getElementById('btn-audio-toggle').addEventListener('click', () => setPlaying(!state.playing));
@@ -1241,7 +2210,7 @@
     document.getElementById('btn-panic').addEventListener('click', () => sendEngine({ type: 'panic' }));
 
     // =========================================================================
-    // 5. Playable 2-Octave Berlin Keyboard + QWERTY + Web MIDI API
+    // 4. Playable 2-Octave Keyboard + QWERTY + Web MIDI
     // =========================================================================
     const activeNotes = new Set();
     const keyEls = new Map();
@@ -1258,13 +2227,13 @@
       }
       activeNotes.add(midi);
       const el = keyEls.get(midi);
-      if (el) el.classList.add('ring-2', 'ring-rose-500', '!bg-rose-500', '!text-white');
+      if (el) el.classList.add('kb-key-active');
       sendEngine({ type: 'noteOn', key: midi, vel });
     }
     function triggerNoteOff(midi) {
       activeNotes.delete(midi);
       const el = keyEls.get(midi);
-      if (el) el.classList.remove('ring-2', 'ring-rose-500', '!bg-rose-500', '!text-white');
+      if (el) el.classList.remove('kb-key-active');
       sendEngine({ type: 'noteOff', key: midi });
     }
 
@@ -1280,7 +2249,7 @@
         if (!isBlack) whites.push(m);
         else blacks.push({ midi: m, afterWhite: whites.length - 1 });
       }
-      document.getElementById('kb-oct-label').textContent = `OCTAVE: ${midiName(state.kbBaseMidi)} – ${midiName(state.kbBaseMidi + 24)}`;
+      document.getElementById('kb-oct-label').textContent = `OCTAVE: ${midiName(state.kbBaseMidi)} - ${midiName(state.kbBaseMidi + 24)}`;
 
       const wPct = 100 / whites.length;
       whites.forEach((m, idx) => {
@@ -1288,7 +2257,7 @@
         el.type = 'button';
         el.style.left = (idx * wPct) + '%';
         el.style.width = wPct + '%';
-        el.className = 'absolute top-0 bottom-0 border-r border-[var(--border-hairline)] bg-[var(--bg-card)] hover:bg-[var(--bg-secondary)] flex items-end justify-center pb-1.5 font-mono-tech text-[9px] text-[var(--text-muted)] cursor-pointer transition-colors';
+        el.className = 'kb-white';
         el.textContent = (m % 12 === 2 || m % 12 === 0) ? midiName(m) : '';
         el.onpointerdown = (e) => { e.preventDefault(); triggerNoteOn(m, 0.9); };
         el.onpointerup = () => triggerNoteOff(m);
@@ -1301,7 +2270,7 @@
         el.type = 'button';
         el.style.left = ((bk.afterWhite + 0.66) * wPct) + '%';
         el.style.width = (wPct * 0.68) + '%';
-        el.className = 'absolute top-0 h-[58%] z-10 rounded-b bg-neutral-900 dark:bg-black border border-neutral-700 hover:bg-neutral-700 cursor-pointer transition-colors';
+        el.className = 'kb-black';
         el.onpointerdown = (e) => { e.preventDefault(); triggerNoteOn(bk.midi, 0.9); };
         el.onpointerup = () => triggerNoteOff(bk.midi);
         el.onpointerleave = () => { if (activeNotes.has(bk.midi)) triggerNoteOff(bk.midi); };
@@ -1331,7 +2300,6 @@
       }
     });
 
-    // Automatic Web MIDI API Support
     if (navigator.requestMIDIAccess) {
       navigator.requestMIDIAccess().then((midi) => {
         const badge = document.getElementById('midi-status-badge');
@@ -1348,7 +2316,7 @@
           }
           if (badge) {
             badge.textContent = count > 0 ? `MIDI: ${count} DEV READY` : 'MIDI: NO DEV';
-            if (count > 0) badge.className = 'text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-500 font-bold';
+            badge.classList.toggle('active', count > 0);
           }
         };
         bindInputs();
@@ -1357,12 +2325,15 @@
     }
 
     // =========================================================================
-    // 6. Dual Real-Time Canvas Renderers (Oscilloscope + 3D Lorenz Attractor)
+    // 5. Oscilloscope + 3D Lorenz Attractor (Idle-Free & CPU-Friendly!)
     // =========================================================================
     const scopeCanvas = document.getElementById('scope-canvas');
     const sCtx = scopeCanvas.getContext('2d');
     const lorenzCanvas = document.getElementById('lorenz-canvas');
     const lCtx = lorenzCanvas.getContext('2d');
+    let rafId = 0;
+    let lastDrawMs = 0;
+    const minFrameMs = (isFirefox || lowCoreCpu) ? 33 : 16;
 
     function fitCanvas(c) {
       const r = c.getBoundingClientRect();
@@ -1372,27 +2343,32 @@
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     }
 
-    function drawVisuals() {
-      requestAnimationFrame(drawVisuals);
+    function drawFrameOnce() {
       const isDark = htmlEl.classList.contains('dark');
-      const gridCol = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
-      const accent = '#f43f5e';
-      const cyan   = '#38bdf8';
+      const gridMajor = isDark ? '#1c1f26' : '#cfc9be';
+      const gridMinor = isDark ? '#13151a' : '#d9d4ca';
+      const accent = isDark ? '#e04a2e' : '#d94226';
+      const slate  = isDark ? '#8fa8b8' : '#3d5e73';
 
-      // 1. Oscilloscope
       fitCanvas(scopeCanvas);
       const sw = scopeCanvas.width, sh = scopeCanvas.height;
       sCtx.clearRect(0, 0, sw, sh);
-      sCtx.strokeStyle = gridCol; sCtx.lineWidth = 1;
+      sCtx.strokeStyle = gridMinor; sCtx.lineWidth = 1;
+      for (let g = 1; g < 8; g++) {
+        sCtx.beginPath(); sCtx.moveTo(sw * g / 8, 0); sCtx.lineTo(sw * g / 8, sh); sCtx.stroke();
+      }
+      sCtx.strokeStyle = gridMajor;
       sCtx.beginPath(); sCtx.moveTo(0, sh / 2); sCtx.lineTo(sw, sh / 2); sCtx.stroke();
       for (let g = 1; g < 4; g++) {
         sCtx.beginPath(); sCtx.moveTo(sw * g / 4, 0); sCtx.lineTo(sw * g / 4, sh); sCtx.stroke();
       }
 
       if (!state.playing) {
-        sCtx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.22)';
+        sCtx.strokeStyle = slate;
+        sCtx.globalAlpha = 0.55;
         sCtx.lineWidth = 1.5;
         sCtx.beginPath(); sCtx.moveTo(0, sh / 2); sCtx.lineTo(sw, sh / 2); sCtx.stroke();
+        sCtx.globalAlpha = 1.0;
       } else {
         let trig = 0;
         for (let i = 1; i < 256; i++) {
@@ -1409,11 +2385,10 @@
         sCtx.stroke();
       }
 
-      // 2. 3D Lorenz Strange Attractor (X/Z Phase Portrait)
       fitCanvas(lorenzCanvas);
       const lw = lorenzCanvas.width, lh = lorenzCanvas.height;
       lCtx.clearRect(0, 0, lw, lh);
-      lCtx.strokeStyle = gridCol; lCtx.lineWidth = 1;
+      lCtx.strokeStyle = gridMajor; lCtx.lineWidth = 1;
       lCtx.beginPath(); lCtx.moveTo(lw / 2, 0); lCtx.lineTo(lw / 2, lh); lCtx.moveTo(0, lh / 2); lCtx.lineTo(lw, lh / 2); lCtx.stroke();
 
       if (lorenzTrail.length > 1) {
@@ -1422,8 +2397,8 @@
           const u = i / lorenzTrail.length;
           const [x0, z0] = lorenzTrail[i - 1];
           const [x1, z1] = lorenzTrail[i];
-          lCtx.strokeStyle = u > 0.72 ? accent : cyan;
-          lCtx.globalAlpha = 0.15 + u * u * 0.85;
+          lCtx.strokeStyle = u > 0.72 ? accent : slate;
+          lCtx.globalAlpha = 0.18 + u * u * 0.82;
           lCtx.lineWidth = 1 + u * 1.4;
           lCtx.beginPath();
           lCtx.moveTo(lw * 0.5 + x0 * rx, lh * 0.5 - z0 * rz);
@@ -1437,27 +2412,29 @@
       }
     }
 
-    // Boot UI immediately
+    function visualTick(ts) {
+      if (!state.playing) { rafId = 0; return; }
+      if (ts - lastDrawMs >= minFrameMs) {
+        lastDrawMs = ts;
+        drawFrameOnce();
+      }
+      rafId = requestAnimationFrame(visualTick);
+    }
+
+    function startVisualLoop() {
+      if (!rafId) rafId = requestAnimationFrame(visualTick);
+    }
+
+    window.addEventListener('resize', () => drawFrameOnce());
+
     renderSourcePanel();
     renderFxPanel();
     buildKeyboard();
     updatePlayButtonUi();
     updateAutoSeqUi();
     updateBypassUi();
-    requestAnimationFrame(drawVisuals);
+    updateBufferBadge();
+    drawFrameOnce();
   </script>
-  <div id="audio-legal-widget" style="position:fixed;bottom:8px;right:12px;z-index:9990;font-family:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;font-size:10px;">
-    <button onclick="document.getElementById('audio-legal-modal').style.display='flex'" style="background:#ffffff;color:#111827;border:1px solid #111827;padding:3px 8px;cursor:pointer;font-family:inherit;font-size:10px;">IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG)</button>
-  </div>
-  <div id="audio-legal-modal" onclick="if(event.target===this)this.style.display='none'" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;align-items:center;justify-content:center;padding:16px;font-family:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;font-size:12px;line-height:1.55;color:#111827;">
-    <div style="background:#ffffff;border:2px solid #111827;box-shadow:6px 6px 0 #111827;max-width:580px;width:100%;padding:20px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #111827;padding-bottom:10px;margin-bottom:12px;">
-        <strong>IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG / DSGVO)</strong>
-        <button onclick="document.getElementById('audio-legal-modal').style.display='none'" style="background:#ffffff;color:#111827;border:1px solid #111827;padding:2px 8px;cursor:pointer;font-family:inherit;">[X]</button>
-      </div>
-      <p style="margin:0 0 12px 0;"><strong>1. Angaben gemäß § 5 DDG:</strong><br/>Niklas Herlyn — Audio Engine Core / Auratic Systems<br/>Taunusblick 10, 61191 Rosbach v. d. Höhe, Deutschland<br/>E-Mail: nika.hrlyn@gmail.com<br/>Verantwortlich i.S.d. § 18 Abs. 2 MStV: Niklas Herlyn (Anschrift wie oben)</p>
-      <p style="margin:0;"><strong>2. Datenschutzerklärung (DSGVO):</strong><br/>Die C++20/WebAssembly-Audiosynthese läuft vollständig lokal in Ihrem Browser ohne Cookies, Google Fonts oder Tracking. Das statische Hosting erfolgt über GitHub Pages (GitHub, Inc.); für das Layout wird das Tailwind-Skript (cdn.tailwindcss.com) geladen. Dabei fallen technisch notwendige Verbindungsdaten gemäß Art. 6 Abs. 1 lit. f DSGVO an.</p>
-    </div>
-  </div>
 </body>
 </html>
