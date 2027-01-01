@@ -754,6 +754,36 @@
       color: var(--ok);
     }
     .formel-status.err { color: var(--accent); }
+    .formel-browser-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      margin-bottom: 4px;
+    }
+    .formel-search {
+      flex: 0 1 180px;
+      min-width: 130px;
+      padding: 4px 8px;
+      border: 1px solid var(--border-hi);
+      background: var(--bg);
+      color: var(--text-pri);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .formel-search:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+    .formel-select {
+      flex: 1 1 220px;
+      min-width: 180px;
+      padding: 4px 7px;
+      border: 1px solid var(--border-hi);
+      background: var(--panel);
+      color: var(--text-pri);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+    }
 
     .cad-tab {
       padding: 7px 8px;
@@ -1111,14 +1141,14 @@
               <span class="chip">PD · MAX GEN~ · SC · CSOUND IMPORT</span>
             </div>
 
-            <h1 class="hero-h1">Type an equation or paste a Pd, Max, SC, or Csound patch. Play it in your DAW.</h1>
+            <h1 class="hero-h1">Type an equation or paste a Faust, Pd, Max, SC, or Csound patch. Play it in your DAW.</h1>
 
             <p class="hero-lead">
-              <strong>Aethel FORMEL</strong> (8-voice polyphonic synth) &amp; <strong>Aethel FORMEL FX</strong> (stereo effect) compile math equations lock-free into a visual <strong>FLOW</strong> rack with 3-state spatial parallel routing (<code>A→B ⇄ A∥B ⇄ B→A</code>), contextual <code>SWAP</code>/<code>+ADD</code> stage splicing, ADAA + 8&times; oversampling, and 106+ open <code>.aethel</code> formulas bundled. Part of our <strong>9 free zero-DRM Berlin C++20 plugins</strong>, funded by 3 paid instruments below.
+              <strong>Aethel FORMEL</strong> (8-voice polyphonic synth) &amp; <strong>Aethel FORMEL FX</strong> (stereo effect) compile math equations lock-free into a visual <strong>FLOW</strong> rack with 3-state spatial parallel routing (<code>A→B ⇄ A∥B ⇄ B→A</code>), contextual <code>SWAP</code>/<code>+ADD</code> stage splicing, ADAA + 8&times; oversampling, and 115 embedded canonical textbook formulas (with instant live search). Part of our <strong>9 free zero-DRM Berlin C++20 plugins</strong>, funded by 3 paid instruments below.
             </p>
 
             <div class="hero-actions">
-              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="btn primary">
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="btn primary">
                 DOWNLOAD FORMEL + 9 FREE PLUGINS ↗
               </a>
               <button type="button" onclick="window.auditionPlugin(4,0)" class="btn inv">
@@ -1129,6 +1159,9 @@
               </a>
               <a href="https://github.com/aethelnet/aethel-instrument-shell/blob/main/docs/formulas/FORMEL_DSL.md" target="_blank" rel="noreferrer" class="btn subtle">
                 DSL DOCS ↗
+              </a>
+              <a href="https://github.com/aethelnet/aethel-instrument-shell/blob/main/docs/FORMEL_METROLOGY_REPORT.md" target="_blank" rel="noreferrer" class="btn subtle">
+                METROLOGY (115) ↗
               </a>
             </div>
           </div>
@@ -1154,11 +1187,11 @@
         </div>
 
         <div class="hero-visual">
-          <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="cover-wrap">
+          <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="cover-wrap">
             <img src="covers/aethel_formel_flow_v3.png" alt="X01 Aethel FORMEL — Modular Signal-Flow Rack with 3-State Spatial Parallel Routing" />
           </a>
           <div class="cover-caption">
-            <span>X01 AETHEL FORMEL + FX · 106 OPEN FORMULAS INCLUDED</span>
+            <span>X01 AETHEL FORMEL + FX · 115 EMBEDDED FORMULAS · LIVE SEARCH · v2.0</span>
             <strong>FREE (VST3 / CLAP / LV2 / AU)</strong>
           </div>
         </div>
@@ -1368,8 +1401,8 @@
             Download directly from GitHub Releases without creating an account, running a license daemon, or giving away your email address.
           </p>
           <div class="hero-actions">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="btn ok sm">
-              DIRECT GITHUB RELEASE v1.3.4 (ZIP · NO LOGIN) ↗
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="btn ok sm">
+              DIRECT GITHUB RELEASE v2.0.0 (ZIP · NO LOGIN) ↗
             </a>
             <a href="https://aethelnet.gumroad.com/l/aethel-lab-duo" target="_blank" rel="noreferrer" class="btn subtle sm">
               GUMROAD ($0+ PWYW) ↗
@@ -1377,8 +1410,8 @@
           </div>
         </div>
         <div class="free-banner-img">
-          <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="cover-wrap" style="width:100%;">
-            <img src="covers/aethel_free_suite_v13_cover.png" alt="Aethel Lab Free Suite v1.3.4: 9 Free Berlin DSP Plugins" />
+          <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="cover-wrap" style="width:100%;">
+            <img src="covers/aethel_free_suite_v13_cover.png" alt="Aethel Lab Free Suite v2.0.0: 9 Free Berlin DSP Plugins" />
           </a>
         </div>
       </div>
@@ -1390,10 +1423,10 @@
               <span class="free-cell-title">X01 · AETHEL FORMEL</span>
               <span class="free-pill">FREE · MATH SYNTH</span>
             </div>
-            <p style="margin-top:7px;">8-voice polyphonic real-time math DSP synth with modular <code>FLOW</code> rack, 3-state spatial parallel routing, 5-format importer (Faust .dsp / Pd / Max / SC / Csound), ADAA &amp; 8&times; OS + 106 open formulas.</p>
+            <p style="margin-top:7px;">8-voice polyphonic real-time math DSP synth with modular <code>FLOW</code> rack, 3-state spatial parallel routing, 5-format importer (Faust .dsp / Pd / Max / SC / Csound), ADAA &amp; 8&times; OS + 115 embedded formulas + live search.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(4,0)" class="link-slate">PLAY LIVE ↑</button>
             <a href="https://github.com/aethelnet/aethel-instrument-shell/blob/main/docs/formulas/FORMEL_DSL.md" target="_blank" rel="noreferrer" class="link-muted">DSL DOCS ↗</a>
             <a href="https://youtu.be/Ut_byCpF5t8" target="_blank" rel="noreferrer" class="link-muted">54s VID ↗</a>
@@ -1409,7 +1442,7 @@
             <p style="margin-top:7px;">Stereo real-time math DSP audio effect sharing the identical <code>FLOW</code> rack, contextual <code>SWAP</code>/<code>+ADD</code> stage splicer, 5-format patch importer (Faust .dsp / Pd / Max / SC / Csound), DAW beat sync, ADAA &amp; 8&times; polyphase OS.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(3,7)" class="link-slate">TRY LIVE ↑</button>
             <a href="https://youtu.be/7dtqrJelPDg" target="_blank" rel="noreferrer" class="link-muted">51s VID ↗</a>
           </div>
@@ -1424,7 +1457,7 @@
             <p style="margin-top:7px;">0-latency 1-slot track cleanup: Sub HPF + Side Bass Mono-Maker, dynamic mud &amp; harshness repair, analog tilt, ODE leveler, and C&sup2; safe clip.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(3,1)" class="link-slate">TRY LIVE ↑</button>
             <a href="https://youtu.be/KixLQSKrtsI" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
           </div>
@@ -1439,7 +1472,7 @@
             <p style="margin-top:7px;">0-latency dual-slope transient shaper with a <strong>24 dB/oct LR4 phase-coherent Sub-Anchor</strong> so punchy drums never thin out the 50 Hz bottom end.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(3,2)" class="link-slate">TRY LIVE ↑</button>
             <a href="https://youtu.be/1PqTb9wbN-k" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
           </div>
@@ -1454,7 +1487,7 @@
             <p style="margin-top:7px;">8-voice Through-Zero Linear FM and Casio/Buchla Phase-Distortion synth with harmonic ratio detents, live Bessel spectrum &amp; wavefolder (<code>&lt;0.7¢</code> lock).</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(1,0)" class="link-slate">PLAY LIVE ↑</button>
             <a href="https://youtu.be/NP7UjQuqwBw" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
           </div>
@@ -1469,7 +1502,7 @@
             <p style="margin-top:7px;">8-voice physical-modeling waveguide string synth (Plucked, Mallet, Metallic Dispersion, Helmholtz Bowed) with <code>0.00-cent</code> loop phase compensation.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(2,0)" class="link-slate">PLAY LIVE ↑</button>
             <a href="https://youtu.be/EPjb5j5Tk8U" target="_blank" rel="noreferrer" class="link-muted">20s VID ↗</a>
           </div>
@@ -1484,7 +1517,7 @@
             <p style="margin-top:7px;">Calibrated ITU-R BS.1770-4 gated LUFS, 4&times; polyphase True Peak ISP, pink-tilted 1024-pt FFT, 45&deg; M/S vectorscope &amp; 1-click mono check at 0 latency.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
           </div>
         </div>
 
@@ -1497,7 +1530,7 @@
             <p style="margin-top:7px;">Continuous-time Tustin ODE filter &amp; Buchla 292 CdS Vactrol Low-Pass Gate + 4-tap polyphonic MIDI modal comb resonator &amp; reverse grain cloud.</p>
           </div>
           <div class="free-links">
-            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v1.3.4" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
+            <a href="https://github.com/aethelnet/aethel-instrument-shell/releases/tag/plugin-v2.0.0" target="_blank" rel="noreferrer" class="link-accent">DOWNLOAD ↗</a>
             <button type="button" onclick="window.auditionPlugin(3,6)" class="link-slate">TRY ODE ↑</button>
             <button type="button" onclick="window.auditionPlugin(3,5)" class="link-slate">TRY RESONANZ ↑</button>
             <a href="https://youtu.be/JTcKRNnZ8_0" target="_blank" rel="noreferrer" class="link-muted">VID ↗</a>
@@ -1546,7 +1579,7 @@
         <a href="https://feed.aethelburg.network/explore">FEED</a>
       </div>
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-        <span>12/12 C++20 CI SUITES · AUv2 / VST3 / CLAP / LV2 · ZERO TRACKING</span>
+        <span>13/13 C++20 CI SUITES · FORMEL v2.0 · AUv2 / VST3 / CLAP / LV2 · ZERO TRACKING</span>
         <button type="button" onclick="document.getElementById('audio-legal-modal').style.display='flex'" class="nav-btn" style="padding:2px 7px;font-size:10px;">
           IMPRESSUM &amp; DATENSCHUTZ (§ 5 DDG)
         </button>
@@ -1589,14 +1622,10 @@
     const fmtHz = v => v >= 1000 ? (v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz';
     const fmtDb = v => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB';
 
-    const FORMEL_SYNTH_FACTORY = [
-      'WEST-COAST FOLD', 'TZ-FM GLASS BELL', 'BERLIN ACID 303', 'SUPER SWARM SYNC',
-      'PHASE DISTORTION', 'KARPLUS PLUCK', 'CHAOS ATTRACTOR', 'SUB-HARM ORGAN'
-    ];
-    const FORMEL_FX_FACTORY = [
-      'ADAA TUBE SAT', 'BUCHLA WAVEFOLD', 'CHEBYSHEV EXCITER', 'DYNAMIC VCA COMP',
-      'STEREO FLANGE COMB', 'RESONANT AUTO-WAH', 'LOFI CRUSH CLIP', 'HAAS STEREO TILT'
-    ];
+    const FORMEL_SYNTH_FACTORY = ["00 CORE / WEST-COAST FOLD", "00 CORE / TZ-FM GLASS BELL", "00 CORE / BERLIN ACID 303", "00 CORE / SUPER SWARM SYNC", "00 CORE / PHASE DISTORTION", "00 CORE / KARPLUS PLUCK", "00 CORE / CHAOS ATTRACTOR", "00 CORE / SUB-HARM ORGAN", "01 SUB / MINIMOOG 3-OSC LADDER", "01 SUB / TB-303 ACID SQUELCH", "01 SUB / JUNO-106 PWM CHORUS", "01 SUB / JP-8000 SUPERSAW 7", "01 SUB / OBERHEIM SEM BRASS", "01 SUB / PROPHET-5 HARD SYNC", "01 SUB / SH-101 SUB BASS", "01 SUB / MS-20 SCREAM SALLEN", "01 SUB / ARP ODYSSEY RING LEAD", "01 SUB / HAMMOND B3 DRAWBAR", "01 SUB / SOLINA STRING MACHINE", "01 SUB / TRAUTONIUM SUBHARM", "02 FM / DX7 ELECTRIC PIANO", "02 FM / DX7 LATELY SOLID BASS", "02 FM / TZFM GLASS BELL", "02 FM / BUCHLA 259 COMPLEX", "02 FM / BUCHLA 292 VACTROL PING", "02 FM / SERGE WAVE MULTIPLIER", "02 FM / CASIO CZ-101 SAW PD", "02 FM / CASIO CZ RESONANT PD", "02 FM / FORMANT VOWEL CHOIR", "02 FM / RISSET INFINITE BELL", "02 FM / METALLIC GONG FM", "02 FM / CHORD STAB DUB MINOR", "03 PHYS / KARPLUS ACOUSTIC PLUCK", "03 PHYS / METALLIC STRING PLATE", "03 PHYS / BOWED HELMHOLTZ CELLO", "03 PHYS / MODAL CONCRETE BAR", "03 PHYS / TR-808 SUB KICK", "03 PHYS / TR-909 PUNCH KICK", "03 PHYS / TR-808 SNARE DRUM", "03 PHYS / TR-909 METALLIC HAT", "03 PHYS / SYNTH HAND CLAP 808", "03 PHYS / FM TECHNO TOM CONGA", "03 PHYS / CHAOS RECURRENCE DRONE", "03 PHYS / KARPLUS CHORD HARP", "08 CLUB / RHODES MK1 TINE EP", "08 CLUB / WURLITZER 200A REED", "08 CLUB / CLAVINET D6 FUNK PLUCK", "08 CLUB / NEUROFUNK REESE BASS", "08 CLUB / UK GARAGE / DONK FM BASS", "08 CLUB / BERLIN DUB TECHNO CHORD", "08 CLUB / SHIMMER PAD OCTAVE CLOUD", "08 CLUB / 303 SUB-OCTAVE ACID LEAD", "08 CLUB / CHIPTUNE NES PULSE + ARP", "08 CLUB / PPG WAVE MORPH TABLE", "08 CLUB / THEREMIN EXPRESSIVE SINE", "08 CLUB / TANPURA JUST DRONE"];
+    const FORMEL_FX_FACTORY = ["00 CORE / ADAA TUBE SAT", "00 CORE / BUCHLA WAVEFOLD", "00 CORE / CHEBYSHEV EXCITER", "00 CORE / DYNAMIC VCA COMP", "00 CORE / STEREO FLANGE COMB", "00 CORE / RESONANT AUTO-WAH", "00 CORE / LOFI CRUSH CLIP", "00 CORE / HAAS STEREO TILT", "04 EQ / PULTEC EQP-1A TRICK", "04 EQ / NEVE 1073 CONSOLE EQ", "04 EQ / BAXANDALL MASTER TILT", "04 EQ / DJ 3-BAND ISOLATOR", "04 EQ / MOOG 24DB LADDER FX", "04 EQ / MS-20 KORG35 SALLEN-KEY", "04 EQ / TB-303 18DB DIODE LADDER", "04 EQ / TALKING VOWEL FORMANT", "04 EQ / SUB-BASS MONO ANCHOR", "04 EQ / TELEPHONE MEGAPHONE", "04 EQ / DYNAMIC DE-ESSER", "04 EQ / MUD REPAIR CLEANUP", "04 EQ / MID-SIDE AIR SCULPTOR", "05 DYN / 1176 FET PEAK LIMITER", "05 DYN / LA-2A OPTICAL LEVELER", "05 DYN / SSL G-BUS GLUE COMP", "05 DYN / TRANSIENT SHAPER DUAL", "05 DYN / STUDIO NOISE GATE", "05 DYN / MASTERING ADAA CLIPPER", "05 DYN / STUDER A800 TAPE HYST", "05 DYN / CLASS-A TRIODE TUBE", "05 DYN / PROCO RAT SLEW FUZZ", "05 DYN / OCTAVE-UP RECTIFIER FUZZ", "05 DYN / SP-1200 12-BIT CRUNCH", "05 DYN / CHEBYSHEV HARMONIC EXCITER", "06 SPACE / RE-201 SPACE ECHO DUB", "06 SPACE / DUB PING-PONG STEREO", "06 SPACE / SLAPBACK TAPE ECHO", "06 SPACE / LEXICON HADAMARD FDN HALL", "06 SPACE / EMT-140 DATTORRO PLATE", "06 SPACE / EVENTIDE H3000 MICRO-PITCH", "06 SPACE / SHIMMER FDN CATHEDRAL", "06 SPACE / CONCRETE BUNKER ROOM", "06 SPACE / DIMENSION-D BBD CHORUS", "06 SPACE / PHASE-90 6-STAGE PHASER", "06 SPACE / THROUGH-ZERO FLANGER", "06 SPACE / UNI-VIBE OPTICAL PHASER", "06 SPACE / STEREO TREMOLO AUTOPAN", "06 SPACE / RING MOD + FREEZE COMB", "07 SPATIAL / HAAS MICRO-STEREO WIDENER", "07 SPATIAL / MID-SIDE STEREO IMAGER", "07 SPATIAL / BINAURAL ORBIT PANNER", "07 SPATIAL / BPM SIDECHAIN PUMP DUCKER", "07 SPATIAL / BPM DOTTED-8TH DUB DELAY", "07 SPATIAL / BARBERPOLE SHEPARD PHASER", "07 SPATIAL / CASSETTE WOW FLUTTER HISS", "07 SPATIAL / VINYL WARMTH + DUST CRACKLE", "07 SPATIAL / MU-TRON III AUTO-WAH", "07 SPATIAL / 3-BAND OTT PUNCH COMP", "07 SPATIAL / MASTERING BRICKWALL + AIR", "07 SPATIAL / TAPE STOP / GLITCH STUTTER"];
+    const FORMEL_SYNTH_PICKS = [9, 15, 8, 0, 20, 36]; // 303 Diode, MS-20 Sallen, Minimoog, West-Coast, DX7 EP, 808 Kick
+    const FORMEL_FX_PICKS = [27, 21, 22, 36, 38, 39]; // Studer Hyst, 1176 FET, LA-2A Opto, Lexicon FDN, H3000 Pitch, Shimmer FDN
     const FORMEL_DEMO_IMPORTS = {
       faust_synth: `import("stdfaust.lib");\ndeclare name "Faust Berlin Acid Ladder";\nfreq   = hslider("freq", 220, 40, 2000, 1);\ngate   = button("gate");\ncutoff = hslider("h:Filter/[0]cutoff[unit:Hz]", 1100, 90, 9500, 1) : si.smoo;\nres    = hslider("h:Filter/[1]res", 0.62, 0.05, 0.95, 0.01) : si.smoo;\nsub    = hslider("h:Osc/[2]sub", 0.45, 0.0, 1.0, 0.01);\ndrive  = hslider("h:Drive/[3]drive", 0.42, 0.0, 1.0, 0.01);\nenv    = en.adsr(0.006, 0.22, 0.45, 0.28, gate);\nosc    = (os.sawtooth(freq) + os.square(freq * 0.5) * sub) * 0.65;\nprocess = osc : ve.moog_vcf(res, cutoff + env * 1400) : ef.cubicnl(drive, 0) : *(env);`,
       faust_fx: `import("stdfaust.lib");\ndeclare name "Faust Dub Tape Feedback FX";\ndelay_ms = hslider("h:Tape/[0]delay_ms[unit:ms]", 165, 12, 300, 1) : si.smoo;\nfb       = hslider("h:Tape/[1]feedback", 0.58, 0.05, 0.88, 0.01) : si.smoo;\ndamp     = hslider("h:Tape/[2]damp[unit:Hz]", 3400, 400, 10000, 10) : si.smoo;\ndrive    = hslider("h:Tape/[3]drive", 0.35, 0.0, 1.0, 0.01);\nwet      = hslider("h:Mix/[4]mix", 0.55, 0.0, 1.0, 0.01);\nd_samps  = ba.sec2samp(delay_ms * 0.001);\ntape_dly = (+ : de.fdelay(48000, d_samps) : fi.lowpass(2, damp) : ef.cubicnl(drive, 0)) ~ *(fb);\nprocess  = _ <: _, tape_dly : *(1 - wet), *(wet) :> fi.dcblocker;`,
@@ -1796,6 +1825,8 @@
       },
       formel: {
         synth: {
+          selIdx: 0,
+          query: '',
           formula: 's = sine(phase) + sub[0..1=0.35]*tri(phase*0.5); out = lp(adaa_fold(s*fold[1..9=3.2]), cutoff[120..16000=4800], res[0.6..6=1.4])*env',
           status: 'FACTORY: WEST-COAST FOLD (READY)',
           err: false,
@@ -1807,6 +1838,8 @@
           ]
         },
         fx: {
+          selIdx: 0,
+          query: '',
           formula: 'a = x*drive[0.5..18=4.2] + asym[-0.6..0.6=0.14]*x*x; out = lp(adaa_tanh(a)/tanh(max(drive,0.5)), tone[800..18000=12000], 0.7)',
           status: 'FACTORY: ADAA TUBE SAT (READY)',
           err: false,
@@ -1867,8 +1900,8 @@
     async function preloadAssets() {
       if (cachedAssets) return cachedAssets;
       const [jsResp, wasmResp] = await Promise.all([
-        fetch('aethel_studio.js?v=136'),
-        fetch('aethel_studio.wasm?v=136')
+        fetch('aethel_studio.js?v=200'),
+        fetch('aethel_studio.wasm?v=200')
       ]);
       if (!jsResp.ok || !wasmResp.ok) throw new Error('Failed loading aethel_studio WASM assets');
       cachedAssets = { jsText: await jsResp.text(), wasmBuf: await wasmResp.arrayBuffer() };
@@ -2158,7 +2191,7 @@
       if (!window.AethelStudioModule) {
         await new Promise((resolve, reject) => {
           const s = document.createElement('script');
-          s.src = 'aethel_studio.js?v=134';
+          s.src = 'aethel_studio.js?v=200';
           s.onload = resolve; s.onerror = reject;
           document.head.appendChild(s);
         });
@@ -2273,9 +2306,9 @@
         let role = 'DSP';
         if (idx === parts.length - 1 && (lhs === 'OUT' || parts.length === 1)) role = 'BUS';
         else if (/\b(saw|sine|sin|tri|pulse|noise|ph)\b/.test(rhs)) role = 'OSC';
-        else if (/\b(ladder|lp|hp|bp|peak|shelf_lo|shelf_hi)\b/.test(rhs)) role = 'FLT';
-        else if (/\b(adaa_|tanh|fold|clip|softclip|crush|drive|asym)\b/.test(rhs)) role = 'NL';
-        else if (/\b(delay|comb|apf|z1|prev)\b/.test(rhs)) role = 'DLY';
+        else if (/\b(ladder|moog|diode|tb303|sallen_key|korg35|ms20|lp|hp|bp|notch|peak|shelf_lo|shelf_hi)\b/.test(rhs)) role = 'FLT';
+        else if (/\b(adaa_|tanh|hyst|tape_hyst|comp_gr|comp|fold|clip|softclip|crush|drive|asym)\b/.test(rhs)) role = 'NL';
+        else if (/\b(delay|comb|apf|fdn4|tank|pitch|pitchshift|z1|prev)\b/.test(rhs)) role = 'DLY';
         out.push({ role, name: lhs });
       });
       return out.slice(0, 7);
@@ -2301,10 +2334,94 @@
     }
 
     async function loadFormelFactory(isFx, idx) {
+      const slot = isFx ? state.formel.fx : state.formel.synth;
+      slot.selIdx = idx;
       if (!audioCtx) {
         await setPlaying(true);
       }
       sendEngine({ type: 'formelFactory', isFx, idx });
+    }
+
+    function matchesFormelSearch(hay, q) {
+      if (!q) return true;
+      const hl = hay.toLowerCase();
+      const hc = hl.replace(/[^a-z0-9]/g, '');
+      return q.trim().toLowerCase().split(/\s+/).every(tok => {
+        const tc = tok.replace(/[^a-z0-9]/g, '');
+        return hl.includes(tok) || (tc.length > 0 && hc.includes(tc));
+      });
+    }
+
+    function renderFormelCatalogStrip(preEl, isFx) {
+      const list = isFx ? FORMEL_FX_FACTORY : FORMEL_SYNTH_FACTORY;
+      const picks = isFx ? FORMEL_FX_PICKS : FORMEL_SYNTH_PICKS;
+      const slot = isFx ? state.formel.fx : state.formel.synth;
+
+      const bar = document.createElement('div');
+      bar.className = 'formel-browser-bar';
+
+      const inp = document.createElement('input');
+      inp.type = 'search';
+      inp.className = 'formel-search';
+      inp.placeholder = isFx ? `Filter ${list.length} FX (tape, fdn, 1176...)` : `Filter ${list.length} Synths (303, ms20, dx7...)`;
+      inp.value = slot.query || '';
+
+      const sel = document.createElement('select');
+      sel.className = 'formel-select';
+      const populate = () => {
+        sel.innerHTML = '';
+        let matchCount = 0;
+        list.forEach((full, idx) => {
+          if (!matchesFormelSearch(full, slot.query)) return;
+          const opt = document.createElement('option');
+          opt.value = String(idx);
+          opt.textContent = `${String(idx + 1).padStart(2, '0')}/${list.length} · ${full}`;
+          if (idx === slot.selIdx) opt.selected = true;
+          sel.appendChild(opt);
+          matchCount++;
+        });
+        if (matchCount === 0) {
+          const opt = document.createElement('option');
+          opt.value = '-1';
+          opt.textContent = 'No matching formulas';
+          sel.appendChild(opt);
+        }
+      };
+      populate();
+      inp.addEventListener('input', () => {
+        slot.query = inp.value;
+        populate();
+      });
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && sel.options.length > 0) {
+          const v = parseInt(sel.options[0].value, 10);
+          if (v >= 0) loadFormelFactory(isFx, v);
+        }
+      });
+      sel.addEventListener('change', () => {
+        const v = parseInt(sel.value, 10);
+        if (v >= 0) loadFormelFactory(isFx, v);
+      });
+
+      bar.appendChild(inp);
+      bar.appendChild(sel);
+      preEl.appendChild(bar);
+
+      const lbl = document.createElement('span');
+      lbl.style.color = 'var(--text-dim)';
+      lbl.style.marginRight = '4px';
+      lbl.textContent = 'QUICK:';
+      preEl.appendChild(lbl);
+      picks.forEach((idx) => {
+        if (idx < 0 || idx >= list.length) return;
+        const shortName = list[idx].includes(' / ') ? list[idx].split(' / ')[1] : list[idx];
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'preset-btn' + (slot.selIdx === idx ? ' active' : '');
+        b.textContent = shortName;
+        b.onclick = () => loadFormelFactory(isFx, idx);
+        preEl.appendChild(b);
+      });
     }
 
     function renderFormelDock(container, isFx) {
@@ -2385,19 +2502,7 @@
       dockEl.innerHTML = '';
 
       if (def.isFormel) {
-        const lbl = document.createElement('span');
-        lbl.style.color = 'var(--text-dim)';
-        lbl.style.marginRight = '4px';
-        lbl.textContent = 'FORMULAS:';
-        preEl.appendChild(lbl);
-        FORMEL_SYNTH_FACTORY.forEach((nm, idx) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'preset-btn';
-          b.textContent = nm;
-          b.onclick = () => loadFormelFactory(false, idx);
-          preEl.appendChild(b);
-        });
+        renderFormelCatalogStrip(preEl, false);
         renderFormelDock(dockEl, false);
       } else if (def.presets.length) {
         const lbl = document.createElement('span');
@@ -2520,19 +2625,7 @@
       const dockEl = document.getElementById('fx-formel-dock');
       dockEl.innerHTML = '';
       if (def.isFormel) {
-        const lbl = document.createElement('span');
-        lbl.style.color = 'var(--text-dim)';
-        lbl.style.marginRight = '4px';
-        lbl.textContent = 'FX FORMULAS:';
-        preEl.appendChild(lbl);
-        FORMEL_FX_FACTORY.forEach((nm, idx) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'preset-btn';
-          b.textContent = nm;
-          b.onclick = () => loadFormelFactory(true, idx);
-          preEl.appendChild(b);
-        });
+        renderFormelCatalogStrip(preEl, true);
         renderFormelDock(dockEl, true);
       }
 
